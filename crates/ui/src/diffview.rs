@@ -771,6 +771,12 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
         )
 }
 
+/// The edge of a note or comment card: plainly visible on the diff's green
+/// and red rows, where the hairline was lost.
+fn card_border(t: &Theme) -> u32 {
+    components::with_alpha(t.colors.muted, 0x59)
+}
+
 /// The agent's note under its line (C.4, v1-06): name, tag, "Only you see
 /// this", the text as markdown (two lines, or all of it when expanded),
 /// "Hide" and "Show more", and "Hide all" in the header.
@@ -815,7 +821,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteS
                 .size_full()
                 .rounded(px(crate::settings::rr(12.)))
                 .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
+                .border_color(rgba(card_border(t)))
                 .bg(rgba(t.colors.glass_subtle))
                 .px(px(14.))
                 .py(px(10.))
@@ -949,20 +955,22 @@ fn comment_row(
     div()
         .h(px(crate::rows::comment_height(lines)))
         .flex_none()
-        .px(px(14.))
-        .py(px(6.))
+        // The same space around the card on every side.
+        .p(px(10.))
         .child(
             div()
                 .size_full()
                 .rounded(px(crate::settings::rr(12.)))
                 .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
+                .border_color(rgba(card_border(t)))
                 .bg(rgba(t.colors.glass_subtle))
+                // 11 + the 3 px around the 18 px picture and under the text
+                // line: 14 px on every side, as on the left.
                 .px(px(14.))
-                .py(px(8.))
+                .py(px(11.))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(6.))
                 .child(
                     div()
                         .h(px(24.))

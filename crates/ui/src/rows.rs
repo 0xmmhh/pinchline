@@ -44,8 +44,8 @@ pub const NOTE_LINE_H: f32 = 21.;
 /// `lines` lines of text it shows, nothing else (user, 2026-12-07: the note
 /// layout left empty space between the text and its buttons).
 pub fn comment_height(lines: u8) -> f32 {
-    // Outer 12 + inner 16 padding, the 24 px header, a 4 px gap, borders.
-    12. + 16. + 24. + 4. + 2. + NOTE_LINE_H * f32::from(lines.max(1))
+    // Outer 20 + inner 22 padding, the 24 px header, a 6 px gap, borders.
+    20. + 22. + 24. + 6. + 2. + NOTE_LINE_H * f32::from(lines.max(1))
 }
 
 /// A note card showing `lines` lines of its text (`NOTE_H` holds two).
