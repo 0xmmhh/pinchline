@@ -20,16 +20,20 @@ pub enum QueueSection {
 }
 
 impl QueueSection {
-    /// The GitHub search string for this section.
+    /// The GitHub search string for this section. Without `sort:` GitHub
+    /// returns the newest *created* PRs, so `first: 50` would drop an older PR
+    /// that was just updated.
     fn search_query(self) -> &'static str {
         match self {
-            QueueSection::Yours => "is:pr is:open author:@me archived:false",
-            QueueSection::WaitingForYou => "is:pr is:open review-requested:@me archived:false",
+            QueueSection::Yours => "is:pr is:open author:@me archived:false sort:updated-desc",
+            QueueSection::WaitingForYou => {
+                "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+            }
             QueueSection::Reviewed => {
-                "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false"
+                "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false sort:updated-desc"
             }
             QueueSection::Involved => {
-                "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false"
+                "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false sort:updated-desc"
             }
         }
     }
@@ -392,19 +396,19 @@ mod tests {
     fn search_queries_match_the_card() {
         assert_eq!(
             QueueSection::WaitingForYou.search_query(),
-            "is:pr is:open review-requested:@me archived:false"
+            "is:pr is:open review-requested:@me archived:false sort:updated-desc"
         );
         assert_eq!(
             QueueSection::Yours.search_query(),
-            "is:pr is:open author:@me archived:false"
+            "is:pr is:open author:@me archived:false sort:updated-desc"
         );
         assert_eq!(
             QueueSection::Involved.search_query(),
-            "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false"
+            "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false sort:updated-desc"
         );
         assert_eq!(
             QueueSection::Reviewed.search_query(),
-            "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false"
+            "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false sort:updated-desc"
         );
     }
 
@@ -526,10 +530,10 @@ mod tests {
         assert_eq!(
             searches,
             vec![
-                "searchQuery=is:pr is:open review-requested:@me archived:false",
-                "searchQuery=is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false",
-                "searchQuery=is:pr is:open author:@me archived:false",
-                "searchQuery=is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false",
+                "searchQuery=is:pr is:open review-requested:@me archived:false sort:updated-desc",
+                "searchQuery=is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false sort:updated-desc",
+                "searchQuery=is:pr is:open author:@me archived:false sort:updated-desc",
+                "searchQuery=is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false sort:updated-desc",
             ]
         );
     }
