@@ -777,9 +777,100 @@ fn card_border(t: &Theme) -> u32 {
     components::with_alpha(t.colors.muted, 0x59)
 }
 
+/// A note or comment card showing `lines` lines of its text
+/// (`rows::card_height`): 10 px around it on every side, then its header, its
+/// text (`lines` lines, two of them when folded) and its buttons under the
+/// text. The padding is 11 px above (the header's picture sits 3 px lower)
+/// and 14 px elsewhere, so the content reads as 14 px from every edge.
+fn card(
+    t: &Theme,
+    cx: &Ctx,
+    header: gpui::Div,
+    text: &str,
+    lines: u8,
+    expanded: bool,
+    buttons: gpui::Div,
+) -> gpui::Div {
+    div()
+        .h(px(crate::rows::card_height(lines)))
+        .flex_none()
+        .p(px(10.))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(crate::settings::rr(12.)))
+                .border_1()
+                .border_color(rgba(card_border(t)))
+                .bg(rgba(t.colors.glass_subtle))
+                .px(px(14.))
+                .pt(px(11.))
+                .pb(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    header
+                        .h(px(24.))
+                        .flex_none()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.)),
+                )
+                .child(
+                    // Fixed heights, so the text never yields to the buttons
+                    // (FIX-008).
+                    div()
+                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines)))
+                        .flex_none()
+                        .overflow_hidden()
+                        .text_size(components::fs(15.))
+                        .line_height(px(crate::rows::NOTE_LINE_H))
+                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
+                        .child(match cx.note_body {
+                            Some(body) => body(text, expanded),
+                            None => text.to_string().into_any_element(),
+                        }),
+                )
+                .child(
+                    buttons
+                        .h(px(24.))
+                        .flex_none()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.)),
+                ),
+        )
+}
+
+/// A small muted word or two in a card header ("Only you see this", "1w ago").
+fn card_aside(t: &Theme, text: String) -> gpui::Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_size(components::fs(13.))
+        .text_color(rgb(t.colors.muted))
+        .child(text)
+}
+
+/// A coloured tag in a card header ("Risk", "bot", "Pending").
+fn card_tag(text: String, color: u32) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(7.))
+        .rounded(px(crate::settings::rr(6.)))
+        .bg(rgba(components::with_alpha(color, 0x2e)))
+        .text_color(rgb(color))
+        .text_size(components::fs(13.))
+        .child(text)
+}
+
 /// The agent's note under its line (C.4, v1-06): name, tag, "Only you see
-/// this", the text as markdown (two lines, or all of it when expanded),
-/// "Hide" and "Show more", and "Hide all" in the header.
+/// this", the text as markdown (two lines, or all of it when expanded), and
+/// "Hide" and "Show more" under it.
 fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteShape) -> gpui::Div {
     let NoteShape {
         lines,
@@ -811,102 +902,46 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteS
         })
     };
     let expanded = lines > 2;
-    div()
-        .h(px(crate::rows::note_height(lines)))
-        .flex_none()
-        .px(px(14.))
-        .py(px(8.))
+    // "Hide all" lives in the key bar under the diff (⇧N), not on every
+    // note (user, 2026-12-06).
+    let header = div()
+        .child(components::agent_icon(t, cx.agent, 16.))
         .child(
             div()
-                .size_full()
-                .rounded(px(crate::settings::rr(12.)))
-                .border_1()
-                .border_color(rgba(card_border(t)))
-                .bg(rgba(t.colors.glass_subtle))
-                .px(px(14.))
-                .py(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .h(px(24.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(components::agent_icon(t, cx.agent, 16.))
-                        .child(
-                            div()
-                                .id(("note-by", idx))
-                                .tooltip(components::tooltip(t, "Only you see this", None))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(cx.agent.to_string()),
-                        )
-                        .child(
-                            div()
-                                .px(px(7.))
-                                .rounded(px(crate::settings::rr(6.)))
-                                .bg(rgba(components::with_alpha(tag_color, 0x2e)))
-                                .text_color(rgb(tag_color))
-                                .text_size(components::fs(13.))
-                                .child(tag.to_string()),
-                        )
-                        // "Hide all" lives in the key bar under the diff
-                        // (⇧N), not on every note (user, 2026-12-06).
-                        .child(div().flex_1()),
-                )
-                .child(
-                    // Fixed heights, so the two text lines never yield to
-                    // the actions row (FIX-008).
-                    div()
-                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(2))))
-                        .flex_none()
-                        .overflow_hidden()
-                        .text_size(components::fs(15.))
-                        .line_height(px(crate::rows::NOTE_LINE_H))
-                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
-                        .child(match cx.note_body {
-                            Some(body) => body(text, expanded),
-                            None => text.to_string().into_any_element(),
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(action(
-                            "note-hide",
-                            "Hide",
-                            Some(&cx.note_keys.hide),
-                            None,
-                            NoteAct::Hide,
-                        ))
-                        .when(long, |d| {
-                            d.child(action(
-                                "note-expand",
-                                if expanded { "Show less" } else { "Show more" },
-                                Some(&cx.note_keys.expand),
-                                Some(Icon::ChevronsUpDown),
-                                NoteAct::Expand,
-                            ))
-                        }),
-                ),
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(cx.agent.to_string()),
         )
+        .child(card_tag(tag.to_string(), tag_color))
+        .child(card_aside(t, "Only you see this".into()));
+    let buttons = div()
+        .child(action(
+            "note-hide",
+            "Hide",
+            Some(&cx.note_keys.hide),
+            None,
+            NoteAct::Hide,
+        ))
+        .when(long, |d| {
+            d.child(action(
+                "note-expand",
+                if expanded { "Show less" } else { "Show more" },
+                Some(&cx.note_keys.expand),
+                Some(Icon::ChevronsUpDown),
+                NoteAct::Expand,
+            ))
+        });
+    card(t, cx, header, text, lines.max(2), expanded, buttons)
 }
 
 /// A comment under its line, drawn like the agent's notes (user,
 /// 2026-12-07): the author's picture and name (a bot marked as one), when,
 /// the text as markdown (two lines, or all of it with its replies when
-/// expanded), "Hide" and "Show more".
+/// expanded), and "Hide" and "Show more" under it.
 fn comment_row(
     t: &Theme,
     cx: &Ctx,
-    card: &crate::rows::CommentCard,
+    card_model: &crate::rows::CommentCard,
     shape: NoteShape,
     expanded: bool,
 ) -> gpui::Div {
@@ -916,7 +951,7 @@ fn comment_row(
         narrow,
     } = shape;
     let hints = !cx.typing && !narrow;
-    let key = card.key.clone();
+    let key = card_model.key.clone();
     let action = |id: &'static str, label: &str, hint: Option<&str>, icon: Option<Icon>, act| {
         let on = cx.on_comment.clone();
         let key = key.clone();
@@ -935,109 +970,63 @@ fn comment_row(
             }
         })
     };
-    let muted = |s: String| {
-        div()
-            .flex_none()
-            .text_size(components::fs(13.))
-            .text_color(rgb(t.colors.muted))
-            .child(s)
-    };
-    let label = |text: &'static str, color: u32| {
-        div()
-            .flex_none()
-            .px(px(7.))
-            .rounded(px(crate::settings::rr(6.)))
-            .bg(rgba(components::with_alpha(color, 0x2e)))
-            .text_color(rgb(color))
-            .text_size(components::fs(13.))
-            .child(text)
-    };
-    div()
-        .h(px(crate::rows::comment_height(lines)))
-        .flex_none()
-        // The same space around the card on every side.
-        .p(px(10.))
+    let header = div()
+        .children(cx.avatar.map(|avatar| avatar(&card_model.author, 18.)))
         .child(
             div()
-                .size_full()
-                .rounded(px(crate::settings::rr(12.)))
-                .border_1()
-                .border_color(rgba(card_border(t)))
-                .bg(rgba(t.colors.glass_subtle))
-                // 11 + the 3 px around the 18 px picture and under the text
-                // line: 14 px on every side, as on the left.
-                .px(px(14.))
-                .py(px(11.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .h(px(24.))
-                        .flex_none()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(cx.avatar.map(|avatar| avatar(&card.author, 18.)))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(card.author.clone()),
-                        )
-                        .when(card.bot, |d| d.child(label("bot", t.colors.note_fg)))
-                        .when(card.pending, |d| {
-                            d.child(label("Pending", t.colors.brand))
-                                .child(muted("sent with your verdict".into()))
-                        })
-                        .when(!card.pending && !card.when.is_empty(), |d| {
-                            d.child(muted(card.when.clone()))
-                        })
-                        .child(div().flex_1())
-                        .when(card.replies > 0, |d| {
-                            d.child(muted(match card.replies {
-                                1 => "1 reply".to_string(),
-                                n => format!("{n} replies"),
-                            }))
-                        })
-                        // The buttons sit in the header: no row of their own
-                        // under a one-line comment.
-                        .when(long, |d| {
-                            d.child(action(
-                                "comment-expand",
-                                if expanded { "Show less" } else { "Show more" },
-                                Some(&cx.note_keys.expand),
-                                Some(Icon::ChevronsUpDown),
-                                NoteAct::Expand,
-                            ))
-                        })
-                        .child(action(
-                            "comment-hide",
-                            "Hide",
-                            Some(&cx.note_keys.hide),
-                            None,
-                            NoteAct::Hide,
-                        )),
-                )
-                .child(
-                    div()
-                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(1))))
-                        .flex_none()
-                        .overflow_hidden()
-                        .text_size(components::fs(15.))
-                        .line_height(px(crate::rows::NOTE_LINE_H))
-                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
-                        .child(match cx.note_body {
-                            Some(body) => body(&card.text, expanded),
-                            None => card.text.clone().into_any_element(),
-                        }),
-                ),
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(card_model.author.clone()),
         )
+        .when(card_model.bot, |d| {
+            d.child(card_tag("bot".into(), t.colors.note_fg))
+        })
+        .when(card_model.pending, |d| {
+            d.child(card_tag("Pending".into(), t.colors.brand))
+                .child(card_aside(t, "sent with your verdict".into()))
+        })
+        .when(!card_model.pending && !card_model.when.is_empty(), |d| {
+            d.child(card_aside(t, card_model.when.clone()))
+        })
+        .child(div().flex_1())
+        .when(card_model.replies > 0, |d| {
+            d.child(card_aside(
+                t,
+                match card_model.replies {
+                    1 => "1 reply".to_string(),
+                    n => format!("{n} replies"),
+                },
+            ))
+        });
+    let buttons = div()
+        .child(action(
+            "comment-hide",
+            "Hide",
+            Some(&cx.note_keys.hide),
+            None,
+            NoteAct::Hide,
+        ))
+        .when(long, |d| {
+            d.child(action(
+                "comment-expand",
+                if expanded { "Show less" } else { "Show more" },
+                Some(&cx.note_keys.expand),
+                Some(Icon::ChevronsUpDown),
+                NoteAct::Expand,
+            ))
+        });
+    card(
+        t,
+        cx,
+        header,
+        &card_model.text,
+        lines.max(1),
+        expanded,
+        buttons,
+    )
 }
 
 /// The card header: badge, path, scope or hunk count, and the hunk's state
