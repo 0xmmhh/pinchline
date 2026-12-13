@@ -10,8 +10,8 @@ body:
     id: version
     attributes:
       label: Pinchline version
-      description: The release you installed (for example v0.2.0-beta.1), or the commit if you built it yourself.
-      placeholder: v0.2.0-beta.1
+      description: The release you installed (for example v0.3.0), or the commit if you built it yourself.
+      placeholder: v0.3.0
     validations:
       required: true
   - type: dropdown
