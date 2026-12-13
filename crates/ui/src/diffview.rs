@@ -44,7 +44,10 @@ pub fn code_px() -> gpui::Pixels {
 }
 
 // The comment composer's buttons (handled by the view, T-080).
-gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
+gpui::actions!(
+    composer,
+    [AddToReview, CommentNow, CancelComment, SuggestChange]
+);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// The slot left of the line numbers that holds the cursor arrow.
@@ -87,6 +90,7 @@ pub type NoteBody<'a> = &'a dyn Fn(&str, bool) -> gpui::AnyElement;
 pub struct NoteKeys {
     pub hide: String,
     pub expand: String,
+    pub resolve: String,
 }
 
 /// The keys a change's header shows on its buttons, as they are bound now
@@ -115,6 +119,8 @@ pub enum NoteAct {
     Show,
     /// Show the whole text, or fold it back to two lines.
     Expand,
+    /// Resolve a comment's thread on GitHub, or open it again (T-225).
+    Resolve,
 }
 
 /// A note card's button handler: (note index, what to do).
@@ -698,12 +704,13 @@ fn action(
 }
 
 /// The inline comment composer under the cursor line (C.5, v1-05).
-fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
+fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
     let button = |id: &'static str, kind, label: &str, key: Option<&str>| {
         components::button(t, id, kind, None, label, key)
     };
+    let full = crate::rows::composer_h(rows);
     div()
-        .h(px(crate::rows::COMPOSER_H * cx.composer_open))
+        .h(px(full * cx.composer_open))
         .opacity(cx.composer_open)
         .overflow_hidden()
         .flex_none()
@@ -714,7 +721,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
             // nothing inside squashes while it opens or closes (T-116).
             div()
                 .flex_none()
-                .h(px(crate::rows::COMPOSER_H - 20.))
+                .h(px(full - 20.))
                 .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
@@ -723,16 +730,34 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(
-                    cx.composer
-                        .map(|c| gpui_component::input::Textarea::new(c).h(px(64.))),
-                )
+                // The field takes what the buttons leave.
+                .children(cx.composer.map(|c| {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(gpui_component::input::Textarea::new(c).h_full())
+                }))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .justify_end()
+                        // T-224: a GitHub suggestion of the commented lines.
+                        .child(
+                            button(
+                                "comment-suggest",
+                                components::ButtonKind::Ghost,
+                                "Suggest a change",
+                                Some("^G"),
+                            )
+                            // Ghost grey was lost on the card (user, 2026-12-13).
+                            .text_color(rgb(t.colors.ink))
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(SuggestChange), cx)
+                            }),
+                        )
+                        .child(div().flex_1())
                         .child(
                             button(
                                 "comment-cancel",
@@ -740,6 +765,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                                 "Cancel",
                                 Some("esc"),
                             )
+                            .text_color(rgb(t.colors.ink))
                             .on_click(|_, w, cx| {
                                 crate::chrome::send(w, Box::new(CancelComment), cx)
                             }),
@@ -991,6 +1017,10 @@ fn comment_row(
         .when(!card_model.pending && !card_model.when.is_empty(), |d| {
             d.child(card_aside(t, card_model.when.clone()))
         })
+        .when_some(card_model.thread.as_ref().filter(|m| m.resolved), |d, m| {
+            d.child(card_tag("Resolved".into(), t.colors.success))
+                .children(m.by.clone().map(|by| card_aside(t, format!("by {by}"))))
+        })
         .child(div().flex_1())
         .when(card_model.replies > 0, |d| {
             d.child(card_aside(
@@ -1009,6 +1039,22 @@ fn comment_row(
             None,
             NoteAct::Hide,
         ))
+        .when_some(
+            card_model.thread.as_ref().filter(|m| m.can_toggle),
+            |d, m| {
+                d.child(action(
+                    "comment-resolve",
+                    if m.resolved { "Reopen" } else { "Resolve" },
+                    Some(&cx.note_keys.resolve),
+                    Some(if m.resolved {
+                        Icon::MessageSquare
+                    } else {
+                        Icon::Check
+                    }),
+                    NoteAct::Resolve,
+                ))
+            },
+        )
         .when(long, |d| {
             d.child(action(
                 "comment-expand",
@@ -1351,7 +1397,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                 Row::Scope { row, .. } => scope_row(t, row).into_any_element(),
                 Row::Line { .. } => line_row(t, cx, row).into_any_element(),
                 Row::Split { .. } => split_row(t, cx, row).into_any_element(),
-                Row::Composer { .. } => composer_row(t, cx).into_any_element(),
+                Row::Composer { rows, .. } => composer_row(t, cx, *rows).into_any_element(),
                 Row::Comment {
                     card,
                     lines,

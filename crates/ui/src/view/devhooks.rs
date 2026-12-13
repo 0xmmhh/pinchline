@@ -22,7 +22,7 @@ impl AppView {
             && let Some(&k) = self.step_hunks().get(self.hunk_cur)
         {
             let line = self.s.hunks[k].lines[self.line_cur].clone();
-            let _ = self.s.add_draft(k, &line, &text);
+            let _ = self.s.add_draft(k, None, &line, &text);
         }
         // REVIEW_EXPAND_NOTES=1 opens every agent note in full (dev; a note
         // opens with a click, which has no key).
@@ -128,6 +128,13 @@ impl AppView {
             };
             // The keys screen owns the keyboard while it is open.
             if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
+            // ^G in the comment composer suggests a change (its own key, not
+            // the keymap's).
+            if self.composing == Some(Field::Comment) && ctrl && name == "g" {
+                self.insert_suggestion(cx);
                 (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }

@@ -172,6 +172,16 @@ impl AppView {
             }
             return cx.notify();
         }
+        // `⇧X`: resolve the comment thread here, or open it again (T-225).
+        if action == KeyAction::ResolveThread {
+            if matches!(self.nav.screen, Screen::Workspace { .. })
+                && !self.overlay_open()
+                && self.composing.is_none()
+            {
+                self.resolve_key(cx);
+            }
+            return cx.notify();
+        }
         if action == KeyAction::RetryAgent {
             self.retry_agent(cx);
             return cx.notify();
@@ -318,14 +328,18 @@ impl AppView {
                     self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
-                } else if matches!(action, KeyAction::Comment | KeyAction::VisualLine)
-                    && self.cursor_reveal().is_some()
+                } else if matches!(
+                    action,
+                    KeyAction::Comment | KeyAction::VisualLine | KeyAction::SuggestChange
+                ) && self.cursor_reveal().is_some()
                 {
                     // Revealed lines are not in the pull request's diff.
                     self.show_toast(
                         "Only changed lines can be commented on or selected".into(),
                         cx,
                     );
+                } else if action == KeyAction::SuggestChange {
+                    self.open_suggestion(None, cx);
                 } else {
                     self.workspace_key(action);
                 }
@@ -458,6 +472,13 @@ impl AppView {
                     && self.s.pr.is_some() =>
             {
                 self.comment_now(cx)
+            }
+            // ^G suggests a change, as on GitHub (T-224).
+            "g" if k.modifiers.control
+                && !k.modifiers.platform
+                && self.composing == Some(Field::Comment) =>
+            {
+                self.insert_suggestion(cx)
             }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
@@ -884,6 +905,22 @@ impl AppView {
                 };
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
+            // `V` … `m`: one comment on the selected lines (T-224).
+            KeyAction::Comment | KeyAction::SuggestChange if self.visual.is_some() => {
+                let anchor = self.visual.unwrap_or((self.hunk_cur, self.line_cur));
+                let (lo, hi) = yank::ordered(anchor, (self.hunk_cur, self.line_cur));
+                if lo.0 != hi.0 {
+                    self.show_toast("Select lines of one change to comment on them".into(), cx);
+                    return true;
+                }
+                self.visual = None;
+                self.set_stop(hi.0, rows::Stop::Body(hi.1));
+                if action == KeyAction::SuggestChange {
+                    self.open_suggestion(Some(lo.1), cx);
+                } else {
+                    self.open_composer_from(Some(lo.1));
+                }
+            }
             KeyAction::Yank => {
                 let hunks: Vec<&Hunk> = self
                     .step_hunks()

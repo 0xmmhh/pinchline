@@ -187,6 +187,9 @@ impl AppView {
                 cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
+            .on_action(
+                cx.listener(|this, _: &diffview::SuggestChange, _w, cx| this.insert_suggestion(cx)),
+            )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
                 cx.notify();
@@ -197,6 +200,7 @@ impl AppView {
                 this.toast = Some(("Copied the error".into(), Instant::now()));
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, a: &ToggleThread, _, cx| this.toggle_thread(a.0, cx)))
             .on_action(cx.listener(|this, a: &AskDeleteComment, _, cx| {
                 this.confirm_delete = Some(a.0);
                 cx.notify();

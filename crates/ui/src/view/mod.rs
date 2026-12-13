@@ -330,6 +330,17 @@ pub struct AppView {
     /// (step, step-local hunk, line) (T-080).
     comment_field: Option<gpui::Entity<TextareaState>>,
     composer_at: Option<(usize, usize, usize)>,
+    /// A comment on several lines starts at this line of the same change.
+    composer_from: Option<usize>,
+    /// The open PR's review threads by their first comment's id (T-225).
+    threads: Option<(PrRef, HashMap<u64, git::ReviewThread>)>,
+    /// When each thread was last resolved or reopened here: a reload asked
+    /// for before that keeps what was pressed (its answer is older).
+    threads_changed: HashMap<u64, Instant>,
+    /// Text rows the composer's field shows (0 = the default three).
+    composer_lines: u8,
+    /// Text to put in the composer at the next frame (a suggestion).
+    fill_comment: Option<String>,
     clear_comment: bool,
     /// A review is being submitted (T-082); clear its text once done.
     submitting: bool,
@@ -652,6 +663,11 @@ struct DeleteComment(u64, bool);
 #[action(no_json)]
 struct CancelDeleteComment;
 
+/// Resolve the thread that starts with comment `.0`, or open it again.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct ToggleThread(u64);
+
 /// "Copy error": the whole text of an error to the clipboard.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(no_json)]
@@ -963,6 +979,11 @@ impl AppView {
             verdict_scroll: ScrollHandle::new(),
             comment_field: None,
             composer_at: None,
+            composer_from: None,
+            threads: None,
+            threads_changed: HashMap::new(),
+            composer_lines: 0,
+            fill_comment: None,
             clear_comment: false,
             submitting: false,
             clear_verdict: false,

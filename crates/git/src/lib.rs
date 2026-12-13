@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod files;
 pub mod github;
 pub mod rounds;
+pub mod threads;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,6 +28,7 @@ pub use conversation::{Entry, EntryKind, conversation_key, parse_conversation};
 pub use files::FileCache;
 pub use github::*;
 pub use rounds::{Changed, MyReview};
+pub use threads::ReviewThread;
 
 /// Canonical hunk id: `sha1(path | old_start,count | new_start,count | norm_lines)`.
 /// Computed by M-diff; here it is an opaque string used only for equality.
@@ -696,6 +698,25 @@ pub struct ReviewComment {
     pub side: Side,
     pub line: u32,
     pub body: String,
+    /// A comment on several lines starts here; `line` is its last line.
+    pub start: Option<(Side, u32)>,
+}
+
+impl ReviewComment {
+    /// The comment as GitHub's review API takes it.
+    fn json(&self) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "path": self.path,
+            "line": self.line,
+            "side": self.side.gh_name(),
+            "body": self.body,
+        });
+        if let Some((side, line)) = self.start {
+            v["start_line"] = line.into();
+            v["start_side"] = side.gh_name().into();
+        }
+        v
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -782,12 +803,7 @@ impl<R: Runner> GithubRest<R> {
             "commit_id": reviewed_head,
             "body": body,
             "event": effective.event(),
-            "comments": comments.iter().map(|c| serde_json::json!({
-                "path": c.path,
-                "line": c.line,
-                "side": c.side.gh_name(),
-                "body": c.body,
-            })).collect::<Vec<_>>(),
+            "comments": comments.iter().map(ReviewComment::json).collect::<Vec<_>>(),
         });
         let payload = serde_json::to_vec(&payload).map_err(|e| GitError::Parse(e.to_string()))?;
         self.runner.run(
@@ -842,20 +858,14 @@ impl<R: Runner> GithubRest<R> {
             "repos/{}/{}/pulls/{}/comments",
             pr.owner, pr.repo, pr.number
         );
-        let body = format!("body={}", comment.body);
-        let path = format!("path={}", comment.path);
-        let line = format!("line={}", comment.line);
-        let side = format!("side={}", comment.side.gh_name());
-        let commit = format!("commit_id={commit_id}");
-        self.api(
-            endpoint.as_str(),
-            &[
-                ("-f", commit.as_str()),
-                ("-f", body.as_str()),
-                ("-f", path.as_str()),
-                ("-F", line.as_str()),
-                ("-f", side.as_str()),
-            ],
+        let mut payload = comment.json();
+        payload["commit_id"] = commit_id.into();
+        let payload = serde_json::to_vec(&payload).map_err(|e| GitError::Parse(e.to_string()))?;
+        self.runner.run(
+            "gh",
+            &["api", &endpoint, "--method", "POST", "--input", "-"],
+            None,
+            Some(&payload),
         )?;
         Ok(())
     }
@@ -925,16 +935,10 @@ mod tests {
             &[
                 "api",
                 "repos/octo/hunk/pulls/1013/comments",
-                "-f",
-                "commit_id=abc",
-                "-f",
-                "body=why two locks?",
-                "-f",
-                "path=src/a.rs",
-                "-F",
-                "line=84",
-                "-f",
-                "side=LEFT",
+                "--method",
+                "POST",
+                "--input",
+                "-",
             ],
             "{}",
         ));
@@ -943,9 +947,41 @@ mod tests {
             side: Side::Old,
             line: 84,
             body: "why two locks?".into(),
+            start: None,
         };
         gh.post_inline_comment(&pr(), "abc", &c).unwrap();
         assert_eq!(gh.runner.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_comment_on_one_line_has_no_start() {
+        let c = ReviewComment {
+            path: "src/a.rs".into(),
+            side: Side::Old,
+            line: 84,
+            body: "why two locks?".into(),
+            start: None,
+        };
+        assert_eq!(
+            c.json(),
+            serde_json::json!({"path": "src/a.rs", "line": 84, "side": "LEFT", "body": "why two locks?"})
+        );
+    }
+
+    #[test]
+    fn a_comment_on_several_lines_sends_where_it_starts() {
+        let c = ReviewComment {
+            path: "src/a.rs".into(),
+            side: Side::New,
+            line: 12,
+            body: "x".into(),
+            start: Some((Side::New, 10)),
+        };
+        let v = c.json();
+        assert_eq!(v["start_line"], 10);
+        assert_eq!(v["start_side"], "RIGHT");
+        assert_eq!(v["line"], 12);
+        assert_eq!(v["side"], "RIGHT");
     }
 
     #[test]

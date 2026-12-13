@@ -157,6 +157,7 @@ pub fn mock(n: usize) -> Vec<Entry> {
                     id: None,
                     reply_to: None,
                     side: Some("RIGHT".into()),
+                    start_line: None,
                     diff_hunk: Some(
                         "@@ -8,4 +8,5 @@ impl Cache\n     fn evict(&mut self) {\n-        self.map.clear();\n+        self.map.retain(|_, v| v.fresh());\n+        self.len = self.map.len();\n     }"
                             .into(),
@@ -210,6 +211,7 @@ mod tests {
                 reply_to: None,
                 diff_hunk: None,
                 side: None,
+                start_line: None,
             },
             body,
         )
@@ -224,6 +226,7 @@ mod tests {
                 reply_to,
                 diff_hunk: None,
                 side: None,
+                start_line: None,
             },
             "x",
         )

@@ -331,7 +331,12 @@ impl AppView {
                 let target = motion::follow_offset(
                     self.smooth.heading(&self.scroll),
                     line_top,
-                    rows::LINE_H + if composer { rows::COMPOSER_H } else { 0. },
+                    rows::LINE_H
+                        + if composer {
+                            rows::composer_h(self.composer_lines)
+                        } else {
+                            0.
+                        },
                     f32::from(self.scroll.bounds().size.height),
                     f32::from(self.scroll.max_offset().y),
                     0.25,

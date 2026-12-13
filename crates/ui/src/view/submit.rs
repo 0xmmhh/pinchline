@@ -131,6 +131,14 @@ impl AppView {
                 },
                 line: draft.line,
                 body: draft.text,
+                start: draft.start.map(|(side, line)| {
+                    let side = if side == "old" {
+                        git::Side::Old
+                    } else {
+                        git::Side::New
+                    };
+                    (side, line)
+                }),
             });
         }
         let store = self.s.store.clone();
