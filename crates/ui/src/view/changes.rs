@@ -430,7 +430,7 @@ impl AppView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        for item in crate::timeline::timeline(entries) {
+        for item in crate::timeline::timeline_where(entries, true) {
             let crate::timeline::Item::Thread {
                 path,
                 entries: thread,
@@ -491,7 +491,8 @@ impl AppView {
                     author: first.author.clone(),
                     bot: first.bot,
                     mine: me == Some(first.author.as_str()),
-                    pending: false,
+                    // Unsent on github.com: it goes out with your verdict.
+                    pending: first.unsent,
                     when: queue::relative_time(&first.created_at, now),
                     text,
                     replies: thread.len() - 1,

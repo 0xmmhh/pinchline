@@ -140,12 +140,22 @@ impl AppView {
                         }
                         log("typed", "");
                     }
+                    // `submit` presses the main button; `submit now` is
+                    // "Comment now" in a line comment and the Comment
+                    // verdict in Finish review.
                     "submit" => {
-                        log("submit", "");
+                        log("submit", &arg);
+                        let now = arg.trim() == "now";
                         let _ = this.update(cx, |view, cx| {
                             match view.composing {
                                 Some(Field::Ask) => view.submit_ask(cx),
+                                Some(Field::Comment | Field::Suggest) if now => {
+                                    view.comment_now(cx)
+                                }
                                 Some(Field::Comment | Field::Suggest) => view.add_to_review(cx),
+                                Some(Field::Verdict) if now => {
+                                    view.submit_review(git::Verdict::Comment, cx)
+                                }
                                 Some(Field::Verdict) => {
                                     view.submit_review(git::Verdict::Approve, cx)
                                 }

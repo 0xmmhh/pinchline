@@ -344,6 +344,8 @@ pub struct AppView {
     composer_from: Option<usize>,
     /// The open PR's review threads by their first comment's id (T-225).
     threads: Option<(PrRef, HashMap<u64, git::ReviewThread>)>,
+    /// Your review started on github.com and left unsent: its comments.
+    unsent: Option<(PrRef, usize)>,
     /// When each thread was last resolved or reopened here: a reload asked
     /// for before that keeps what was pressed (its answer is older).
     threads_changed: HashMap<u64, Instant>,
@@ -941,6 +943,7 @@ impl AppView {
             help_scroll: ScrollHandle::new(),
             picker: None,
             diff_search: None,
+            unsent: None,
             picker_scroll: ScrollHandle::new(),
             theme_preview: None,
             help_query: String::new(),
@@ -1397,6 +1400,7 @@ mod tests {
 
     fn entry(author: &str, at: &str, kind: git::EntryKind) -> git::Entry {
         git::Entry {
+            unsent: false,
             id: None,
             bot: false,
             author: author.to_string(),

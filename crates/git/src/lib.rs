@@ -14,6 +14,7 @@ pub mod cache;
 pub mod conversation;
 pub mod files;
 pub mod github;
+pub mod pending;
 pub mod rounds;
 pub mod threads;
 
@@ -27,6 +28,7 @@ pub use cache::{Cached, JsonCache, QUEUE_KEY, Update, detail_key, load_then_refr
 pub use conversation::{Entry, EntryKind, conversation_key, parse_conversation};
 pub use files::FileCache;
 pub use github::*;
+pub use pending::PendingReview;
 pub use rounds::{Changed, MyReview};
 pub use threads::ReviewThread;
 
@@ -228,13 +230,49 @@ impl Runner for SystemRunner {
             message: e.to_string(),
         })?;
         if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            // `gh api` prints GitHub's reason on stdout and only "HTTP 422"
+            // on stderr: keep the reason.
+            let reason = github_reason(&String::from_utf8_lossy(&out.stdout));
             return Err(GitError::Command {
                 prog: prog.to_string(),
-                message: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                message: match reason {
+                    Some(r) if !stderr.contains(&r) => format!("{stderr}: {r}"),
+                    _ => stderr,
+                },
             });
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
+}
+
+/// GitHub's reason in an error reply (`{"message":…,"errors":[…]}`): the
+/// errors' text, else the message.
+pub fn github_reason(stdout: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(stdout.trim()).ok()?;
+    let errors: Vec<String> = v
+        .get("errors")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    e.as_str()
+                        .map(str::to_string)
+                        .or_else(|| e.get("message")?.as_str().map(str::to_string))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if errors.is_empty() {
+        v.get("message")?.as_str().map(str::to_string)
+    } else {
+        Some(errors.join("; "))
+    }
+}
+
+/// GitHub refused because you already have an unsent review on the PR.
+fn is_pending_conflict(e: &GitError) -> bool {
+    matches!(e, GitError::Command { message, .. } if message.contains("one pending review"))
 }
 
 /// In-memory fake for tests: canned outputs per `prog + args` prefix, call log.
@@ -726,6 +764,9 @@ pub struct SubmittedReview {
     /// The own-PR notice, if the verdict was downgraded.
     pub notice: Option<String>,
     pub comment_count: usize,
+    /// Comments that were already in your unsent review on GitHub and went
+    /// out with it (they count in `comment_count`).
+    pub joined: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -806,7 +847,7 @@ impl<R: Runner> GithubRest<R> {
             "comments": comments.iter().map(ReviewComment::json).collect::<Vec<_>>(),
         });
         let payload = serde_json::to_vec(&payload).map_err(|e| GitError::Parse(e.to_string()))?;
-        self.runner.run(
+        let posted = self.runner.run(
             "gh",
             &[
                 "api",
@@ -818,11 +859,26 @@ impl<R: Runner> GithubRest<R> {
             ],
             None,
             Some(&payload),
-        )?;
+        );
+        // A review started on github.com and left unsent: GitHub keeps one
+        // per person, so this review's comments join it and it is sent.
+        let joined = match posted {
+            Ok(_) => 0,
+            Err(e) if is_pending_conflict(&e) => {
+                let p = self.pending_review(pr)?.ok_or(e)?;
+                for c in comments {
+                    self.add_to_pending(&p.node_id, c)?;
+                }
+                self.submit_pending(&p.node_id, effective.event(), body)?;
+                p.comments
+            }
+            Err(e) => return Err(e),
+        };
         Ok(SubmittedReview {
             event: effective.event().to_string(),
             notice: notice.map(|s| s.to_string()),
-            comment_count: comments.len(),
+            comment_count: comments.len() + joined,
+            joined,
         })
     }
 
@@ -848,12 +904,14 @@ impl<R: Runner> GithubRest<R> {
 
     /// Post one inline comment immediately ("Comment now" path).
     /// GitHub requires the commit the line belongs to (`commit_id`): the head.
+    /// With an unsent review of yours on GitHub it cannot be posted alone:
+    /// it joins that review instead (`Ok(true)`), sent with Finish review.
     pub fn post_inline_comment(
         &self,
         pr: &PrRef,
         commit_id: &str,
         comment: &ReviewComment,
-    ) -> Result<(), GitError> {
+    ) -> Result<bool, GitError> {
         let endpoint = format!(
             "repos/{}/{}/pulls/{}/comments",
             pr.owner, pr.repo, pr.number
@@ -861,13 +919,20 @@ impl<R: Runner> GithubRest<R> {
         let mut payload = comment.json();
         payload["commit_id"] = commit_id.into();
         let payload = serde_json::to_vec(&payload).map_err(|e| GitError::Parse(e.to_string()))?;
-        self.runner.run(
+        match self.runner.run(
             "gh",
             &["api", &endpoint, "--method", "POST", "--input", "-"],
             None,
             Some(&payload),
-        )?;
-        Ok(())
+        ) {
+            Ok(_) => Ok(false),
+            Err(e) if is_pending_conflict(&e) => {
+                let p = self.pending_review(pr)?.ok_or(e)?;
+                self.add_to_pending(&p.node_id, comment)?;
+                Ok(true)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -1359,6 +1424,123 @@ mod tests {
             .submit_review(&pr(), "a", false, Verdict::Approve, "", &[])
             .unwrap();
         assert_eq!(sent.event, "APPROVE");
+    }
+
+    /// A GitHub where you have an unsent review: plain posts are refused
+    /// as GitHub refuses them, the GraphQL calls are recorded.
+    struct PendingGithub {
+        graphql: RefCell<Vec<serde_json::Value>>,
+    }
+    impl Runner for PendingGithub {
+        fn run(
+            &self,
+            _: &str,
+            args: &[&str],
+            _: Option<&Path>,
+            stdin: Option<&[u8]>,
+        ) -> Result<String, GitError> {
+            if args.ends_with(&["--jq", ".head.sha"]) {
+                return Ok("a".into());
+            }
+            if args.contains(&"POST") {
+                return Err(GitError::Command {
+                    prog: "gh".into(),
+                    message: "gh: Unprocessable Entity (HTTP 422): User can only have one \
+                              pending review per pull request"
+                        .into(),
+                });
+            }
+            if args.contains(&"graphql") {
+                let v: serde_json::Value = serde_json::from_slice(stdin.unwrap()).unwrap();
+                if v["query"].as_str().unwrap().starts_with("query") {
+                    return Ok(
+                        r#"{"data":{"repository":{"pullRequest":{"reviews":{"nodes":[
+                        {"id":"PRR_node","databaseId":77,"comments":{"totalCount":2,"nodes":[]}}
+                    ]}}}}}"#
+                            .into(),
+                    );
+                }
+                self.graphql.borrow_mut().push(v);
+                return Ok(r#"{"data":{}}"#.into());
+            }
+            panic!("unexpected call {args:?}")
+        }
+    }
+
+    fn comment(line: u32, start: Option<u32>) -> ReviewComment {
+        ReviewComment {
+            path: "README.md".into(),
+            side: Side::New,
+            line,
+            body: "x".into(),
+            start: start.map(|n| (Side::New, n)),
+        }
+    }
+
+    #[test]
+    fn a_review_joins_your_unsent_one_and_sends_it() {
+        let gh = GithubRest::new(PendingGithub {
+            graphql: RefCell::default(),
+        });
+        let sent = gh
+            .submit_review(
+                &pr(),
+                "a",
+                false,
+                Verdict::Comment,
+                "looks fine",
+                &[comment(15, Some(13)), comment(20, None)],
+            )
+            .unwrap();
+        assert_eq!((sent.comment_count, sent.joined), (4, 2));
+        let calls = gh.runner.graphql.borrow();
+        assert_eq!(calls.len(), 3, "two comments added, then the review sent");
+        assert_eq!(calls[0]["variables"]["review"], "PRR_node");
+        assert_eq!(calls[0]["variables"]["startLine"], 13);
+        assert!(calls[1]["variables"].get("startLine").is_none());
+        assert!(
+            calls[2]["query"]
+                .as_str()
+                .unwrap()
+                .contains("submitPullRequestReview")
+        );
+        assert_eq!(calls[2]["variables"]["event"], "COMMENT");
+        assert_eq!(calls[2]["variables"]["body"], "looks fine");
+    }
+
+    #[test]
+    fn comment_now_joins_your_unsent_review() {
+        let gh = GithubRest::new(PendingGithub {
+            graphql: RefCell::default(),
+        });
+        assert!(
+            gh.post_inline_comment(&pr(), "a", &comment(14, None))
+                .unwrap()
+        );
+        let calls = gh.runner.graphql.borrow();
+        assert_eq!(calls.len(), 1);
+        assert!(
+            calls[0]["query"]
+                .as_str()
+                .unwrap()
+                .contains("addPullRequestReviewThread")
+        );
+    }
+
+    #[test]
+    fn github_reason_comes_from_the_reply() {
+        let r = r#"{"message":"Unprocessable Entity","errors":["User can only have one pending review per pull request"],"status":"422"}"#;
+        assert_eq!(
+            github_reason(r).as_deref(),
+            Some("User can only have one pending review per pull request")
+        );
+        let v = r#"{"message":"Validation Failed","errors":[{"resource":"PullRequestReview","message":"user_id can only have one pending review per pull request"}]}"#;
+        assert!(github_reason(v).unwrap().contains("one pending review"));
+        assert_eq!(
+            github_reason(r#"{"message":"Not Found"}"#).as_deref(),
+            Some("Not Found")
+        );
+        assert_eq!(github_reason("not json"), None);
     }
 
     #[test]

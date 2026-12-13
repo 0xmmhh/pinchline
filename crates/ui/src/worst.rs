@@ -274,6 +274,7 @@ pub fn conversation() -> Vec<Entry> {
         "a1b2c3d4".repeat(12)
     );
     let mk = |author: &str, body: &str, kind: EntryKind, i: u32| Entry {
+        unsent: false,
         id: None,
         bot: false,
         author: author.into(),
