@@ -1,8 +1,8 @@
-# Review
+# Pinchline
 
 **Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, mark each change as reviewed with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
 
-[![CI](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml)
+[![CI](https://github.com/0xmmhh/pinchline/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/pinchline/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
@@ -11,7 +11,7 @@
 
 ## Why
 
-A pull request page shows every file at once and leaves you to find the order, the risky parts and the context yourself. Review does three things differently:
+A pull request page shows every file at once and leaves you to find the order, the risky parts and the context yourself. Pinchline does three things differently:
 
 1. **Structural diff.** Changes are parsed with tree-sitter. Changed words are marked inside a line, and you never see `@@ -12,7 +12,9 @@` headers; each change shows the function it belongs to.
 2. **Function context.** Lines between changes open in place, and one key loads the whole enclosing function.
@@ -78,16 +78,16 @@ Solid, like an editor. Four themes ported one to one from VS Code (Fili.VSCode20
 You need macOS 13 or newer, the [GitHub CLI](https://cli.github.com) (`brew install gh && gh auth login`, once) and, for the AI parts, an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (omp, Claude Code, Gemini CLI, Codex or OpenCode). The agent is optional; without it you review file by file.
 
 ```sh
-curl -fsSL https://github.com/0xmmhh/review-tool/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/0xmmhh/pinchline/releases/latest/download/install.sh | sh
 ```
 
-This puts `Review.app` in `~/Applications` and a `review` command in `~/.local/bin`. The app is signed ad hoc (no Apple Developer ID); files fetched with `curl` carry no quarantine flag, so macOS opens it without a prompt. If you download the zip in a browser instead, run `xattr -dr com.apple.quarantine Review.app` once.
+This puts `Pinchline.app` in `~/Applications` and a `pinchline` command in `~/.local/bin`. The app is signed ad hoc (no Apple Developer ID); files fetched with `curl` carry no quarantine flag, so macOS opens it without a prompt. If you download the zip in a browser instead, run `xattr -dr com.apple.quarantine Pinchline.app` once.
 
 Or build it yourself (Rust stable and the Xcode command line tools; full Xcode is not needed):
 
 ```sh
-git clone https://github.com/0xmmhh/review-tool.git && cd review-tool
-./scripts/bundle.sh --install            # builds Review.app into ~/Applications
+git clone https://github.com/0xmmhh/pinchline.git && cd pinchline
+./scripts/bundle.sh --install            # builds Pinchline.app into ~/Applications
 ```
 
 Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (local steps, no GitHub submission). Local steps cover the net changes in tracked files, including branch commits and staged or unstaged edits. Add a `BASE` argument to review only committed changes against that base. On first start a checklist checks GitHub sign-in and the agent for you.
@@ -98,16 +98,16 @@ Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample
 Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. In PowerShell:
 
 ```powershell
-irm https://github.com/0xmmhh/review-tool/releases/latest/download/install.ps1 | iex
+irm https://github.com/0xmmhh/pinchline/releases/latest/download/install.ps1 | iex
 ```
 
-This puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, adds a Start menu entry and the `review` command. The exe is not signed, so SmartScreen may ask once ("More info" → "Run anyway"). Shortcuts written with ⌘ on a Mac use Ctrl. Data lives in `%APPDATA%\review\`.
+This puts `pinchline.exe` in `%LOCALAPPDATA%\Programs\Pinchline`, adds a Start menu entry and the `pinchline` command. The exe is not signed, so SmartScreen may ask once ("More info" → "Run anyway"). Shortcuts written with ⌘ on a Mac use Ctrl. Data lives in `%APPDATA%\pinchline\`.
 
 ## Privacy and security
 
-- **GitHub:** Review does not store a token. It calls the `gh` CLI, which keeps your credentials in the macOS Keychain. Nothing is sent to GitHub that you did not ask for: comments and reviews are posted only when you submit them.
+- **GitHub:** Pinchline does not store a token. It calls the `gh` CLI, which keeps your credentials in the macOS Keychain. Nothing is sent to GitHub that you did not ask for: comments and reviews are posted only when you submit them.
 - **The agent:** when you use one, the code you ask about and the diff it plans from are sent to that agent's provider, exactly as if you used the agent in a terminal. Without an agent nothing leaves your machine except the GitHub calls.
-- **On disk:** PR checkouts, a response cache, your approvals and drafts live in `~/Library/Application Support/review/`. Settings are in `settings.json` there.
+- **On disk:** PR checkouts, a response cache, your approvals and drafts live in `~/Library/Application Support/pinchline/`. Settings are in `settings.json` there.
 - No analytics and no telemetry.
 
 ## Settings
@@ -125,13 +125,13 @@ Rust and [GPUI](https://www.gpui.rs) (the UI framework of Zed), tree-sitter, SQL
 | `git` | local checkouts, GitHub through `gh`, file and response cache |
 | `agent` | review plan types, fallback plan, the ACP client |
 | `store` | SQLite: approvals, seen lines, drafts, plan cache |
-| `ui` | the `review` app |
+| `ui` | the `pinchline` app |
 
 ## Development
 
 ```sh
 ./scripts/check.sh      # fmt --check, clippy -D warnings, tests
-./scripts/bundle.sh     # release build into target/Review.app
+./scripts/bundle.sh     # release build into target/Pinchline.app
 ```
 
 ## License

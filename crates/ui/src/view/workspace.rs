@@ -353,7 +353,7 @@ impl AppView {
         // M9: the "Thinking…" pulse keeps frames coming while the agent works.
         let moving = scrolling || self.fx.active(now) || (self.ask_open && self.ask_running());
         let seen_pending = self.track_seen();
-        if std::env::var_os("REVIEW_PROFILE").is_some()
+        if std::env::var_os("PINCHLINE_PROFILE").is_some()
             && let Some(line_top) = self.cursor_line_top()
         {
             let offset = f32::from(self.scroll.offset().y);
@@ -371,9 +371,9 @@ impl AppView {
                     ))
                 })
                 .collect();
-            eprintln!("review: cards {}", layout.join(" "));
+            eprintln!("pinchline: cards {}", layout.join(" "));
             eprintln!(
-                "review: follow line={} cursor_y={:.0} offset={:.0} heading={:.0} view_h={:.0} max={:.0}",
+                "pinchline: follow line={} cursor_y={:.0} offset={:.0} heading={:.0} view_h={:.0} max={:.0}",
                 self.line_cur,
                 line_top + offset,
                 offset,

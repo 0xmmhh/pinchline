@@ -143,6 +143,7 @@ impl AppView {
             && *pr == d.pr
         {
             entries.push(git::Entry {
+                unsent: false,
                 id: None,
                 bot: false,
                 author: self.viewer.clone().unwrap_or_else(|| "You".into()),
@@ -167,7 +168,12 @@ impl AppView {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
                 let msg = match result {
-                    Ok(()) => "Commented on GitHub".to_string(),
+                    Ok(false) => "Commented on GitHub".to_string(),
+                    // GitHub cannot post it alone while you have an unsent
+                    // review there: it waits in that review.
+                    Ok(true) => "Added to your unsent review on github.com: \
+                                 Finish review sends it"
+                        .to_string(),
                     Err(e) => format!("Could not comment: {e}"),
                 };
                 view.show_toast(msg, cx);

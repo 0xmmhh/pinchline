@@ -318,7 +318,12 @@ impl AppView {
                                     .gap(px(8.))
                                     .text_size(crate::components::fs(15.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(self.plan_indicator(s)),
+                                    .when_some(self.plan_problem(s), |bar, problem| {
+                                        bar.pr(px(6.)).child(problem)
+                                    })
+                                    .when(self.plan_problem(s).is_none(), |bar| {
+                                        bar.child(self.plan_indicator(s))
+                                    }),
                             )
                             .child(
                                 components::button(
@@ -929,52 +934,10 @@ impl AppView {
                                         caption(t.colors.muted).child(self.plan_indicator(session)),
                                     )
                                 })
-                                .when(
-                                    self.plan_error.is_some() && !session.planned_by_agent,
-                                    |bar| {
-                                        // The message and its Retry in one pill.
-                                        bar.child(
-                                            caption(t.colors.deletion)
-                                                .pr(px(6.))
-                                                .child(components::icon(
-                                                    Icon::X,
-                                                    16.,
-                                                    t.colors.deletion,
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .max_w(px(520.))
-                                                        .overflow_hidden()
-                                                        .text_ellipsis()
-                                                        .child(self.plan_status(session)),
-                                                )
-                                                .child(
-                                                    components::button(
-                                                        t,
-                                                        "retry-plan",
-                                                        ButtonKind::Card,
-                                                        None,
-                                                        if self.agent_available() {
-                                                            "Retry"
-                                                        } else {
-                                                            "Set up agent"
-                                                        },
-                                                        Some(&self.kl(KeyAction::RetryAgent)),
-                                                    )
-                                                    .flex_none()
-                                                    .h(px(30.))
-                                                    .on_click(|_, w, cx| {
-                                                        crate::chrome::send(
-                                                            w,
-                                                            Box::new(RetryAct),
-                                                            cx,
-                                                        )
-                                                    }),
-                                                ),
-                                        )
-                                    },
-                                )
+                                // The message and its Retry in one pill.
+                                .when_some(self.plan_problem(session), |bar, problem| {
+                                    bar.child(caption(t.colors.deletion).pr(px(6.)).child(problem))
+                                })
                                 .child(main("start-review", "Start the review")),
                             _ if self.can_resume() => bar
                                 .child(caption(t.colors.muted).child(format!(

@@ -85,7 +85,7 @@ impl AppView {
             self.conversation_error = None;
             return;
         }
-        if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
+        if let Some(n) = std::env::var("PINCHLINE_MOCK_COMMENTS")
             .ok()
             .and_then(|n| n.parse().ok())
         {
@@ -107,7 +107,10 @@ impl AppView {
             // Resolved or not comes from GraphQL; without it the comments
             // still show (T-225).
             let threads = gh.review_threads(&fetch_pr).ok();
-            gh.conversation(&fetch_pr).map(|e| (e, me, threads))
+            // A review you started on github.com and left unsent goes out
+            // with Finish review: say so there (user, 2026-12-13).
+            let unsent = gh.pending_review(&fetch_pr).ok().flatten();
+            gh.conversation(&fetch_pr).map(|e| (e, me, threads, unsent))
         });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
@@ -116,7 +119,14 @@ impl AppView {
                     return;
                 }
                 match result {
-                    Ok((entries, me, threads)) => {
+                    Ok((mut entries, me, threads, unsent)) => {
+                        // GitHub's list leaves your unsent comments out:
+                        // the diff shows them, marked Pending (not cached).
+                        let unsent_entries = unsent
+                            .as_ref()
+                            .map(|u| u.entries.clone())
+                            .unwrap_or_default();
+                        view.unsent = unsent.map(|u| (pr.clone(), u.comments));
                         if let Some(mut threads) = threads {
                             if let Some((p, old)) = &view.threads
                                 && *p == pr
@@ -134,6 +144,10 @@ impl AppView {
                         }
                         let _ = JsonCache::new(JsonCache::default_dir())
                             .save(&git::conversation_key(&pr), &entries);
+                        if !unsent_entries.is_empty() {
+                            entries.extend(unsent_entries);
+                            entries.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                        }
                         let before = view
                             .conversation
                             .as_ref()
@@ -238,9 +252,9 @@ impl AppView {
         set(self, resolve, if resolve { me } else { None });
         self.threads_changed.insert(id, Instant::now());
         let node = t.id.clone();
-        // Dev: `REVIEW_THREADS_DRY=1` changes it here only, GitHub is not
+        // Dev: `PINCHLINE_THREADS_DRY=1` changes it here only, GitHub is not
         // asked (to try the key on a real PR without resolving anything).
-        let dry = std::env::var_os("REVIEW_THREADS_DRY").is_some();
+        let dry = std::env::var_os("PINCHLINE_THREADS_DRY").is_some();
         let job = cx.background_executor().spawn(async move {
             if dry {
                 return Ok(resolve);
@@ -494,7 +508,7 @@ impl AppView {
         {
             v.update(cx, |r, cx| r.set_value("", window, cx));
         }
-        // Typed by a REVIEW_SCRIPT step (dev); `set_value` sends no Change
+        // Typed by a PINCHLINE_SCRIPT step (dev); `set_value` sends no Change
         // event, so the queue filter is applied here.
         if let Some(text) = self.script_type.take()
             && let Some(f) = self.composing.and_then(|f| self.field(f).cloned())

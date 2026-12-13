@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn drafts_of_an_older_database_get_the_range_columns() {
-        let path = std::env::temp_dir().join(format!("review-drafts-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("pinchline-drafts-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         {
             let conn = Connection::open(&path).unwrap();

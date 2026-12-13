@@ -1,4 +1,4 @@
-//! `review --gallery`: every base component on one page, for visual review
+//! `pinchline --gallery`: every base component on one page, for visual review
 //! against the 1git screenshots.
 
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px, rgb};

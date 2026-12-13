@@ -1,4 +1,4 @@
-//! On Windows, put the app icon and version info into `review.exe` (T-177),
+//! On Windows, put the app icon and version info into `pinchline.exe` (T-177),
 //! so Explorer, the taskbar and the Start menu show it.
 
 fn main() {
@@ -7,14 +7,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/AppIcon.ico")
-            .set("ProductName", "Review")
+            .set("ProductName", "Pinchline")
             .set(
                 "FileDescription",
-                "Review: keyboard-driven pull request review",
+                "Pinchline: keyboard-driven pull request review",
             );
         if let Err(e) = res.compile() {
             // A missing resource compiler costs the icon, not the build.
-            println!("cargo:warning=no icon in review.exe: {e}");
+            println!("cargo:warning=no icon in pinchline.exe: {e}");
         }
     }
 }

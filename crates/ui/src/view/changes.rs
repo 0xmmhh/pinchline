@@ -430,7 +430,7 @@ impl AppView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        for item in crate::timeline::timeline(entries) {
+        for item in crate::timeline::timeline_where(entries, true) {
             let crate::timeline::Item::Thread {
                 path,
                 entries: thread,
@@ -491,7 +491,8 @@ impl AppView {
                     author: first.author.clone(),
                     bot: first.bot,
                     mine: me == Some(first.author.as_str()),
-                    pending: false,
+                    // Unsent on github.com: it goes out with your verdict.
+                    pending: first.unsent,
                     when: queue::relative_time(&first.created_at, now),
                     text,
                     replies: thread.len() - 1,
@@ -995,9 +996,9 @@ impl AppView {
             .map(|c| !(c.hunks.len() == 1 && self.collapsed(ks[c.hunks[0]])))
             .collect();
         let visible = rows::visible_lines(&cards, &tops, &open, -offset, -offset + view_h);
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             eprintln!(
-                "review: seen pass step={} tops={tops:?} open={open:?} visible={}",
+                "pinchline: seen pass step={} tops={tops:?} open={open:?} visible={}",
                 self.nav.step,
                 visible.len()
             );
@@ -1940,37 +1941,80 @@ impl AppView {
             (left.as_secs_f32() / 0.15).min(1.)
         };
         (since < up).then(|| {
-            let toast = bar()
-                .relative()
-                .top(px(6. * (1. - enter)))
-                .opacity(enter * exit)
-                .max_w(px(720.))
-                // It may shrink below its text's width: the text wraps.
-                .min_w_0()
-                .child(components::icon(icon, 15., color));
+            let shown = |d: gpui::Div| {
+                d.relative()
+                    .top(px(6. * (1. - enter)))
+                    .opacity(enter * exit)
+                    .max_w(px(720.))
+                    // It may shrink below its text's width: the text wraps.
+                    .min_w_0()
+            };
             if !self.toast_error {
-                return toast.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(text.clone()),
-                );
+                return shown(bar())
+                    .child(components::icon(icon, 15., color))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(text.clone()),
+                    );
             }
-            // An error is shown whole: it wraps, scrolls past a few lines
-            // and can be copied (user, 2026-12-07).
-            // A card, not a pill: several lines in a round pill look wrong.
-            toast
+            // An error is a small card like the AI notes (user, 2026-12-13):
+            // what failed in a few words, the reason under it, and Copy. A
+            // long reason scrolls.
+            let (title, reason) = error_parts(text);
+            let copy = text.clone();
+            shown(components::glass_bar(t))
+                .max_w(px(560.))
+                .flex_col()
                 .items_start()
-                .w_full()
-                .p(px(12.))
+                .gap(px(6.))
+                .px(px(14.))
+                .pt(px(10.))
+                .pb(px(12.))
                 .rounded(px(crate::settings::rr(12.)))
+                .text_size(crate::components::fs(14.))
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
                         .min_w_0()
-                        .flex_1()
-                        .child(self.error_details("toast-error", text)),
+                        .child(components::icon(icon, 14., color))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(t.colors.ink))
+                                .child(title.to_string()),
+                        ),
+                )
+                .when_some(reason, |card, reason| {
+                    card.child(
+                        div()
+                            .id("toast-error-text")
+                            .max_h(px(110.))
+                            .overflow_y_scroll()
+                            .min_w_0()
+                            .text_color(rgb(t.colors.muted))
+                            .child(reason.to_string()),
+                    )
+                })
+                .child(
+                    components::button(
+                        t,
+                        "toast-error-copy",
+                        components::ButtonKind::Card,
+                        None,
+                        "Copy error",
+                        None,
+                    )
+                    .h(px(24.))
+                    .on_click(move |_, w, cx| {
+                        crate::chrome::send(w, Box::new(super::CopyText(copy.clone())), cx)
+                    }),
                 )
         })
     }
@@ -1996,9 +2040,34 @@ impl AppView {
     }
 }
 
+/// An error toast's title and reason: "Could not comment: HTTP 422 …" is
+/// "Could not comment" over "HTTP 422 …".
+fn error_parts(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(": ") {
+        Some((title, reason)) if !reason.trim().is_empty() => (title.trim(), Some(reason.trim())),
+        _ => (text.trim(), None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::note_headline;
+    use super::{error_parts, note_headline};
+
+    #[test]
+    fn an_error_splits_into_what_failed_and_why() {
+        assert_eq!(
+            error_parts("Could not comment: HTTP 422: line must be part of the diff"),
+            (
+                "Could not comment",
+                Some("HTTP 422: line must be part of the diff")
+            )
+        );
+        assert_eq!(error_parts("Could not delete"), ("Could not delete", None));
+        assert_eq!(
+            error_parts("Could not delete: "),
+            ("Could not delete:", None)
+        );
+    }
 
     fn note(title: &str, text: &str) -> agent::Note {
         agent::Note {

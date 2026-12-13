@@ -47,6 +47,11 @@ impl AppView {
         if self.again.as_ref() == Some(pr) {
             return None;
         }
+        // A review left unsent on github.com is not finished: the form,
+        // which says it goes out with the next verdict (user, 2026-12-13).
+        if self.unsent_comments().is_some() {
+            return None;
+        }
         let round = self.round.as_ref().filter(|r| r.pr == *pr);
         // You went through everything pushed since your review: the old
         // verdict card steps aside for the form, to give a new one (T-144).
@@ -198,6 +203,13 @@ impl AppView {
                             done.comment_count,
                             if done.comment_count == 1 { "" } else { "s" }
                         );
+                        if done.joined > 0 {
+                            m.push_str(&format!(
+                                ", {} of them from your unsent review on github.com",
+                                done.joined
+                            ));
+                        }
+                        view.unsent = None;
                         if let Some(n) = done.notice {
                             m.push_str(&format!(" ({n})"));
                         }
@@ -385,6 +397,12 @@ impl AppView {
             )
     }
 
+    /// The comments of your unsent review on github.com, if you have one.
+    pub(super) fn unsent_comments(&self) -> Option<usize> {
+        let (pr, n) = self.unsent.as_ref()?;
+        (self.s.pr.as_ref()?.pr == *pr).then_some(*n)
+    }
+
     pub(super) fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
@@ -483,6 +501,28 @@ impl AppView {
                         )
                     }),
             )
+            // A review started on github.com and left unsent goes out with
+            // this one: GitHub keeps one per person (user, 2026-12-13).
+            .when_some(self.unsent_comments(), |d, n| {
+                d.child(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(crate::settings::rr(8.)))
+                        .bg(rgba(components::with_alpha(t.colors.note_fg, 0x1f)))
+                        .text_size(crate::components::fs(14.))
+                        .text_color(rgb(t.colors.ink))
+                        .child(format!(
+                            "You started a review on github.com and left it unsent ({}). \
+                             It goes out together with this one.",
+                            match n {
+                                0 => "no comments yet".to_string(),
+                                1 => "1 comment".to_string(),
+                                n => format!("{n} comments"),
+                            }
+                        )),
+                )
+            })
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {

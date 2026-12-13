@@ -21,7 +21,7 @@ play() {
 
 sh -n install.sh
 sh -n install-demo.sh
-play 1 "" 0 "Installed .*Review.app"
+play 1 "" 0 "Installed .*Pinchline.app"
 play 2 "" 0 "Not asked"
 play 2 --yes 0 "Checking again"
 play 3 --yes 0 "Command Line Tools"

@@ -28,6 +28,6 @@ pub fn register(cx: &mut App) {
     .map(Cow::Borrowed)
     .collect();
     if let Err(e) = cx.text_system().add_fonts(faces) {
-        eprintln!("review: could not add the bundled fonts: {e}");
+        eprintln!("pinchline: could not add the bundled fonts: {e}");
     }
 }

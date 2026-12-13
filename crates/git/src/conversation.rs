@@ -52,6 +52,10 @@ pub struct Entry {
     /// ISO 8601, as GitHub sends it (sorts chronologically as text).
     pub created_at: String,
     pub kind: EntryKind,
+    /// In your review started on github.com and left unsent: only you see
+    /// it, and it goes out with your next review (user, 2026-12-13).
+    #[serde(default)]
+    pub unsent: bool,
 }
 
 /// Cache key of a PR's conversation.
@@ -167,8 +171,8 @@ fn number(node: &serde_json::Value, key: &str) -> Option<u64> {
 /// Build the timeline from the replies of the three REST lists: comments on
 /// the PR, reviews, and inline comments. Oldest first. Reviews with no text
 /// are kept only for their state (approve / request changes); a bare
-/// "commented" review just owns inline comments. Your own pending review,
-/// with its comments, is not shown: nobody else sees it.
+/// "commented" review just owns inline comments. Your own pending review is
+/// not an entry; its comments are, marked `unsent` (only you see them).
 pub fn parse_conversation(
     comments: &str,
     reviews: &str,
@@ -177,6 +181,7 @@ pub fn parse_conversation(
     let mut out = Vec::new();
     for c in pages(comments)? {
         out.push(Entry {
+            unsent: false,
             id: number(&c, "id"),
             bot: is_bot(&c),
             author: author(&c),
@@ -195,6 +200,7 @@ pub fn parse_conversation(
         let body = string_at(&r, &["body"]).unwrap_or_default();
         if !body.trim().is_empty() || state != "COMMENTED" {
             out.push(Entry {
+                unsent: false,
                 id: None,
                 bot: is_bot(&r),
                 author: author(&r),
@@ -205,10 +211,9 @@ pub fn parse_conversation(
         }
     }
     for c in pages(inline)? {
-        if number(&c, "pull_request_review_id").is_some_and(|id| pending.contains(&id)) {
-            continue;
-        }
+        let unsent = number(&c, "pull_request_review_id").is_some_and(|id| pending.contains(&id));
         out.push(Entry {
+            unsent,
             id: number(&c, "id"),
             bot: is_bot(&c),
             author: author(&c),
@@ -258,6 +263,7 @@ mod tests {
         let t = parse_conversation(COMMENTS, REVIEWS, INLINE).unwrap();
         let summary: Vec<(String, EntryKind)> = t
             .iter()
+            .filter(|e| !e.unsent)
             .map(|e| (e.author.clone(), e.kind.clone()))
             .collect();
         assert_eq!(
@@ -297,6 +303,15 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn your_unsent_review_is_no_entry_but_its_comments_are_marked() {
+        let t = parse_conversation(COMMENTS, REVIEWS, INLINE).unwrap();
+        assert!(!t.iter().any(|e| e.body == "draft"));
+        let mine = t.iter().find(|e| e.body == "mine").unwrap();
+        assert!(mine.unsent);
+        assert!(t.iter().filter(|e| e.body != "mine").all(|e| !e.unsent));
     }
 
     #[test]
@@ -393,7 +408,9 @@ mod tests {
             );
         let gh = GithubRest::new(runner);
         let t = gh.conversation(&PrRef::new("o", "r", 7)).unwrap();
-        assert_eq!(t.len(), 5);
+        // Five others see, and your one unsent comment.
+        assert_eq!(t.iter().filter(|e| !e.unsent).count(), 5);
+        assert_eq!(t.iter().filter(|e| e.unsent).count(), 1);
         assert_eq!(gh.runner.calls.borrow().len(), 3);
     }
 

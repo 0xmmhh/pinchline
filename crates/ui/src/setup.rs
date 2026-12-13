@@ -433,7 +433,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .flex_col()
                 .gap(px(6.))
                 .child(
-                    "Review talks to GitHub through the GitHub CLI. Install it, then check again:",
+                    "Pinchline talks to GitHub through the GitHub CLI. Install it, then check again:",
                 )
                 .child(command(t, ("copy-gh", 0), INSTALL_GH, Some("↵"), on)),
         ),
@@ -473,7 +473,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child("Sign in so Review can list your pull requests and post your reviews.")
+                    .child("Sign in so Pinchline can list your pull requests and post your reviews.")
                     .child(div().flex().child(button(
                         t,
                         "sign-in",
@@ -513,7 +513,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                 on,
                             )),
                     )
-                    .child("Review continues by itself once you approve."),
+                    .child("Pinchline continues by itself once you approve."),
                 Login::Failed(e) => div()
                     .flex()
                     .flex_col()
@@ -661,7 +661,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             })),
                     )
                     .child(div().text_size(crate::components::fs(13.)).child(format!(
-                        "Installed, but Review does not see it? Put its full path in \
+                        "Installed, but Pinchline does not see it? Put its full path in \
                                  Settings ({}) and test it here.",
                         shell::platform::key_text("⌘,")
                     ))),
@@ -702,7 +702,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                     div()
                         .text_size(crate::components::fs(22.))
                         .font_weight(FontWeight::BOLD)
-                        .child("Set up Review"),
+                        .child("Set up Pinchline"),
                 )
                 .child(
                     div()

@@ -1,4 +1,4 @@
-//! User settings (T-040): `~/Library/Application Support/review/settings.json`.
+//! User settings (T-040): `~/Library/Application Support/pinchline/settings.json`.
 //!
 //! Each value resolves as: environment variable (dev and one-off runs) >
 //! the file > the built-in default. The file is written with the defaults
@@ -12,14 +12,14 @@ use std::sync::{OnceLock, RwLock};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The ACP agent to start (`REVIEW_AGENT_CMD`).
+    /// The ACP agent to start (`PINCHLINE_AGENT_CMD`).
     pub agent_cmd: Option<String>,
     /// Opacity of the dark tint over the blurred desktop, 0–255
-    /// (`REVIEW_GLASS_TINT`, hex).
+    /// (`PINCHLINE_GLASS_TINT`, hex).
     pub glass_tint: Option<u8>,
-    /// "solid" (default), "glass" or "aurora" (`REVIEW_BACKDROP`).
+    /// "solid" (default), "glass" or "aurora" (`PINCHLINE_BACKDROP`).
     pub backdrop: Option<String>,
-    /// Replace motion with short fades (`REVIEW_REDUCED_MOTION`); unset
+    /// Replace motion with short fades (`PINCHLINE_REDUCED_MOTION`); unset
     /// follows macOS "Reduce motion".
     pub reduced_motion: Option<bool>,
     /// Animate what a key press does (default off: keys act instantly,
@@ -33,7 +33,7 @@ pub struct Settings {
     /// Any motion at all (default off, user 2026-12-06): off, every change
     /// shows at once; on, the switches above and Motion apply.
     pub animations: Option<bool>,
-    /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
+    /// Where PR repositories are cloned (`PINCHLINE_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
     pub ui_font: Option<String>,
@@ -121,7 +121,7 @@ impl Settings {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                eprintln!("review: ignoring {}: {e}", path.display());
+                eprintln!("pinchline: ignoring {}: {e}", path.display());
                 Self::defaults()
             }),
             Err(_) => Self::defaults(),
@@ -137,7 +137,7 @@ impl Settings {
     }
 }
 
-/// The settings file's path (`$REVIEW_HOME` is honoured via
+/// The settings file's path (`$PINCHLINE_HOME` is honoured via
 /// `app_support_dir`).
 pub fn path() -> Option<PathBuf> {
     crate::session::app_support_dir().map(|d| d.join("settings.json"))
@@ -189,14 +189,14 @@ fn env(key: &str) -> Option<String> {
 
 pub fn agent_cmd() -> String {
     resolve(
-        env("REVIEW_AGENT_CMD"),
+        env("PINCHLINE_AGENT_CMD"),
         get().agent_cmd,
         agent::acp::DEFAULT_AGENT_CMD.to_string(),
     )
 }
 
 pub fn glass_tint() -> u8 {
-    let from_env = env("REVIEW_GLASS_TINT")
+    let from_env = env("PINCHLINE_GLASS_TINT")
         .and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok());
     resolve(from_env, get().glass_tint, crate::chrome::GLASS_TINT)
 }
@@ -213,9 +213,9 @@ pub fn set_keys(saved: &[(String, String)]) -> std::io::Result<()> {
     set(s)
 }
 
-/// The id of the chosen palette (`REVIEW_PALETTE` wins over the file).
+/// The id of the chosen palette (`PINCHLINE_PALETTE` wins over the file).
 pub fn palette_id() -> String {
-    let id = resolve(env("REVIEW_PALETTE"), get().palette, String::new());
+    let id = resolve(env("PINCHLINE_PALETTE"), get().palette, String::new());
     shell::theme::resolve_id(&id).to_string()
 }
 
@@ -247,7 +247,7 @@ fn backdrop_name() -> String {
     // Read under the lock without cloning every setting: this runs per frame
     // (corner radii ask for it many times).
     let file = store().read().ok().and_then(|s| s.backdrop.clone());
-    resolve(env("REVIEW_BACKDROP"), file, "solid".into())
+    resolve(env("PINCHLINE_BACKDROP"), file, "solid".into())
 }
 
 pub fn aurora() -> bool {
@@ -272,22 +272,22 @@ pub fn rr(v: f32) -> f32 {
 
 /// `None` = follow the system.
 pub fn reduced_motion() -> Option<bool> {
-    env("REVIEW_REDUCED_MOTION")
+    env("PINCHLINE_REDUCED_MOTION")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().reduced_motion)
 }
 
-/// Whether key presses animate (`REVIEW_KEY_MOTION=1`); off by default.
+/// Whether key presses animate (`PINCHLINE_KEY_MOTION=1`); off by default.
 pub fn key_motion() -> bool {
-    env("REVIEW_KEY_MOTION")
+    env("PINCHLINE_KEY_MOTION")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().key_motion)
         .unwrap_or(false)
 }
 
-/// Whether anything animates (`REVIEW_ANIMATIONS=1`); off by default.
+/// Whether anything animates (`PINCHLINE_ANIMATIONS=1`); off by default.
 pub fn animations() -> bool {
-    env("REVIEW_ANIMATIONS")
+    env("PINCHLINE_ANIMATIONS")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().animations)
         .unwrap_or(false)
@@ -305,13 +305,17 @@ pub fn tab_motion() -> bool {
 
 pub fn ui_font() -> Option<String> {
     // Inter is gone (T-145): a saved choice falls back to the system font.
-    env("REVIEW_UI_FONT")
+    env("PINCHLINE_UI_FONT")
         .or(get().ui_font)
         .filter(|f| f != "Inter")
 }
 
 pub fn code_font() -> String {
-    resolve(env("REVIEW_CODE_FONT"), get().code_font, CODE_FONT.into())
+    resolve(
+        env("PINCHLINE_CODE_FONT"),
+        get().code_font,
+        CODE_FONT.into(),
+    )
 }
 
 /// How much bigger or smaller than drawn the interface text is.
@@ -430,7 +434,7 @@ pub fn split_view() -> bool {
 }
 
 pub fn workspace() -> Option<PathBuf> {
-    env("REVIEW_WORKSPACE")
+    env("PINCHLINE_WORKSPACE")
         .map(PathBuf::from)
         .or_else(|| get().workspace)
         .or_else(|| crate::session::app_support_dir().map(|d| d.join("workspace")))

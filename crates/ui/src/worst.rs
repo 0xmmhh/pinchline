@@ -1,5 +1,5 @@
 //! Worst-case external data for stress-testing the UI (T-123,
-//! `REVIEW_WORST=1`). Everything GitHub (or the agent) sends is replaced or
+//! `PINCHLINE_WORST=1`). Everything GitHub (or the agent) sends is replaced or
 //! stretched at the boundary: nothing here is drawn differently, and nothing
 //! is cached or sent anywhere.
 //!
@@ -11,13 +11,13 @@ use git::{Entry, EntryKind, PrDetail, PrRef, QueueItem, QueueSection};
 
 /// Is the worst-case mode on?
 pub fn enabled() -> bool {
-    std::env::var("REVIEW_WORST").is_ok_and(|v| !v.is_empty() && v != "0")
+    std::env::var("PINCHLINE_WORST").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
-/// `REVIEW_WORST=2`: the odd rows come first, so a screenshot without
+/// `PINCHLINE_WORST=2`: the odd rows come first, so a screenshot without
 /// scrolling shows them (the longest comments move to the end).
 fn second_look() -> bool {
-    std::env::var("REVIEW_WORST").is_ok_and(|v| v == "2")
+    std::env::var("PINCHLINE_WORST").is_ok_and(|v| v == "2")
 }
 
 /// 39 characters: the longest login GitHub accepts.
@@ -201,8 +201,8 @@ pub fn plan(steps: &mut [crate::session::StepInfo], notes: &mut [agent::Note]) {
 /// an answer that stopped with a long error.
 pub fn ask() -> Vec<crate::ask::Msg> {
     let all = ask_all();
-    // REVIEW_WORST_ASK=2: only the end of it, to see the error without scrolling.
-    if std::env::var("REVIEW_WORST_ASK").is_ok_and(|v| v == "2") {
+    // PINCHLINE_WORST_ASK=2: only the end of it, to see the error without scrolling.
+    if std::env::var("PINCHLINE_WORST_ASK").is_ok_and(|v| v == "2") {
         let n = all.len();
         return all.into_iter().skip(n.saturating_sub(2)).collect();
     }
@@ -274,6 +274,7 @@ pub fn conversation() -> Vec<Entry> {
         "a1b2c3d4".repeat(12)
     );
     let mk = |author: &str, body: &str, kind: EntryKind, i: u32| Entry {
+        unsent: false,
         id: None,
         bot: false,
         author: author.into(),
