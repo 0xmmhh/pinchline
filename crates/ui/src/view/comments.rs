@@ -968,16 +968,17 @@ impl AppView {
                     } else {
                         syntax(i, l)
                     };
-                    let highlights: Vec<_> = rows::runs(&text, &spans, &[], None)
-                        .into_iter()
-                        .map(|r| {
-                            let style = gpui::HighlightStyle {
-                                color: r.role.map(|role| rgb(t.syntax(role)).into()),
-                                ..Default::default()
-                            };
-                            (r.range, style)
-                        })
-                        .collect();
+                    let highlights: Vec<_> =
+                        rows::runs(&text, &spans, &[], None, &rows::Found::default())
+                            .into_iter()
+                            .map(|r| {
+                                let style = gpui::HighlightStyle {
+                                    color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                                    ..Default::default()
+                                };
+                                (r.range, style)
+                            })
+                            .collect();
                     let (bg, rail) = match l.sign {
                         '+' => (Some(t.diff.add_bg), t.diff.add_rail),
                         '-' => (Some(t.diff.del_bg), t.diff.del_rail),

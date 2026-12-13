@@ -802,13 +802,23 @@ pub fn visible_lines(
 }
 
 /// One styled run of a line: syntax role, whether it is a changed token,
-/// and whether the block cursor sits on it.
+/// whether the block cursor sits on it and whether it matches the search
+/// (and is the match the cursor is on).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub range: Range<usize>,
     pub role: Option<SyntaxRole>,
     pub changed: bool,
     pub cursor: bool,
+    pub found: bool,
+    pub current: bool,
+}
+
+/// Search matches to mark in a line: all of them and the current one.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    pub all: Vec<Range<usize>>,
+    pub current: Option<Range<usize>>,
 }
 
 /// Split `text` into runs at every syntax, changed-token and cursor
@@ -818,6 +828,7 @@ pub fn runs(
     syntax: &[(Range<usize>, SyntaxRole)],
     changed: &[Range<usize>],
     block: Option<Range<usize>>,
+    found: &Found,
 ) -> Vec<Run> {
     let ok = |r: &Range<usize>| {
         r.start < r.end
@@ -838,6 +849,11 @@ pub fn runs(
     if let Some(r) = &block {
         cuts.extend([r.start, r.end]);
     }
+    let all: Vec<_> = found.all.iter().filter(|r| ok(r)).collect();
+    for r in &all {
+        cuts.extend([r.start, r.end]);
+    }
+    let current = found.current.clone().filter(|r| ok(r));
     cuts.sort_unstable();
     cuts.dedup();
     cuts.windows(2)
@@ -851,9 +867,11 @@ pub fn runs(
                     .map(|(_, role)| *role),
                 changed: changed.iter().any(|r| r.contains(&at)),
                 cursor: block.as_ref().is_some_and(|r| r.contains(&at)),
+                found: all.iter().any(|r| r.contains(&at)),
+                current: current.as_ref().is_some_and(|r| r.contains(&at)),
             }
         })
-        .filter(|r| r.role.is_some() || r.changed || r.cursor)
+        .filter(|r| r.role.is_some() || r.changed || r.cursor || r.found)
         .collect()
 }
 
@@ -1056,12 +1074,15 @@ mod tests {
             role,
             changed,
             cursor,
+            found: false,
+            current: false,
         };
         let r = runs(
             "let x = 1;",
             &[(0..3, SyntaxRole::Keyword), (8..9, SyntaxRole::Number)],
             std::slice::from_ref(&(4..9)),
             Some(0..1),
+            &Found::default(),
         );
         assert_eq!(
             r,
@@ -1074,7 +1095,30 @@ mod tests {
         );
         // Out of range and mid-character ranges are ignored.
         let none: &[(Range<usize>, SyntaxRole)] = &[(0..1, SyntaxRole::Keyword)];
-        assert_eq!(runs("é", none, std::slice::from_ref(&(0..9)), None), vec![]);
+        assert_eq!(
+            runs(
+                "é",
+                none,
+                std::slice::from_ref(&(0..9)),
+                None,
+                &Found::default()
+            ),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn search_matches_split_runs_and_mark_the_current_one() {
+        let found = Found {
+            all: vec![0..2, 6..8],
+            current: Some(6..8),
+        };
+        let r = runs("ab cd ab", &[], &[], None, &found);
+        let marks: Vec<_> = r
+            .iter()
+            .map(|r| (r.range.clone(), r.found, r.current))
+            .collect();
+        assert_eq!(marks, vec![(0..2, true, false), (6..8, true, true)]);
     }
 
     #[test]

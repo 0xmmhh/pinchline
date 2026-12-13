@@ -41,6 +41,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `]c` / `[c` | next / previous change |
 | `]f` / `[f` | next / previous file |
 | `⌘P` | go to a file by name |
+| `/` then `n` / `N` | search the code of the whole pull request (lower case ignores case), then next / previous match; `esc` clears it |
 | `⌘J` / `⌘K` | next / previous step |
 | `Shift+L` / `u` | mark a change as reviewed / undo |
 | `space` | fold a change to one row, or expand it again |

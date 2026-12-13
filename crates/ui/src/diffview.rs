@@ -178,6 +178,14 @@ pub struct HunkState<'a> {
     pub new_since: bool,
 }
 
+/// The `/` search as the lines draw it: the query and the match the cursor
+/// is on (`Session::hunks` index, line, bytes).
+#[derive(Clone)]
+pub struct SearchMark<'a> {
+    pub query: &'a str,
+    pub current: Option<(usize, usize, std::ops::Range<usize>)>,
+}
+
 /// The open composer: its fields and what its buttons show.
 pub struct ComposerUi<'a> {
     pub field: &'a gpui::Entity<gpui_component::input::TextareaState>,
@@ -210,6 +218,8 @@ pub struct Ctx<'a> {
     pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
     /// The inline comment composer, when open (T-080).
     pub composer: Option<ComposerUi<'a>>,
+    /// The `/` search's query and current match, to light up.
+    pub search: Option<SearchMark<'a>>,
     /// The agent's name on note cards (`omp`).
     pub agent: &'a str,
     /// A note card's buttons and the hidden-note marks.
@@ -524,10 +534,39 @@ fn line_cell(
     let syntax = cx.s.line_syntax(&h.path, line);
     // In split view a context line shows twice: the arrow sits on the right.
     let arrow = at_cursor && !(gutter == Gutter::Old && line.kind == LineKind::Context);
-    let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, None)
+    // `/` search: every match on the line, the one the cursor is on solid.
+    let found = cx
+        .search
+        .as_ref()
+        .map(|q| crate::rows::Found {
+            all: crate::view::find_all(&text, q.query),
+            current: q
+                .current
+                .as_ref()
+                .filter(|(k, line, _)| *k == st.k && *body == Some(*line))
+                .map(|(_, _, r)| r.clone()),
+        })
+        .unwrap_or_default();
+    let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, None, &found)
         .into_iter()
         .map(|r| {
-            let style = if r.cursor {
+            // Amber as in most editors: every match tinted, the current
+            // one solid.
+            let style = if r.current {
+                HighlightStyle {
+                    color: Some(rgb(t.colors.surface).into()),
+                    background_color: Some(rgb(t.colors.note_fg).into()),
+                    ..Default::default()
+                }
+            } else if r.found {
+                HighlightStyle {
+                    color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                    background_color: Some(
+                        rgba(components::with_alpha(t.colors.note_fg, 0x40)).into(),
+                    ),
+                    ..Default::default()
+                }
+            } else if r.cursor {
                 HighlightStyle {
                     color: Some(rgb(t.colors.surface).into()),
                     background_color: Some(rgb(t.colors.ink).into()),

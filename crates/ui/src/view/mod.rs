@@ -8,6 +8,8 @@ mod keys;
 mod markdown_view;
 mod open;
 mod picker;
+mod search;
+pub(crate) use search::find_all;
 mod queue_screen;
 mod render;
 mod script;
@@ -226,6 +228,8 @@ pub struct AppView {
     help_scroll: ScrollHandle,
     /// `⌘P`: the command palette, when open.
     picker: Option<picker::Picker>,
+    /// `/` in the Code tab: the search of the diff and its matches.
+    diff_search: Option<search::DiffSearch>,
     picker_scroll: ScrollHandle,
     /// A theme the palette shows before it is picked.
     theme_preview: Option<String>,
@@ -936,6 +940,7 @@ impl AppView {
             help_msg: None,
             help_scroll: ScrollHandle::new(),
             picker: None,
+            diff_search: None,
             picker_scroll: ScrollHandle::new(),
             theme_preview: None,
             help_query: String::new(),

@@ -134,6 +134,12 @@ impl AppView {
                 (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }
+            // So does the search bar while it is typed in.
+            if self.search().is_some_and(|s| s.typing) {
+                self.search_press(name, Some(&ch), (ctrl, alt, cmd), cx);
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
             // The keys screen owns the keyboard while it is open.
             if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
                 (ctrl, cmd, alt) = (false, false, false);

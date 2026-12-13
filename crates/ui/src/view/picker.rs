@@ -65,7 +65,6 @@ const NOT_LISTED: &[KeyAction] = &[
 /// Commands of the queue, listed nowhere else.
 const QUEUE_ONLY: &[KeyAction] = &[
     KeyAction::ReviewFirst,
-    KeyAction::Filter,
     KeyAction::OpenLocal,
     KeyAction::OpenPrLink,
 ];

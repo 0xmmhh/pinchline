@@ -136,6 +136,9 @@ pub enum KeyAction {
     CommandPalette,
     /// `⌘P` the palette with the pull request's files only.
     FindFile,
+    /// `n` the next match of the `/` search in the code (`⇧N` the
+    /// previous one while matches are lit).
+    SearchNext,
 }
 
 impl KeyAction {
@@ -209,6 +212,7 @@ impl KeyAction {
             KeyAction::SuggestChange => "M",
             KeyAction::CommandPalette => "⌘⇧P",
             KeyAction::FindFile => "⌘P",
+            KeyAction::SearchNext => "n",
         }
     }
 }

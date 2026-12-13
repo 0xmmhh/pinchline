@@ -60,6 +60,10 @@ impl AppView {
         if self.picker.is_some() {
             return self.picker_key(ev, cx);
         }
+        // So does the search bar while it is typed in.
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_key_event(ev, cx);
+        }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
         }
@@ -330,6 +334,9 @@ impl AppView {
                 tab: Tab::Conversation,
                 ..
             } if self.conversation_key(action, cx) => {}
+            Screen::Workspace {
+                tab: Tab::Changes, ..
+            } if self.visual.is_none() && self.search_key(action, cx) => {}
             Screen::Workspace { .. } if self.visual_key(action, cx) => {}
             Screen::Workspace {
                 tab: Tab::Changes, ..

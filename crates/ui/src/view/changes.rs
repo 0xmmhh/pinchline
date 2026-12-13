@@ -1287,6 +1287,13 @@ impl AppView {
                     let from = self.composer_from?;
                     (s == step).then_some(((i, from), (i, line)))
                 }),
+            search: self.search().filter(|s| !s.query.is_empty()).map(|s| {
+                let current = s.at.and_then(|i| self.search_hits().get(i).cloned());
+                diffview::SearchMark {
+                    query: &s.query,
+                    current: current.map(|h| (self.s.steps[h.step].hunks[h.hunk], h.line, h.range)),
+                }
+            }),
             composer: self
                 .comment_field
                 .as_ref()
@@ -1851,7 +1858,7 @@ impl AppView {
                             )
                         },
                     )
-                    .when_some(self.bottom_pill(now), |d, pill| {
+                    .when_some(self.bottom_pill(now), |d, (pill, left)| {
                         d.child(
                             div()
                                 .absolute()
@@ -1862,15 +1869,30 @@ impl AppView {
                                 // narrow the window (an error ran out of it).
                                 .px(px(16.))
                                 .flex()
-                                .justify_center()
+                                // The search bar sits left, where the key
+                                // bar is, clear of the Ask pill.
+                                .when(left, |d| d.justify_start())
+                                .when(!left, |d| d.justify_center())
                                 .child(pill),
                         )
                     }),
             )
     }
 
+    /// The pill and whether it sits on the left (the search bar).
+    pub(super) fn bottom_pill(&self, now: Instant) -> Option<(gpui::Div, bool)> {
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_bar().map(|b| (b, true));
+        }
+        let pill = self.center_pill(now);
+        match pill {
+            Some(p) => Some((p, false)),
+            None => self.search_bar().map(|b| (b, true)),
+        }
+    }
+
     /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
-    pub(super) fn bottom_pill(&self, now: Instant) -> Option<gpui::Div> {
+    fn center_pill(&self, now: Instant) -> Option<gpui::Div> {
         let t = &self.theme;
         let bar = || {
             components::glass_bar(t)

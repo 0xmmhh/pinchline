@@ -254,6 +254,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-r"], KeyAction::RetryAgent),
     (Mode::Normal, &["left"], KeyAction::OtherSide),
     (Mode::Normal, &["/"], KeyAction::Filter),
+    (Mode::Normal, &["n"], KeyAction::SearchNext),
     (Mode::Normal, &["]", "t"], KeyAction::NextThread),
     (Mode::Normal, &["[", "t"], KeyAction::PrevThread),
     (Mode::Normal, &["right"], KeyAction::OtherSide),
@@ -356,6 +357,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevThread, "Previous comment thread"),
             (KeyAction::NextNote, "Next agent note"),
             (KeyAction::PrevNote, "Previous agent note"),
+            (KeyAction::SearchNext, "Next match of the search"),
         ],
     ),
     (
@@ -385,7 +387,10 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             ),
             (KeyAction::NoteDismiss, "Hide / show the note"),
             (KeyAction::ToggleNoteText, "Show more / less of the note"),
-            (KeyAction::ToggleNotes, "Hide / show AI notes"),
+            (
+                KeyAction::ToggleNotes,
+                "Hide / show AI notes (previous match while searching)",
+            ),
             (KeyAction::VisualLine, "Select lines"),
             (KeyAction::Yank, "Copy selection"),
             (KeyAction::CopyForAgent, "Copy review as an AI prompt"),
@@ -431,7 +436,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
                 "Start with the first PR waiting for you",
             ),
             (KeyAction::Refresh, "Refresh from GitHub"),
-            (KeyAction::Filter, "Filter the queue"),
+            (KeyAction::Filter, "Filter the queue, or search the code"),
             (KeyAction::OpenLocal, "Open a local repository"),
             (KeyAction::OpenPrLink, "Open a pull request from a link"),
             (KeyAction::OpenOnGithub, "Open on GitHub"),
@@ -825,16 +830,16 @@ mod tests {
             press(&mut km, Mode::Normal, "shift-l", 0),
             acts(&[KeyAction::Approve])
         );
-        km.set_override(KeyAction::Approve, vec![key("n")]);
+        km.set_override(KeyAction::Approve, vec![key("b")]);
         assert_eq!(
-            press(&mut km, Mode::Normal, "n", 0),
+            press(&mut km, Mode::Normal, "b", 0),
             acts(&[KeyAction::Approve])
         );
         assert_eq!(press(&mut km, Mode::Normal, "shift-l", 0), Feed::Unbound);
         assert!(km.is_custom(KeyAction::Approve));
-        assert_eq!(km.label(KeyAction::Approve), "n");
+        assert_eq!(km.label(KeyAction::Approve), "b");
         // An action with alternates keeps them: j moves, so does the arrow.
-        km.set_override(KeyAction::MoveDown, vec![key("n")]);
+        km.set_override(KeyAction::MoveDown, vec![key("b")]);
         assert_eq!(
             press(&mut km, Mode::Normal, "down", 0),
             acts(&[KeyAction::MoveDown])
@@ -852,19 +857,19 @@ mod tests {
     #[test]
     fn overrides_round_trip_through_the_settings_file() {
         let mut km = Keymap::default_bindings();
-        km.set_override(KeyAction::Approve, vec![key("n")]);
+        km.set_override(KeyAction::Approve, vec![key("b")]);
         km.set_override(KeyAction::GoTop, vec![key("g"), key("h")]);
         let saved = km.saved_overrides();
         assert_eq!(
             saved,
             vec![
-                ("Approve".to_string(), "n".to_string()),
+                ("Approve".to_string(), "b".to_string()),
                 ("GoTop".to_string(), "g h".to_string())
             ]
         );
         let mut again = Keymap::with_overrides(&saved);
         assert_eq!(
-            press(&mut again, Mode::Normal, "n", 0),
+            press(&mut again, Mode::Normal, "b", 0),
             acts(&[KeyAction::Approve])
         );
         assert_eq!(press(&mut again, Mode::Normal, "g", 0), Feed::Pending);
@@ -899,7 +904,7 @@ mod tests {
         assert_eq!(km.conflict(&[key("j")], KeyAction::MoveDown), None);
         // `g` starts gg / gd / gs: taking it alone would shadow them.
         assert!(km.conflict(&[key("g")], KeyAction::Approve).is_some());
-        assert_eq!(km.conflict(&[key("n")], KeyAction::Approve), None);
+        assert_eq!(km.conflict(&[key("b")], KeyAction::Approve), None);
         // The fixed keys cannot be changed.
         assert!(!rebindable(KeyAction::Cancel) && !rebindable(KeyAction::Confirm));
         assert!(rebindable(KeyAction::Approve));
@@ -1289,6 +1294,7 @@ mod tests {
                     ("[t", "Previous comment thread"),
                     ("]n", "Next agent note"),
                     ("[n", "Previous agent note"),
+                    ("n", "Next match of the search"),
                 ],
             ),
             (
@@ -1315,7 +1321,7 @@ mod tests {
                     ("X", "Resolve / reopen the comment thread"),
                     ("x", "Hide / show the note"),
                     ("e", "Show more / less of the note"),
-                    ("N", "Hide / show AI notes"),
+                    ("N", "Hide / show AI notes (previous match while searching)"),
                     ("V", "Select lines"),
                     ("y", "Copy selection"),
                     ("Y", "Copy review as an AI prompt"),
@@ -1352,7 +1358,7 @@ mod tests {
                     ("q", "Back one level / quit"),
                     ("p", "Start with the first PR waiting for you"),
                     ("r", "Refresh from GitHub"),
-                    ("/", "Filter the queue"),
+                    ("/", "Filter the queue, or search the code"),
                     ("O", "Open a local repository"),
                     ("⌘L", "Open a pull request from a link"),
                     ("o", "Open on GitHub"),
