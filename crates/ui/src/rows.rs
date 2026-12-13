@@ -13,8 +13,12 @@ pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
 /// The inline comment composer under a line (C.5, v1-05).
 pub const COMPOSER_H: f32 = 150.;
-/// An agent note card under its line (C.4, v1-06).
-pub const NOTE_H: f32 = 140.;
+/// A note or comment card without its text: the space around it (10 px a
+/// side), its padding (11 above, 14 below), header and button rows (24 px
+/// each), the gaps between the rows (6 px each) and the border.
+const CARD_CHROME: f32 = 20. + 11. + 14. + 24. + 24. + 6. + 6. + 2.;
+/// An agent note card under its line (C.4, v1-06), two lines of text.
+pub const NOTE_H: f32 = CARD_CHROME + 2. * NOTE_LINE_H;
 /// Width of a character of a note's 15 px text, px, ×100. Measured from the
 /// real font by the view (`set_body_em`); until then the monospace guess.
 static BODY_EM_X100: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(850);
@@ -40,12 +44,15 @@ const BODY_SLACK: f32 = 1.04;
 /// One text line of a note card.
 pub const NOTE_LINE_H: f32 = 21.;
 
-/// A comment card: its header row (name, when, Hide, Show more) and the
-/// `lines` lines of text it shows, nothing else (user, 2026-12-07: the note
-/// layout left empty space between the text and its buttons).
+/// A comment card: drawn like a note, but a one-line comment keeps one
+/// line (user, 2026-12-07: no empty line between the text and its buttons).
 pub fn comment_height(lines: u8) -> f32 {
-    // Outer 12 + inner 16 padding, the 24 px header, a 4 px gap, borders.
-    12. + 16. + 24. + 4. + 2. + NOTE_LINE_H * f32::from(lines.max(1))
+    card_height(lines.max(1))
+}
+
+/// A note or comment card showing exactly `lines` lines of text.
+pub fn card_height(lines: u8) -> f32 {
+    CARD_CHROME + NOTE_LINE_H * f32::from(lines)
 }
 
 /// A note card showing `lines` lines of its text (`NOTE_H` holds two).

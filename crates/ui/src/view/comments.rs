@@ -304,6 +304,16 @@ impl AppView {
         {
             v.update(cx, |r, cx| r.set_value("", window, cx));
         }
+        // Typed by a REVIEW_SCRIPT step (dev); `set_value` sends no Change
+        // event, so the queue filter is applied here.
+        if let Some(text) = self.script_type.take()
+            && let Some(f) = self.composing.and_then(|f| self.field(f).cloned())
+        {
+            if self.composing == Some(Field::Filter) {
+                self.queue.set_filter(&text);
+            }
+            f.update(cx, |r, cx| r.set_value(text, window, cx));
+        }
         match self.focus_field.take() {
             Some(Some(f)) => {
                 if let Some(field) = self.field(f).cloned() {
