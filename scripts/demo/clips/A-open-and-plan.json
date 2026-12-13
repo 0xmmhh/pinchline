@@ -1,0 +1,19 @@
+{
+  "gif": false,
+  "start": ["mark keep", 0, 0],
+  "end": ["reached plan", 0, 0.4],
+  "fast": [[["keys \\n", 0, 0.4], ["reached description", 0, 0], 6, false],
+           [["reached description", 0, 1.0], ["reached plan", 0, -0.2], 10]],
+  "cams": [
+    {"at": ["keys /", 0, -0.05], "to": [720, 194, 1.9]},
+    {"at": ["submit", 0, 0.1], "to": [720, 300, 1.5]},
+    {"at": ["keys \\n", 0, 0.1], "to": "full"},
+    {"at": ["reached description", 0, 0.2], "to": [620, 834, 2.2]},
+    {"at": ["reached plan", 0, -0.1], "to": "full"}
+  ],
+  "captions": [
+    {"at": ["keys /", 0, 0], "dur": 1.6, "text": "Find any pull request with /"},
+    {"at": ["reached description", 0, 0.2], "dur": 2.1, "text": "The agent reads the PR and plans your review", "pos": "top"}
+  ],
+  "keys": {"/": "Filter", "\\n": "Open"}
+}

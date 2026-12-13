@@ -1,5 +1,5 @@
 // Records one window of a process with ScreenCaptureKit:
-//   rec <pid> <seconds> <out.mov>
+//   rec <pid> <seconds> <out.mov> [title-substring]
 // Prints "first-frame <unix ms>" when the first frame is written.
 import AppKit
 import AVFoundation
@@ -24,7 +24,7 @@ final class Sink: NSObject, SCStreamOutput {
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: w, AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 40_000_000],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 24_000_000],
         ])
         input.expectsMediaDataInRealTime = true
         writer.add(input)
@@ -44,7 +44,8 @@ final class Sink: NSObject, SCStreamOutput {
 }
 
 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-guard let win = content.windows.filter({ $0.owningApplication?.processID == pid && $0.isOnScreen }).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+let titled = args.count > 4 ? args[4] : ""
+guard let win = content.windows.filter({ $0.owningApplication?.processID == pid && $0.isOnScreen && (titled.isEmpty || ($0.title ?? "").contains(titled)) }).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
     print("no window for pid \(pid)"); exit(1)
 }
 let filter = SCContentFilter(desktopIndependentWindow: win)
@@ -59,7 +60,20 @@ let stream = SCStream(filter: filter, configuration: cfg, delegate: nil)
 try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "rec"))
 try await stream.startCapture()
 print("size \(cfg.width)x\(cfg.height)"); fflush(stdout)
-try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+// Stop after `seconds`, or earlier on SIGTERM / SIGINT.
+var stop = false
+signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN)
+let sources = [SIGTERM, SIGINT].map { sig -> DispatchSourceSignal in
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+    src.setEventHandler { stop = true }
+    src.resume()
+    return src
+}
+let began = Date()
+while !stop && Date().timeIntervalSince(began) < seconds {
+    try await Task.sleep(nanoseconds: 100_000_000)
+}
+_ = sources
 try await stream.stopCapture()
 sink.input.markAsFinished()
 await sink.writer.finishWriting()

@@ -187,6 +187,11 @@ impl AppView {
                 _ => self.open.clone(),
             };
             match target {
+                // REVIEW_NO_BROWSER=1 only logs the link (dev: a demo recording
+                // shows the page in another browser).
+                Some(Target::Pr(pr)) if std::env::var_os("REVIEW_NO_BROWSER").is_some() => {
+                    eprintln!("review: open {}", pr_url(&pr));
+                }
                 Some(Target::Pr(pr)) => cx.open_url(&pr_url(&pr)),
                 _ => self.show_toast("A local review has no GitHub page".into(), cx),
             }

@@ -1,0 +1,27 @@
+# Take A: queue, filter, open the PR, the agent plans it live; then a look
+# at the steps (for the layout of take B). Posts nothing.
+wait 1500
+mark keep
+wait 700
+keys /
+wait 250
+type create orders
+wait 400
+submit
+wait 700
+keys \n
+until description 60
+mark desc
+until plan 600
+mark planned
+wait 1500
+mark split
+keys \n
+until workspace 20
+wait 1500
+keys ⌘j
+wait 1500
+keys ⌘j
+wait 1500
+keys ⌘j
+wait 1000

@@ -1,0 +1,16 @@
+{
+  "gif": false,
+  "crop": [0, 116, 1440, 753],
+  "start": ["mark page1", 0, 3.6],
+  "end": ["mark page2", 0, 5.0],
+  "fast": [[["mark page2", 0, 0], ["mark page2", 0, 2.6], 50]],
+  "cams": [
+    {"at": ["mark page1", 0, 3.6], "to": [720, 230, 1.3], "dur": 0},
+    {"at": ["mark page2", 0, 2.6], "to": [600, 280, 1.45], "dur": 0}
+  ],
+  "captions": [
+    {"at": ["mark page1", 0, 3.7], "dur": 1.9, "text": "On GitHub: your review and its comments"},
+    {"at": ["mark page2", 0, 2.7], "dur": 2.0, "text": "…and the approval"}
+  ],
+  "keys": {}
+}

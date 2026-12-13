@@ -13,6 +13,11 @@
 
 An event is [step text, which occurrence, seconds after it]. Camera targets
 are [x, y, zoom] in window points (1440 x 870); "full" shows the whole window.
+"crop": [x, y, w, h] shows only that part of the recording (points), and
+"captions": [{"at": event, "dur": 2.0, "text": "...", "pos": "top"}] adds
+subtitles (at the bottom unless "pos" is "top").
+"fast": [[from-event, to-event, rate]] speeds a stretch up (a "N× speed"
+badge shows up to 10×; above that it is a cut).
 Writes <name>.mp4 (1920 x 1200, 60 fps) and <name>.gif (960 wide, 15 fps).
 """
 
@@ -26,13 +31,23 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FPS = 60
 OUT_W, OUT_H = 1920, 1200
-WIN_W, WIN_H = 1440, 870  # window size in points
 SRC_SCALE = 2.0  # recorded pixels per point
-MARGIN_X = 64
-S = (OUT_W - 2 * MARGIN_X) / WIN_W  # canvas pixels per window point
-WX, WY = MARGIN_X, (OUT_H - WIN_H * S) / 2  # window origin on the canvas
+MARGIN = 64
 RADIUS = 14
-FULL = [WIN_W / 2, WIN_H / 2, 1.0]
+CROP = (0, 0, 1440, 870)  # the part of the recording shown, in points
+
+
+def set_window(crop):
+    """Size and place the shown part of the recording on the canvas."""
+    global CROP, WIN_W, WIN_H, S, WX, WY, FULL
+    CROP = crop
+    WIN_W, WIN_H = crop[2], crop[3]
+    S = min((OUT_W - 2 * MARGIN) / WIN_W, (OUT_H - 2 * MARGIN) / WIN_H)
+    WX, WY = (OUT_W - WIN_W * S) / 2, (OUT_H - WIN_H * S) / 2
+    FULL = [WIN_W / 2, WIN_H / 2, 1.0]
+
+
+set_window(CROP)
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(HERE, "..", "..", "assets", "fonts")
 
@@ -49,6 +64,8 @@ def load_events(rec):
 def at(events, spec):
     name, n, dt = spec
     hits = [t for e, t in events if e == name]
+    if not hits:  # "type" matches "type Some text"
+        hits = [t for e, t in events if e.startswith(name + " ")]
     if len(hits) <= n:
         sys.exit(f"no event {name!r} #{n}")
     return hits[n] + dt
@@ -136,6 +153,16 @@ def keycap_image(keys, label):
     return im
 
 
+def caption_image(text):
+    font = ImageFont.truetype(os.path.join(FONTS, "OpenMono-Bold.ttf"), 34)
+    w = int(font.getlength(text)) + 56
+    im = Image.new("RGBA", (w + 8, 76), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([4, 4, w + 4, 72], 18, fill=(12, 14, 18, 230), outline=(255, 255, 255, 40), width=2)
+    d.text((32, 18), text, font=font, fill=(244, 246, 250, 255))
+    return im
+
+
 def key_tokens(raw):
     raw = raw.replace("\\n", "↵").replace("\\e", "esc").replace("\\t", "⇥")
     out, i = [], 0
@@ -162,15 +189,18 @@ def key_tokens(raw):
 def main():
     cfg_path, rec, out_dir = sys.argv[1:4]
     cfg = json.load(open(cfg_path))
+    if "crop" in cfg:
+        set_window(tuple(cfg["crop"]))
     name = os.path.splitext(os.path.basename(cfg_path))[0]
     events = load_events(rec)
     t0, t1 = at(events, cfg["start"]), at(events, cfg["end"])
     moves = []
     for m in cfg.get("cams", []):
         to = FULL if m["to"] == "full" else m["to"]
-        moves.append((at(events, m["at"]) - t0, m.get("dur", 0.8), to))
+        moves.append((at(events, m["at"]) - t0, m.get("dur", 0.35), to))
     # "fast": [[from-event, to-event, rate], ...] plays those stretches faster.
-    fast = sorted((at(events, a) - t0, at(events, b) - t0, r) for a, b, r in cfg.get("fast", []))
+    fast = sorted((at(events, f[0]) - t0, at(events, f[1]) - t0, f[2]) for f in cfg.get("fast", []))
+    quiet = {round(at(events, f[0]) - t0, 3) for f in cfg.get("fast", []) if len(f) > 3 and not f[3]}
 
     def out_len():
         return (t1 - t0) - sum((b - a) * (1 - 1 / r) for a, b, r in fast)
@@ -208,6 +238,12 @@ def main():
     shows = []  # (start, end, image)
     counts = {}
     for e, t in events:
+        if e.startswith("hold "):
+            parts = e.split()
+            e = "keys " + parts[1]
+            reps = int(parts[2]) if len(parts) > 2 else 1
+        else:
+            reps = 1
         if not e.startswith("keys "):
             continue
         raw = e[5:]
@@ -221,17 +257,26 @@ def main():
         start = out_time(t - t0)
         if shows and shows[-1][3] == raw and start - shows[-1][0] < 1.0:
             s0, _, _, _, rep = shows[-1]
-            shows[-1] = (s0, start + 1.3, keycap_image(key_tokens(raw), f"{label}  ×{rep + 1}"), raw, rep + 1)
+            shows[-1] = (s0, start + 1.0, keycap_image(key_tokens(raw), f"{label}  ×{rep + 1}"), raw, rep + 1)
             continue
-        shows.append((start, start + 1.3, keycap_image(key_tokens(raw), label), raw, 1))
+        text = f"{label}  ×{reps}" if reps > 1 else label
+        shows.append((start, start + 1.0, keycap_image(key_tokens(raw), text), raw, reps))
     for x in cfg.get("extra", []):
         start = out_time(at(events, x["at"]) - t0)
-        shows.append((start, start + 1.3, keycap_image(key_tokens(x["keys"]), x.get("label", "")), x["keys"], 1))
+        shows.append((start, start + 1.0, keycap_image(key_tokens(x["keys"]), x.get("label", "")), x["keys"], 1))
+
+    caps = []
+    for c in cfg.get("captions", []):
+        start = out_time(at(events, c["at"]) - t0)
+        caps.append((start, start + c.get("dur", 2.2), caption_image(c["text"]), c.get("pos") == "top"))
 
     bg = backdrop()
     os.makedirs(out_dir, exist_ok=True)
     mp4 = os.path.join(out_dir, f"{name}.mp4")
-    sw, sh = int(WIN_W * SRC_SCALE), int(WIN_H * SRC_SCALE)
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+         "-of", "csv=p=0", os.path.join(rec, "clip.mov")], capture_output=True, text=True).stdout
+    sw, sh = (int(v) for v in probe.strip().split(","))
     dec = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-ss", f"{t0:.3f}", "-i", os.path.join(rec, "clip.mov"),
          "-t", f"{t1 - t0:.3f}", "-vf", f"fps={FPS},scale={sw}:{sh}", "-f", "rawvideo",
@@ -268,9 +313,9 @@ def main():
         ix1, iy1 = min(WX + WIN_W * S, rx + vw), min(WY + WIN_H * S, ry + vh)
         ox0, oy0 = round((ix0 - rx) * z), round((iy0 - ry) * z)
         ox1, oy1 = round((ix1 - rx) * z), round((iy1 - ry) * z)
-        box = tuple(v for v in (
-            (ix0 - WX) / S * SRC_SCALE, (iy0 - WY) / S * SRC_SCALE,
-            (ix1 - WX) / S * SRC_SCALE, (iy1 - WY) / S * SRC_SCALE))
+        box = (
+            ((ix0 - WX) / S + CROP[0]) * SRC_SCALE, ((iy0 - WY) / S + CROP[1]) * SRC_SCALE,
+            ((ix1 - WX) / S + CROP[0]) * SRC_SCALE, ((iy1 - WY) / S + CROP[1]) * SRC_SCALE)
         part = src.resize((ox1 - ox0, oy1 - oy0), Image.LANCZOS, box=box, reducing_gap=2.0)
         mask = Image.new("L", (ox1 - ox0, oy1 - oy0), 0)
         wx0, wy0 = (WX - rx) * z - ox0, (WY - ry) * z - oy0
@@ -284,10 +329,17 @@ def main():
                 lift = int((1 - a) * 14)
                 layer = im.copy()
                 layer.putalpha(layer.getchannel("A").point(lambda v: int(v * a)))
-                frame.alpha_composite(layer, ((OUT_W - im.width) // 2, OUT_H - im.height - 34 + lift))
+                frame.alpha_composite(layer, (OUT_W - im.width - 28, OUT_H - im.height - 28 + lift))
+        for start, end, im, top in caps:
+            if start - 0.15 <= t <= end + 0.15:
+                a = min(ease((t - start + 0.15) / 0.15), ease((end + 0.15 - t) / 0.15))
+                layer = im.copy()
+                layer.putalpha(layer.getchannel("A").point(lambda v: int(v * a)))
+                y = 30 - int((1 - a) * 10) if top else OUT_H - im.height - 30 + int((1 - a) * 10)
+                frame.alpha_composite(layer, ((OUT_W - im.width) // 2, y))
         for a, b, r in fast:
             oa, ob = out_time(a), out_time(b)
-            if oa - 0.2 <= t <= ob + 0.2:
+            if r <= 10 and round(a, 3) not in quiet and oa - 0.2 <= t <= ob + 0.2:
                 al = min(ease((t - oa + 0.2) / 0.2), ease((ob + 0.2 - t) / 0.2))
                 layer = keycap_image([f"{r:g}×"], "speed")
                 layer.putalpha(layer.getchannel("A").point(lambda v: int(v * al)))
@@ -298,6 +350,9 @@ def main():
     enc.wait()
     dec.stdout.close()
     dec.wait()
+    if cfg.get("gif") is False:
+        print(f"{mp4} ({i} frames, {i / FPS:.1f} s)")
+        return
     gif = os.path.join(out_dir, f"{name}.gif")
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-i", mp4, "-vf",

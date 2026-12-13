@@ -5,8 +5,10 @@
 //! - `keys ⌘j`: replay keys through the keymap (`\n` Enter, `\t` Tab, `\e` esc).
 //! - `type Some text`: type into the field being edited, one character at a time.
 //! - `submit`: what ↵ or ⌘↵ does in the field being edited (Ask, comment,
-//!   queue filter).
-//! - `until workspace|description|plan|answer [seconds]`: wait for that state
+//!   queue filter, Finish review: approve).
+//! - `hold j 8 [ms]`: press a key 8 times, 45 ms apart (or `ms`), so the
+//!   cursor visibly travels.
+//! - `until workspace|description|plan|answer|submitted [seconds]`: wait for that state
 //!   (default at most 120 s).
 //! - `mark name`: only a log line.
 //!
@@ -51,8 +53,21 @@ impl AppView {
                 matches!(self.nav.screen, Screen::Description { .. })
                     && matches!(self.prepare, Prepare::Ready(..))
             }
-            "plan" => self.planning.is_none() && self.s.planned_by_agent,
+            // The plan of the active review, or of the PR prepared on the
+            // description screen.
+            "plan" => {
+                self.planning.is_none()
+                    && match &self.prepare {
+                        Prepare::Ready(_, s)
+                            if !matches!(self.nav.screen, Screen::Workspace { .. }) =>
+                        {
+                            s.planned_by_agent
+                        }
+                        _ => self.s.planned_by_agent,
+                    }
+            }
             "answer" => !self.ask_running(),
+            "submitted" => !self.submitting,
             _ => true,
         }
     }
@@ -92,6 +107,22 @@ impl AppView {
                             cx.notify();
                         });
                     }
+                    "hold" => {
+                        log("hold", &arg);
+                        let mut it = arg.split_whitespace();
+                        let key = unescape(it.next().unwrap_or("j"));
+                        let n: usize = it.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+                        let ms: u64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(45);
+                        for _ in 0..n {
+                            let _ = this.update(cx, |view, cx| {
+                                view.replay_keys(&key, cx);
+                                cx.notify();
+                            });
+                            cx.background_executor()
+                                .timer(Duration::from_millis(ms))
+                                .await;
+                        }
+                    }
                     "type" => {
                         log("type", &arg);
                         let mut typed = String::new();
@@ -114,6 +145,9 @@ impl AppView {
                             match view.composing {
                                 Some(Field::Ask) => view.submit_ask(cx),
                                 Some(Field::Comment) => view.add_to_review(cx),
+                                Some(Field::Verdict) => {
+                                    view.submit_review(git::Verdict::Approve, cx)
+                                }
                                 Some(Field::Filter) => {
                                     view.composing = None;
                                     view.focus_field = Some(None);
