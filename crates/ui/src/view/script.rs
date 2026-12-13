@@ -1,4 +1,4 @@
-//! `REVIEW_SCRIPT=<file>`: a timed script of key presses and typing for demo
+//! `PINCHLINE_SCRIPT=<file>`: a timed script of key presses and typing for demo
 //! recordings (dev). One step per line, `#` starts a comment:
 //!
 //! - `wait 1500`: pause 1.5 s.
@@ -13,7 +13,7 @@
 //!   (default at most 120 s).
 //! - `mark name`: only a log line.
 //!
-//! Each step is logged as `<unix ms>\t<kind>\t<arg>` to `REVIEW_SCRIPT_LOG`
+//! Each step is logged as `<unix ms>\t<kind>\t<arg>` to `PINCHLINE_SCRIPT_LOG`
 //! (stderr when unset), so a recording can be cut and annotated against it.
 
 use super::*;
@@ -25,7 +25,7 @@ fn log(kind: &str, arg: &str) {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let line = format!("{ms}\t{kind}\t{arg}\n");
-    match std::env::var("REVIEW_SCRIPT_LOG") {
+    match std::env::var("PINCHLINE_SCRIPT_LOG") {
         Ok(path) => {
             if let Ok(mut f) = std::fs::OpenOptions::new()
                 .create(true)
@@ -74,11 +74,11 @@ impl AppView {
     }
 
     pub(super) fn run_script(&mut self, cx: &mut Context<Self>) {
-        let Ok(path) = std::env::var("REVIEW_SCRIPT") else {
+        let Ok(path) = std::env::var("PINCHLINE_SCRIPT") else {
             return;
         };
         let Ok(text) = std::fs::read_to_string(&path) else {
-            eprintln!("review: script {path} could not be read");
+            eprintln!("pinchline: script {path} could not be read");
             return;
         };
         let steps: Vec<(String, String)> = text
@@ -107,6 +107,22 @@ impl AppView {
                             view.replay_keys(&keys, cx);
                             cx.notify();
                         });
+                    }
+                    // `size 1440x900`: the window resizes itself (screenshots
+                    // where the window manager keeps it small).
+                    "size" => {
+                        log("size", &arg);
+                        if let Some((w, h)) = arg.trim().split_once('x')
+                            && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+                        {
+                            cx.update(|cx| {
+                                for handle in cx.windows() {
+                                    let _ = handle.update(cx, |_, window, _| {
+                                        window.resize(gpui::size(gpui::px(w), gpui::px(h)))
+                                    });
+                                }
+                            });
+                        }
                     }
                     "hold" => {
                         log("hold", &arg);

@@ -36,7 +36,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: The keys you pressed or what you clicked, in order. Using `review --sandbox` helps if the bug shows there too.
+      description: The keys you pressed or what you clicked, in order. Using `pinchline --sandbox` helps if the bug shows there too.
       placeholder: |
         1. Open a pull request from the queue
         2. Press ]c three times

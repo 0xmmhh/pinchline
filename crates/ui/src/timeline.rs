@@ -1,7 +1,7 @@
 //! The Comments tab as a timeline (T-115): PR comments and reviews in
 //! order, a review's inline comments gathered into one thread per line, and
 //! a generated conversation for trying the tab with many comments
-//! (`REVIEW_MOCK_COMMENTS=N`, never sent anywhere).
+//! (`PINCHLINE_MOCK_COMMENTS=N`, never sent anywhere).
 
 use git::{Entry, EntryKind};
 

@@ -747,7 +747,7 @@ pub fn secure_app_dir() {
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("review: could not create {}: {e}", dir.display());
+        eprintln!("pinchline: could not create {}: {e}", dir.display());
         return;
     }
     #[cfg(unix)]
@@ -755,7 +755,7 @@ pub fn secure_app_dir() {
         use std::os::unix::fs::PermissionsExt;
         let private = std::fs::Permissions::from_mode(0o700);
         if let Err(e) = std::fs::set_permissions(&dir, private) {
-            eprintln!("review: could not make {} private: {e}", dir.display());
+            eprintln!("pinchline: could not make {} private: {e}", dir.display());
         }
     }
 }
@@ -781,11 +781,16 @@ fn read_inside(repo: &Path, path: &str) -> Option<String> {
     std::fs::read_to_string(full).ok()
 }
 
-/// The app's database of review progress (`review.db` in the app folder).
+/// The app's database of review progress (`pinchline.db` in the app folder).
 fn app_store() -> Option<store::Store> {
     let d = app_support_dir()?;
     std::fs::create_dir_all(&d).ok()?;
-    store::Store::open(d.join("review.db")).ok()
+    // The app was called Review: its database was `review.db`.
+    let db = d.join("pinchline.db");
+    if !db.exists() && d.join("review.db").exists() {
+        let _ = std::fs::rename(d.join("review.db"), &db);
+    }
+    store::Store::open(db).ok()
 }
 
 /// Forget the saved progress of every local review of `repo` (the sandbox's
@@ -795,7 +800,7 @@ pub fn forget_local(repo: &Path) {
         let prefix = local_key(repo, "");
         if let Err(e) = s.forget(&prefix) {
             eprintln!(
-                "review: could not forget the progress of {}: {e}",
+                "pinchline: could not forget the progress of {}: {e}",
                 repo.display()
             );
         }
@@ -809,9 +814,9 @@ fn local_key(repo: &Path, scope: &str) -> String {
     store::pr_key("local", &full.to_string_lossy(), 0) + &format!("@{scope}")
 }
 
-/// The app's folder (`shell::platform::data_dir`; `$REVIEW_HOME` overrides it).
+/// The app's folder (`shell::platform::data_dir`; `$PINCHLINE_HOME` overrides it).
 pub fn app_support_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("REVIEW_HOME") {
+    if let Ok(dir) = std::env::var("PINCHLINE_HOME") {
         return Some(PathBuf::from(dir));
     }
     // Tests never touch the user's real files.
@@ -1128,7 +1133,7 @@ mod tests {
         assert_eq!(s.steps.len(), 1);
         assert_eq!(s.file("b.rs").as_slice(), ["fn b() { 9 }"]);
         s.set_approved(&s.hunks[0].id, true);
-        assert!(app_support_dir().unwrap().join("review.db").exists());
+        assert!(app_support_dir().unwrap().join("pinchline.db").exists());
 
         // Re-opening the PR (e.g. after a restart) restores the approval.
         let again = Session::from_pr(wt.path().to_path_buf(), &detail, hunks);

@@ -10,11 +10,11 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-REVIEW_LIB=1
+PINCHLINE_LIB=1
 # shellcheck source=install.sh
 . "$here/install.sh"
 VERSION=v0.1.0-beta.1
-BASE=https://github.com/0xmmhh/review-tool/releases/download/$VERSION
+BASE=https://github.com/0xmmhh/pinchline/releases/download/$VERSION
 
 # --- the pretend system -----------------------------------------------------
 S_GIT=1; S_CLT=1; S_GH=1; S_BREW=1; S_PORT=0; S_SIGNED=1
@@ -149,7 +149,7 @@ sys_fetch() {
         printf ' 100.0%%\n'
     fi
     case "$2" in
-        */SHA256SUMS) printf '%s  Review-arm64.zip\n' "$HASH" >"$2" ;;
+        */SHA256SUMS) printf '%s  Pinchline-arm64.zip\n' "$HASH" >"$2" ;;
         *) echo demo >"$2" ;;
     esac
 }
@@ -160,7 +160,7 @@ sys_sha256() {
         echo "$HASH"
     fi
 }
-sys_unzip() { mkdir -p "$2/Review.app"; }
+sys_unzip() { mkdir -p "$2/Pinchline.app"; }
 sys_install_app() { nap; }
 
 # --- the situations ---------------------------------------------------------
@@ -173,7 +173,7 @@ describe() {
 scenario() {
     case "$1" in
         1) describe "1. Everything is already installed" \
-            "git and gh are there and gh is signed in: the installer says little and installs Review."
+            "git and gh are there and gh is signed in: the installer says little and installs Pinchline."
             ;;
         2) describe "2. gh is missing, Homebrew is available" \
             "Answer y to install gh with brew, or n to see what happens when you decline."

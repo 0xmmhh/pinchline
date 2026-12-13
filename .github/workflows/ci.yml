@@ -48,7 +48,7 @@ jobs:
           command: check advisories
 
   bundle:
-    name: release bundle (Review.app)
+    name: release bundle (Pinchline.app)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,11 +63,11 @@ jobs:
       - name: Run scripts/bundle.sh
         run: ./scripts/bundle.sh
 
-      - name: Upload Review.app
+      - name: Upload Pinchline.app
         uses: actions/upload-artifact@v7
         with:
-          name: Review.app
-          path: target/Review.app
+          name: Pinchline.app
+          path: target/Pinchline.app
           retention-days: 7
 
   # Windows and Linux are not supported yet (T-163): these jobs only report
@@ -144,16 +144,16 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $root = Join-Path $env:RUNNER_TEMP 'review-smoke'
+          $root = Join-Path $env:RUNNER_TEMP 'pinchline-smoke'
           New-Item -ItemType Directory -Force $root | Out-Null
-          $env:REVIEW_HOME = Join-Path $root 'home'
-          $env:REVIEW_SANDBOX_DIR = Join-Path $root 'sandbox'
-          $env:REVIEW_START = 'workspace'
-          $env:REVIEW_AGENT_CMD = 'false'
+          $env:PINCHLINE_HOME = Join-Path $root 'home'
+          $env:PINCHLINE_SANDBOX_DIR = Join-Path $root 'sandbox'
+          $env:PINCHLINE_START = 'workspace'
+          $env:PINCHLINE_AGENT_CMD = 'false'
           git config --global user.name ci
           git config --global user.email ci@example.com
           $log = Join-Path $root 'stderr.log'
-          $p = Start-Process -FilePath target\release\review.exe -ArgumentList '--sandbox' `
+          $p = Start-Process -FilePath target\release\pinchline.exe -ArgumentList '--sandbox' `
             -RedirectStandardError $log -RedirectStandardOutput (Join-Path $root 'stdout.log') -PassThru
           Start-Sleep -Seconds 15
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -172,6 +172,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-smoke
-          path: ${{ runner.temp }}/review-smoke/*.*
+          path: ${{ runner.temp }}/pinchline-smoke/*.*
           retention-days: 7
           if-no-files-found: ignore

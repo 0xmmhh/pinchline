@@ -7,16 +7,16 @@
 
 use std::path::{Path, PathBuf};
 
-const MARKER: &str = ".review-sandbox";
+const MARKER: &str = ".pinchline-sandbox";
 
-/// `$REVIEW_SANDBOX_DIR`, else `~/.review-sandbox`.
+/// `$PINCHLINE_SANDBOX_DIR`, else `~/.pinchline-sandbox`.
 pub fn default_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("REVIEW_SANDBOX_DIR") {
+    if let Ok(d) = std::env::var("PINCHLINE_SANDBOX_DIR") {
         return PathBuf::from(d);
     }
     shell::platform::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".review-sandbox")
+        .join(".pinchline-sandbox")
 }
 
 /// Make sure the sandbox exists (rebuilding it when `reset`), returning its path.

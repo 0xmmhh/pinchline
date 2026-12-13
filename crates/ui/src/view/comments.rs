@@ -85,7 +85,7 @@ impl AppView {
             self.conversation_error = None;
             return;
         }
-        if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
+        if let Some(n) = std::env::var("PINCHLINE_MOCK_COMMENTS")
             .ok()
             .and_then(|n| n.parse().ok())
         {
@@ -252,9 +252,9 @@ impl AppView {
         set(self, resolve, if resolve { me } else { None });
         self.threads_changed.insert(id, Instant::now());
         let node = t.id.clone();
-        // Dev: `REVIEW_THREADS_DRY=1` changes it here only, GitHub is not
+        // Dev: `PINCHLINE_THREADS_DRY=1` changes it here only, GitHub is not
         // asked (to try the key on a real PR without resolving anything).
-        let dry = std::env::var_os("REVIEW_THREADS_DRY").is_some();
+        let dry = std::env::var_os("PINCHLINE_THREADS_DRY").is_some();
         let job = cx.background_executor().spawn(async move {
             if dry {
                 return Ok(resolve);
@@ -508,7 +508,7 @@ impl AppView {
         {
             v.update(cx, |r, cx| r.set_value("", window, cx));
         }
-        // Typed by a REVIEW_SCRIPT step (dev); `set_value` sends no Change
+        // Typed by a PINCHLINE_SCRIPT step (dev); `set_value` sends no Change
         // event, so the queue filter is applied here.
         if let Some(text) = self.script_type.take()
             && let Some(f) = self.composing.and_then(|f| self.field(f).cloned())

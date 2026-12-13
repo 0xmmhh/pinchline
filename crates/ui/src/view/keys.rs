@@ -45,9 +45,9 @@ impl AppView {
 
     pub(super) fn on_key_inner(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         self.note_activity();
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             eprintln!(
-                "review: key {:?} char {:?} mode {:?}",
+                "pinchline: key {:?} char {:?} mode {:?}",
                 ev.keystroke.key,
                 ev.keystroke.key_char,
                 self.mode()
@@ -217,10 +217,10 @@ impl AppView {
                 _ => self.open.clone(),
             };
             match target {
-                // REVIEW_NO_BROWSER=1 only logs the link (dev: a demo recording
+                // PINCHLINE_NO_BROWSER=1 only logs the link (dev: a demo recording
                 // shows the page in another browser).
-                Some(Target::Pr(pr)) if std::env::var_os("REVIEW_NO_BROWSER").is_some() => {
-                    eprintln!("review: open {}", pr_url(&pr));
+                Some(Target::Pr(pr)) if std::env::var_os("PINCHLINE_NO_BROWSER").is_some() => {
+                    eprintln!("pinchline: open {}", pr_url(&pr));
                 }
                 Some(Target::Pr(pr)) => cx.open_url(&pr_url(&pr)),
                 _ => self.show_toast("A local review has no GitHub page".into(), cx),
@@ -441,7 +441,7 @@ impl AppView {
             _ => return false,
         };
         let max = f32::from(self.verdict_scroll.max_offset().y);
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             let b = self.verdict_scroll.bounds();
             let kids: Vec<String> = (0..4)
                 .filter_map(|i| self.verdict_scroll.bounds_for_item(i))
@@ -454,7 +454,7 @@ impl AppView {
                 })
                 .collect();
             eprintln!(
-                "review: verdict scroll h={:.0} max={max:.0} children={kids:?}",
+                "pinchline: verdict scroll h={:.0} max={max:.0} children={kids:?}",
                 f32::from(b.size.height)
             );
         }

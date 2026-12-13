@@ -15,25 +15,43 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The app's own folder, without the `$REVIEW_HOME` override:
-/// `~/Library/Application Support/review` on macOS, `%APPDATA%\review` on
-/// Windows, `$XDG_DATA_HOME/review` (or `~/.local/share/review`) elsewhere.
+/// The app's own folder, without the `$PINCHLINE_HOME` override:
+/// `~/Library/Application Support/pinchline` on macOS, `%APPDATA%\pinchline` on
+/// Windows, `$XDG_DATA_HOME/pinchline` (or `~/.local/share/pinchline`) elsewhere.
 pub fn data_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        Some(home_dir()?.join("Library/Application Support/review"))
+        Some(home_dir()?.join("Library/Application Support/pinchline"))
     } else if cfg!(windows) {
         let appdata = std::env::var_os("APPDATA").filter(|v| !v.is_empty());
         match appdata {
-            Some(d) => Some(PathBuf::from(d).join("review")),
-            None => Some(home_dir()?.join("AppData").join("Roaming").join("review")),
+            Some(d) => Some(PathBuf::from(d).join("pinchline")),
+            None => Some(
+                home_dir()?
+                    .join("AppData")
+                    .join("Roaming")
+                    .join("pinchline"),
+            ),
         }
     } else {
         let xdg = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty());
         match xdg {
-            Some(d) => Some(PathBuf::from(d).join("review")),
-            None => Some(home_dir()?.join(".local/share/review")),
+            Some(d) => Some(PathBuf::from(d).join("pinchline")),
+            None => Some(home_dir()?.join(".local/share/pinchline")),
         }
     }
+}
+
+/// Move the app's folder from its old name (the app was called Review until
+/// 2026-12-13: `…/review`) to [`data_dir`], once: settings, saved reviews and
+/// checkouts come along. Returns the new folder when it moved something.
+pub fn move_old_data() -> Option<PathBuf> {
+    let new = data_dir()?;
+    move_once(&new.with_file_name("review"), &new).then_some(new)
+}
+
+/// Rename `old` to `new` when `old` is a folder and `new` does not exist yet.
+fn move_once(old: &Path, new: &Path) -> bool {
+    !new.exists() && old.is_dir() && std::fs::rename(old, new).is_ok()
 }
 
 /// How to install the GitHub CLI here.
@@ -159,6 +177,23 @@ pub fn home_relative(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_old_folder_moves_once_and_never_over_a_new_one() {
+        let base = std::env::temp_dir().join(format!("pinchline-move-{}", std::process::id()));
+        let (old, new) = (base.join("review"), base.join("pinchline"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        assert!(super::move_once(&old, &new));
+        assert!(new.join("settings.json").exists() && !old.exists());
+        // A second start finds nothing to move.
+        assert!(!super::move_once(&old, &new));
+        // An old folder that comes back never replaces the new one.
+        std::fs::create_dir_all(&old).unwrap();
+        assert!(!super::move_once(&old, &new));
+        assert!(new.join("settings.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
     use super::*;
 
     #[test]
@@ -176,7 +211,7 @@ mod tests {
 
     #[test]
     fn programs_are_found_on_the_given_path() {
-        let t = std::env::temp_dir().join(format!("review-find-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("pinchline-find-{}", std::process::id()));
         std::fs::create_dir_all(&t).unwrap();
         let file = if cfg!(windows) { "tool.exe" } else { "tool" };
         std::fs::write(t.join(file), "").unwrap();

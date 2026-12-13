@@ -135,14 +135,14 @@ impl AppView {
         // ... and dropped after it, so code between frames never sees stale ones.
         self.frame_cards.get_mut().clear();
         self.fetch_avatars(cx);
-        // REVIEW_PROFILE=1 logs slow frames (building the element tree).
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        // PINCHLINE_PROFILE=1 logs slow frames (building the element tree).
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             let ms = frame_start.elapsed().as_secs_f32() * 1000.;
             let gap = self
                 .last_frame
                 .replace(frame_start)
                 .map_or(0., |l| (frame_start - l).as_secs_f32() * 1000.);
-            eprintln!("review: frame built in {ms:.1} ms, {gap:.1} ms since the last");
+            eprintln!("pinchline: frame built in {ms:.1} ms, {gap:.1} ms since the last");
         }
         div()
             .id("root")

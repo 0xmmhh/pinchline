@@ -4,7 +4,7 @@
 //!
 //! They write to GitHub, so they run only against a test pull request you
 //! name, one at a time (they share your one unsent review):
-//! `REVIEW_LIVE_PR=owner/repo#1 cargo test -p git --test live_posting -- --ignored --test-threads=1 --nocapture`
+//! `PINCHLINE_LIVE_PR=owner/repo#1 cargo test -p git --test live_posting -- --ignored --test-threads=1 --nocapture`
 //!
 //! The pull request must change `README.md` with lines 13 to 15 in its diff.
 
@@ -12,7 +12,7 @@ use git::{GithubRest, PrRef, ReviewComment, Side, SystemRunner, Verdict};
 use serde_json::Value;
 
 fn live_pr() -> Option<PrRef> {
-    let spec = std::env::var("REVIEW_LIVE_PR").ok()?;
+    let spec = std::env::var("PINCHLINE_LIVE_PR").ok()?;
     let (repo, n) = spec.split_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     Some(PrRef::new(owner, name, n.parse().ok()?))
@@ -108,7 +108,7 @@ fn find_comment(pr: &PrRef, body: &str) -> Value {
 }
 
 #[test]
-#[ignore = "writes to the pull request named in REVIEW_LIVE_PR"]
+#[ignore = "writes to the pull request named in PINCHLINE_LIVE_PR"]
 fn a_comment_now_on_three_lines_with_a_suggestion() {
     let Some(pr) = live_pr() else { return };
     let gh = GithubRest::new(SystemRunner);
@@ -132,7 +132,7 @@ fn a_comment_now_on_three_lines_with_a_suggestion() {
 }
 
 #[test]
-#[ignore = "writes to the pull request named in REVIEW_LIVE_PR"]
+#[ignore = "writes to the pull request named in PINCHLINE_LIVE_PR"]
 fn a_review_with_a_range_and_a_suggestion() {
     let Some(pr) = live_pr() else { return };
     let gh = GithubRest::new(SystemRunner);
@@ -175,7 +175,7 @@ fn a_review_with_a_range_and_a_suggestion() {
 }
 
 #[test]
-#[ignore = "writes to the pull request named in REVIEW_LIVE_PR"]
+#[ignore = "writes to the pull request named in PINCHLINE_LIVE_PR"]
 fn a_review_joins_the_review_left_unsent_on_github() {
     let Some(pr) = live_pr() else { return };
     let gh = GithubRest::new(SystemRunner);
@@ -218,7 +218,7 @@ fn a_review_joins_the_review_left_unsent_on_github() {
 }
 
 #[test]
-#[ignore = "writes to the pull request named in REVIEW_LIVE_PR"]
+#[ignore = "writes to the pull request named in PINCHLINE_LIVE_PR"]
 fn comment_now_joins_the_unsent_review_and_stays_unsent() {
     let Some(pr) = live_pr() else { return };
     let gh = GithubRest::new(SystemRunner);
@@ -258,7 +258,7 @@ fn comment_now_joins_the_unsent_review_and_stays_unsent() {
 }
 
 #[test]
-#[ignore = "writes to the pull request named in REVIEW_LIVE_PR"]
+#[ignore = "writes to the pull request named in PINCHLINE_LIVE_PR"]
 fn a_verdict_with_no_comments_sends_the_unsent_review() {
     let Some(pr) = live_pr() else { return };
     let gh = GithubRest::new(SystemRunner);

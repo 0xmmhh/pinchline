@@ -1,16 +1,16 @@
 #!/bin/sh
 # Record one demo clip: scripts/demo/record.sh <script.txt> <max-seconds> <out-dir> [extra env...]
 # Stops when the script logs its end.
-# Starts target/release/review in a separate REVIEW_HOME ($DEMO_HOME), makes its window
+# Starts target/release/pinchline in a separate PINCHLINE_HOME ($DEMO_HOME), makes its window
 # fullscreen in AeroSpace, records it with the ScreenCaptureKit recorder ($REC) and
 # writes clip.mov, script.log (step times) and rec.out (first frame time).
 set -e
 script=$1; secs=$2; out=$3; shift 3
 mkdir -p "$out"; rm -f "$out/script.log"
-bin=$(cd "$(dirname "$0")/../.." && pwd)/target/release/review
+bin=$(cd "$(dirname "$0")/../.." && pwd)/target/release/pinchline
 cd "$DEMO_HOME"  # outside any repository: no "Local changes" row
-env REVIEW_HOME="$DEMO_HOME" REVIEW_AGENT_CMD="$DEMO_AGENT" REVIEW_SCRIPT="$script" \
-  REVIEW_SCRIPT_LOG="$out/script.log" "$@" \
+env PINCHLINE_HOME="$DEMO_HOME" PINCHLINE_AGENT_CMD="$DEMO_AGENT" PINCHLINE_SCRIPT="$script" \
+  PINCHLINE_SCRIPT_LOG="$out/script.log" "$@" \
   perl -e "alarm $((secs + 20)); exec @ARGV" "$bin" > "$out/app.err" 2>&1 &
 app=$!
 for i in $(seq 1 50); do

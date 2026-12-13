@@ -1,16 +1,16 @@
-# Review installer for Windows (T-177, T-184).
-#   irm https://github.com/0xmmhh/review-tool/releases/latest/download/install.ps1 | iex
+# Pinchline installer for Windows (T-177, T-184).
+#   irm https://github.com/0xmmhh/pinchline/releases/latest/download/install.ps1 | iex
 #
 # Checks for git and the GitHub CLI (gh) first. If one is missing it finds a
 # package manager (winget, Scoop or Chocolatey), shows the exact command it
-# would run and asks before running it. Then it downloads Review, checks it
-# against SHA256SUMS and unpacks review.exe into %LOCALAPPDATA%\Programs\Review.
+# would run and asks before running it. Then it downloads Pinchline, checks it
+# against SHA256SUMS and unpacks pinchline.exe into %LOCALAPPDATA%\Programs\Pinchline.
 # No shortcut and no PATH change yet. Nothing changes before you answer "y".
 #
 # Set before running (in the same window):
-#   $env:REVIEW_YES = '1'       answer yes to every question
-#   $env:REVIEW_NO_DEPS = '1'   skip the git / gh check
-# For tests and forks: REVIEW_REPO, REVIEW_VERSION, REVIEW_BASE_URL, REVIEW_INSTALL_DIR.
+#   $env:PINCHLINE_YES = '1'       answer yes to every question
+#   $env:PINCHLINE_NO_DEPS = '1'   skip the git / gh check
+# For tests and forks: PINCHLINE_REPO, PINCHLINE_VERSION, PINCHLINE_BASE_URL, PINCHLINE_INSTALL_DIR.
 # scripts\install-demo.ps1 plays this very script against a pretend system.
 #
 # The file is plain ASCII on purpose: `irm | iex` reads it in the console's
@@ -61,13 +61,13 @@ function Sys-Fetch([string]$Url, [string]$File) {
 }
 function Sys-Sha256([string]$File) { return (Get-FileHash $File -Algorithm SHA256).Hash }
 function Sys-Install([string]$Zip, [string]$Dir) {
-    # A running Review keeps review.exe locked.
-    Get-Process review -ErrorAction SilentlyContinue |
+    # A running Pinchline keeps pinchline.exe locked.
+    Get-Process pinchline -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$Dir*" } | Stop-Process -Force
     New-Item -ItemType Directory -Force $Dir | Out-Null
     Expand-Archive $Zip -DestinationPath $Dir -Force
     # Downloaded files carry the web mark; drop it so SmartScreen asks once at most.
-    Unblock-File (Join-Path $Dir 'review.exe')
+    Unblock-File (Join-Path $Dir 'pinchline.exe')
 }
 
 # ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ function Rv-Banner {
     $line = $script:RvT.h * 50
     Rv-Blank
     Write-Host ('  ' + $script:RvT.tl + $line + $script:RvT.tr) -ForegroundColor DarkGray
-    Rv-BoxRow 'Review'
+    Rv-BoxRow 'Pinchline'
     Rv-BoxRow 'Review GitHub pull requests with the keyboard'
     Write-Host ('  ' + $script:RvT.bl + $line + $script:RvT.br) -ForegroundColor DarkGray
 }
@@ -138,7 +138,7 @@ function Rv-ShowCmd([string[]]$Commands) {
 
 function Rv-Ask([string]$Question, [string]$Default) {
     if ($script:RvYes) {
-        Write-Host ('  ? ' + $Question + ' [yes, REVIEW_YES]') -ForegroundColor Cyan
+        Write-Host ('  ? ' + $Question + ' [yes, PINCHLINE_YES]') -ForegroundColor Cyan
         return $true
     }
     if (-not $script:RvInteractive) { return $false }
@@ -155,7 +155,7 @@ function Rv-Ask([string]$Question, [string]$Default) {
 }
 
 # Rv-Choose 'Question' @('r=Run it again', 'c=Continue') -> the key. With
-# REVIEW_YES a failed step quits; with no terminal it carries on.
+# PINCHLINE_YES a failed step quits; with no terminal it carries on.
 function Rv-Choose([string]$Question, [string[]]$Options) {
     $keys = @($Options | ForEach-Object { $_.Substring(0, 1) })
     if ($script:RvYes) { return 'q' }
@@ -178,7 +178,7 @@ function Rv-Choose([string]$Question, [string[]]$Options) {
 function Rv-Stop {
     Rv-Blank
     Rv-Say 'Stopped here. You can run the installer again any time.'
-    throw 'REVIEW_STOP'
+    throw 'PINCHLINE_STOP'
 }
 
 function Rv-Fail([string]$Text, [string]$Hint) {
@@ -186,7 +186,7 @@ function Rv-Fail([string]$Text, [string]$Hint) {
     Rv-Bad $Text
     if ($Hint) { Rv-Say ('  ' + $Hint) }
     Rv-Blank
-    throw 'REVIEW_STOP'
+    throw 'PINCHLINE_STOP'
 }
 
 # ---------------------------------------------------------------------------
@@ -201,7 +201,7 @@ function Rv-Report {
         Write-Host '  ' -NoNewline
         Write-Host $script:RvT.bad -ForegroundColor Red -NoNewline
         Write-Host ' gh   not found   ' -NoNewline
-        Write-Host 'the GitHub CLI: Review reads GitHub through it' -ForegroundColor DarkGray
+        Write-Host 'the GitHub CLI: Pinchline reads GitHub through it' -ForegroundColor DarkGray
     }
 }
 
@@ -246,7 +246,7 @@ function Rv-FinishDeps([bool]$Ran) {
     }
     if (-not (Sys-Has 'git') -or -not (Sys-Has 'gh')) {
         Rv-Blank
-        Rv-Warn 'Without gh, Review works for local repositories but not for GitHub'
+        Rv-Warn 'Without gh, Pinchline works for local repositories but not for GitHub'
         Rv-Say '  pull requests (https://cli.github.com). Everything needs git.'
         if ($Ran) {
             Rv-Say '  If you just installed it, open a new PowerShell window and run this again:'
@@ -256,7 +256,7 @@ function Rv-FinishDeps([bool]$Ran) {
 }
 
 function Rv-StepDeps {
-    Rv-Section 'Checking what Review needs'
+    Rv-Section 'Checking what Pinchline needs'
     $needGit = -not (Sys-Has 'git')
     $needGh = -not (Sys-Has 'gh')
     Rv-Report
@@ -300,7 +300,7 @@ function Rv-StepDeps {
         if ($script:RvInteractive) {
             Rv-Say 'Skipped. To do it yourself later:'
         } else {
-            Rv-Say 'Not asked (no terminal to answer on; REVIEW_YES=1 runs it). To do it yourself:'
+            Rv-Say 'Not asked (no terminal to answer on; PINCHLINE_YES=1 runs it). To do it yourself:'
         }
         Rv-Blank
         foreach ($c in $cmds) {
@@ -319,9 +319,9 @@ function Rv-StepLogin {
         return
     }
     Rv-Warn 'gh is not signed in to github.com.'
-    Rv-Say 'Review reads your pull requests through gh, so it needs you signed in.'
+    Rv-Say 'Pinchline reads your pull requests through gh, so it needs you signed in.'
     Rv-ShowCmd @('gh auth login')
-    Rv-Note 'It asks a few questions and opens your browser. Review never sees the token.'
+    Rv-Note 'It asks a few questions and opens your browser. Pinchline never sees the token.'
     if (Rv-Ask 'Sign in now?' 'y') {
         $code = Sys-RunTty 'gh auth login'
         if ($code -eq 0) {
@@ -330,17 +330,17 @@ function Rv-StepLogin {
             Rv-Warn 'Sign-in did not finish. Run  gh auth login  when you are ready.'
         }
     } else {
-        Rv-Say 'Later: run  gh auth login  (Review also reminds you on its first start).'
+        Rv-Say 'Later: run  gh auth login  (Pinchline also reminds you on its first start).'
     }
 }
 
 function Rv-StepInstall {
-    $zip = 'Review-windows-x86_64.zip'
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('review-install-' + [guid]::NewGuid())
+    $zip = 'Pinchline-windows-x86_64.zip'
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pinchline-install-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $script:RvTmp = $tmp
 
-    Rv-Section ('Installing Review ' + $script:RvVersion)
+    Rv-Section ('Installing Pinchline ' + $script:RvVersion)
     Rv-Note ('From ' + $script:RvBase)
     try {
         Sys-Fetch ($script:RvBase + '/' + $zip) (Join-Path $tmp $zip)
@@ -365,14 +365,14 @@ function Rv-StepInstall {
     Rv-Ok ('Checksum matches SHA256SUMS (' + $got.Substring(0, 12).ToLower() + '...)')
 
     Sys-Install (Join-Path $tmp $zip) $script:RvDir
-    Rv-Ok ('Installed ' + (Join-Path $script:RvDir 'review.exe'))
+    Rv-Ok ('Installed ' + (Join-Path $script:RvDir 'pinchline.exe'))
 }
 
 function Rv-Finish {
     Rv-Section 'Done'
-    Rv-Say ('Start Review:  & ''' + (Join-Path $script:RvDir 'review.exe') + '''')
+    Rv-Say ('Start Pinchline:  & ''' + (Join-Path $script:RvDir 'pinchline.exe') + '''')
     Rv-Say 'The first time, SmartScreen may warn: choose More info, then Run anyway.'
-    Rv-Say 'On its first start Review checks GitHub sign-in and your AI agent (optional).'
+    Rv-Say 'On its first start Pinchline checks GitHub sign-in and your AI agent (optional).'
     Rv-Blank
 }
 
@@ -380,15 +380,15 @@ function Rv-Main {
     $ErrorActionPreference = 'Stop'
     Rv-Init
     $script:RvTmp = $null
-    $script:RvRepo = '0xmmhh/review-tool'
-    if ($env:REVIEW_REPO) { $script:RvRepo = $env:REVIEW_REPO }
+    $script:RvRepo = '0xmmhh/pinchline'
+    if ($env:PINCHLINE_REPO) { $script:RvRepo = $env:PINCHLINE_REPO }
     # The release workflow writes the tag here, since /latest skips prereleases.
-    $version = if ($env:REVIEW_VERSION) { $env:REVIEW_VERSION } else { 'latest' }
+    $version = if ($env:PINCHLINE_VERSION) { $env:PINCHLINE_VERSION } else { 'latest' }
     $release = if ($version -eq 'latest') { 'latest/download' } else { "download/$version" }
     $script:RvVersion = $version
-    $script:RvBase = if ($env:REVIEW_BASE_URL) { $env:REVIEW_BASE_URL } else { "https://github.com/$($script:RvRepo)/releases/$release" }
-    $script:RvDir = if ($env:REVIEW_INSTALL_DIR) { $env:REVIEW_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Review' }
-    $script:RvYes = ($env:REVIEW_YES -eq '1')
+    $script:RvBase = if ($env:PINCHLINE_BASE_URL) { $env:PINCHLINE_BASE_URL } else { "https://github.com/$($script:RvRepo)/releases/$release" }
+    $script:RvDir = if ($env:PINCHLINE_INSTALL_DIR) { $env:PINCHLINE_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Pinchline' }
+    $script:RvYes = ($env:PINCHLINE_YES -eq '1')
     $script:RvInteractive = Sys-Tty
 
     try {
@@ -396,19 +396,19 @@ function Rv-Main {
         Rv-Blank
         Rv-Say ('Version  ' + $script:RvVersion)
         Rv-Say ('System   Windows ' + (Sys-OsVer) + ' (' + (Sys-Arch) + ')')
-        if ($script:RvYes) { Rv-Say 'Mode     REVIEW_YES: no questions' }
+        if ($script:RvYes) { Rv-Say 'Mode     PINCHLINE_YES: no questions' }
         elseif ($script:RvInteractive) { Rv-Say 'Mode     asks before it changes anything' }
         else { Rv-Say 'Mode     no terminal to ask on: it will not install git or gh' }
         if ((Sys-Arch) -ne 'AMD64') {
-            Rv-Warn ('Review is built for x64; on ' + (Sys-Arch) + ' it runs under emulation.')
+            Rv-Warn ('Pinchline is built for x64; on ' + (Sys-Arch) + ' it runs under emulation.')
         }
 
-        if ($env:REVIEW_NO_DEPS -ne '1') { Rv-StepDeps }
+        if ($env:PINCHLINE_NO_DEPS -ne '1') { Rv-StepDeps }
         Rv-StepLogin
         Rv-StepInstall
         Rv-Finish
     } catch {
-        if ($_.Exception.Message -ne 'REVIEW_STOP') {
+        if ($_.Exception.Message -ne 'PINCHLINE_STOP') {
             Rv-Blank
             Rv-Bad ('Unexpected error: ' + $_.Exception.Message)
             Rv-Blank
@@ -418,4 +418,4 @@ function Rv-Main {
     }
 }
 
-if ($env:REVIEW_LIB -ne '1') { Rv-Main }
+if ($env:PINCHLINE_LIB -ne '1') { Rv-Main }
