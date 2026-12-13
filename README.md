@@ -42,6 +42,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `gg` / `G` | first / last line |
 | `]c` / `[c` | next / previous change |
 | `]f` / `[f` | next / previous file |
+| `gf` | go to a file by name |
 | `⌘J` / `⌘K` | next / previous step |
 | `Shift+L` / `u` | mark a change as reviewed / undo |
 | `space` | fold a change to one row, or expand it again |
@@ -62,6 +63,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `Y` | copy the review as a prompt for an AI agent |
 | `⌘,` | settings |
 | `?` | all keys |
+| `⌘P` | command palette: commands, steps, files and themes by name (`Change theme…` shows each theme as you pick) |
 | `q` | one level back: Conversation or Finish review → code → description → queue; quit from the queue |
 
 In the queue: `j` / `k` move, `↵` opens, `p` starts with the first PR waiting for you, `/` filters, `r` refreshes, `o` opens the PR on GitHub.

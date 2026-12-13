@@ -18,10 +18,11 @@ impl AppView {
         // text_xs / text_sm follow the interface size too (T-156).
         window.set_rem_size(px(16. * crate::settings::ui_scale()));
         // A palette picked in Settings applies at once (T-131).
-        let wanted = crate::settings::palette_id();
+        // The command palette shows a theme before it is picked.
+        let wanted = (self.theme_preview.clone()).unwrap_or_else(crate::settings::palette_id);
         if wanted != self.palette {
+            self.theme = crate::settings::theme_of(&wanted);
             self.palette = wanted;
-            self.theme = crate::settings::theme();
             chrome::apply_appearance(self.theme.appearance, cx);
         }
         // State only changes between frames: the cards are rebuilt once per frame.
@@ -311,6 +312,7 @@ impl AppView {
             .when(self.help, |d| {
                 d.child(self.overlay_in(self.render_help(cx)))
             })
+            .children(self.render_picker(cx))
             .when_some(self.setup.as_ref(), |d, st| {
                 d.child(self.overlay_in(crate::setup::render(
                     t,

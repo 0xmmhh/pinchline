@@ -56,6 +56,10 @@ impl AppView {
         if self.help && self.help_key(ev, cx) {
             return;
         }
+        // The command palette takes every key while open.
+        if self.picker.is_some() {
+            return self.picker_key(ev, cx);
+        }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
         }
@@ -113,7 +117,7 @@ impl AppView {
 
     /// Help, setup or Settings on top: keys belong to it, not to the screen below.
     pub(super) fn overlay_open(&self) -> bool {
-        self.help || self.setup.is_some() || self.settings.is_some()
+        self.help || self.setup.is_some() || self.settings.is_some() || self.picker.is_some()
     }
 
     pub(super) fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
@@ -128,6 +132,18 @@ impl AppView {
         }
         if action == KeyAction::Help {
             self.help = true;
+            return cx.notify();
+        }
+        // `⌘P` / `gf`: the command palette (over Settings or setup it waits).
+        if matches!(action, KeyAction::CommandPalette | KeyAction::FindFile) {
+            if self.setup.is_none() && self.settings.is_none() {
+                let mode = if action == KeyAction::FindFile {
+                    picker::PickerMode::Files
+                } else {
+                    picker::PickerMode::All
+                };
+                self.toggle_picker(mode, cx);
+            }
             return cx.notify();
         }
         if action == KeyAction::Settings {

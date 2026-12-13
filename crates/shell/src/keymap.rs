@@ -274,6 +274,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["u"], KeyAction::UndoApprove),
     (Mode::Normal, &["m"], KeyAction::Comment),
     (Mode::Normal, &["shift-m"], KeyAction::SuggestChange),
+    (Mode::Normal, &["cmd-p"], KeyAction::CommandPalette),
+    (Mode::Normal, &["g", "f"], KeyAction::FindFile),
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
@@ -346,6 +348,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevChange, "Previous change"),
             (KeyAction::NextFile, "Next file"),
             (KeyAction::PrevFile, "Previous file"),
+            (KeyAction::FindFile, "Go to a file by name"),
             (KeyAction::NextStep, "Next step"),
             (KeyAction::PrevStep, "Previous step"),
             (KeyAction::OtherSide, "Switch side (side-by-side view)"),
@@ -417,6 +420,10 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Cancel, "Close / back"),
             (KeyAction::Help, "All keys"),
+            (
+                KeyAction::CommandPalette,
+                "Command palette: commands, steps, files, themes",
+            ),
             (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
             (KeyAction::BackToQueue, "Back one level / quit"),
             (
@@ -1262,6 +1269,7 @@ mod tests {
                     ("[c", "Previous change"),
                     ("]f", "Next file"),
                     ("[f", "Previous file"),
+                    ("gf", "Go to a file by name"),
                     ("⌘J", "Next step"),
                     ("⌘K", "Previous step"),
                     ("← →", "Switch side (side-by-side view)"),
@@ -1324,6 +1332,7 @@ mod tests {
                 &[
                     ("esc", "Close / back"),
                     ("?", "All keys"),
+                    ("⌘P", "Command palette: commands, steps, files, themes"),
                     ("H", "Show or hide the key bar"),
                     ("q", "Back one level / quit"),
                     ("p", "Start with the first PR waiting for you"),

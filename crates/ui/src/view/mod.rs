@@ -7,6 +7,7 @@ mod devhooks;
 mod keys;
 mod markdown_view;
 mod open;
+mod picker;
 mod queue_screen;
 mod render;
 mod script;
@@ -223,6 +224,11 @@ pub struct AppView {
     help_capture: bool,
     help_msg: Option<String>,
     help_scroll: ScrollHandle,
+    /// `⌘P`: the command palette, when open.
+    picker: Option<picker::Picker>,
+    picker_scroll: ScrollHandle,
+    /// A theme the palette shows before it is picked.
+    theme_preview: Option<String>,
     help_query: String,
     help_searching: bool,
     keymap: Keymap,
@@ -917,6 +923,9 @@ impl AppView {
             help_capture: false,
             help_msg: None,
             help_scroll: ScrollHandle::new(),
+            picker: None,
+            picker_scroll: ScrollHandle::new(),
+            theme_preview: None,
             help_query: String::new(),
             help_searching: false,
             started: Instant::now(),

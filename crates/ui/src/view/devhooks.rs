@@ -126,6 +126,12 @@ impl AppView {
                 '→' => "right",
                 _ => ch.as_str(),
             };
+            // The command palette owns the keyboard while it is open.
+            if self.picker.is_some() {
+                self.picker_press(name, Some(&ch), (ctrl, alt, false, cmd), cx);
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
             // The keys screen owns the keyboard while it is open.
             if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
                 (ctrl, cmd, alt) = (false, false, false);
