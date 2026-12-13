@@ -332,6 +332,11 @@ pub struct AppView {
     composer_at: Option<(usize, usize, usize)>,
     /// A comment on several lines starts at this line of the same change.
     composer_from: Option<usize>,
+    /// The open PR's review threads by their first comment's id (T-225).
+    threads: Option<(PrRef, HashMap<u64, git::ReviewThread>)>,
+    /// Threads being resolved or reopened right now: a reload that crosses
+    /// the change keeps what was pressed.
+    threads_changing: HashSet<u64>,
     /// Text rows the composer's field shows (0 = the default three).
     composer_lines: u8,
     /// Text to put in the composer at the next frame (a suggestion).
@@ -658,6 +663,11 @@ struct DeleteComment(u64, bool);
 #[action(no_json)]
 struct CancelDeleteComment;
 
+/// Resolve the thread that starts with comment `.0`, or open it again.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct ToggleThread(u64);
+
 /// "Copy error": the whole text of an error to the clipboard.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(no_json)]
@@ -970,6 +980,8 @@ impl AppView {
             comment_field: None,
             composer_at: None,
             composer_from: None,
+            threads: None,
+            threads_changing: HashSet::new(),
             composer_lines: 0,
             fill_comment: None,
             clear_comment: false,

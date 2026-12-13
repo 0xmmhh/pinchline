@@ -52,6 +52,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `⌥⌘←` / `⌥⌘→` | keys to the diff / to the Ask field, the panel stays open |
 | `]n` / `[n` | next / previous agent note (`x` hides it or shows it again, `e` shows more or less of it, `N` hides all) |
 | `]t` / `[t` | next / previous comment thread |
+| `X` | resolve the comment thread (on the line, or picked with `]t`), or reopen it; synced with GitHub |
 | `s` | unified or split (also the Unified / Split switch above the diff) |
 | `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |
 | `d` | show or hide the sidebar with the AI summary or the description |

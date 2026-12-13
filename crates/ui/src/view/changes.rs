@@ -366,6 +366,8 @@ impl AppView {
                     self.expanded_notes.insert(idx);
                 }
             }
+            // Agent notes have no thread on GitHub.
+            NoteAct::Resolve => {}
         }
         self.frame_cards.borrow_mut().clear();
         cx.notify();
@@ -414,6 +416,7 @@ impl AppView {
                         when: String::new(),
                         text,
                         replies: 0,
+                        thread: None,
                     },
                 ));
             }
@@ -492,6 +495,17 @@ impl AppView {
                     when: queue::relative_time(&first.created_at, now),
                     text,
                     replies: thread.len() - 1,
+                    thread: id
+                        .and_then(|id| self.thread_of(id))
+                        .map(|t| rows::ThreadMark {
+                            resolved: t.resolved,
+                            by: t.resolved_by.clone(),
+                            can_toggle: if t.resolved {
+                                t.can_unresolve
+                            } else {
+                                t.can_resolve
+                            },
+                        }),
                 },
             ));
         }
@@ -521,6 +535,11 @@ impl AppView {
             NoteAct::Expand => {
                 if !self.expanded_comments.remove(key) {
                     self.expanded_comments.insert(key.to_string());
+                }
+            }
+            NoteAct::Resolve => {
+                if let Some(id) = key.strip_prefix("gh").and_then(|id| id.parse().ok()) {
+                    self.toggle_thread(id, cx);
                 }
             }
         }
@@ -1057,10 +1076,14 @@ impl AppView {
             let needed = rows::note_md_lines(&card.text, width);
             // A suggested change opens in full: its diff is the point (T-224);
             // "Show less" folds it like any other card.
-            let expanded =
-                self.expanded_comments.contains(&card.key) != card.text.contains("```suggestion");
+            // A resolved thread folds to one line (T-225).
+            let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
+            let expanded = self.expanded_comments.contains(&card.key)
+                != (card.text.contains("```suggestion") && !resolved);
             let lines = if expanded {
                 needed.clamp(1, 40) as u8
+            } else if resolved {
+                1
             } else {
                 needed.clamp(1, 2) as u8
             };
@@ -1071,7 +1094,7 @@ impl AppView {
                 rows::Row::Comment {
                     hunk: i,
                     body: line,
-                    long: rows::note_overflows(&card.text, width),
+                    long: rows::note_overflows(&card.text, width) || resolved,
                     narrow: width < NOTE_NARROW,
                     expanded,
                     card,
@@ -1293,6 +1316,7 @@ impl AppView {
             note_keys: diffview::NoteKeys {
                 hide: self.kl(KeyAction::NoteDismiss),
                 expand: self.kl(KeyAction::ToggleNoteText),
+                resolve: self.kl(KeyAction::ResolveThread),
             },
             row_keys: diffview::RowKeys {
                 approve: self.kl(KeyAction::Approve),

@@ -66,11 +66,11 @@ impl AppView {
     /// action the view handles.
     pub(super) fn act_btn(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         cap: &str,
         label: &'static str,
-        act: fn() -> Box<dyn gpui::Action>,
-    ) -> impl IntoElement {
+        act: impl Fn() -> Box<dyn gpui::Action> + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
         let t = &self.theme;
         div()
             .id(id)

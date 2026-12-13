@@ -255,6 +255,16 @@ pub struct CommentCard {
     /// The comment, then its replies, as markdown.
     pub text: String,
     pub replies: usize,
+    /// The review thread's state on GitHub, when known (T-225).
+    pub thread: Option<ThreadMark>,
+}
+
+/// Whether a comment's thread is resolved, and whether you may change that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadMark {
+    pub resolved: bool,
+    pub by: Option<String>,
+    pub can_toggle: bool,
 }
 
 /// A revealed context line above or below its hunk, ranked from the outer
@@ -1116,6 +1126,7 @@ mod tests {
                 when: String::new(),
                 text: "nit".into(),
                 replies: 0,
+                thread: None,
             },
             lines: 2,
             long: false,
@@ -1235,6 +1246,7 @@ mod tests {
                 when: String::new(),
                 text: String::new(),
                 replies: 0,
+                thread: None,
             },
             lines: 2,
             long: false,

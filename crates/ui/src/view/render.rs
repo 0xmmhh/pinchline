@@ -200,6 +200,7 @@ impl AppView {
                 this.toast = Some(("Copied the error".into(), Instant::now()));
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, a: &ToggleThread, _, cx| this.toggle_thread(a.0, cx)))
             .on_action(cx.listener(|this, a: &AskDeleteComment, _, cx| {
                 this.confirm_delete = Some(a.0);
                 cx.notify();

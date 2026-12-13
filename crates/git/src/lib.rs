@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod files;
 pub mod github;
 pub mod rounds;
+pub mod threads;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,6 +28,7 @@ pub use conversation::{Entry, EntryKind, conversation_key, parse_conversation};
 pub use files::FileCache;
 pub use github::*;
 pub use rounds::{Changed, MyReview};
+pub use threads::ReviewThread;
 
 /// Canonical hunk id: `sha1(path | old_start,count | new_start,count | norm_lines)`.
 /// Computed by M-diff; here it is an opaque string used only for equality.

@@ -90,6 +90,7 @@ pub type NoteBody<'a> = &'a dyn Fn(&str, bool) -> gpui::AnyElement;
 pub struct NoteKeys {
     pub hide: String,
     pub expand: String,
+    pub resolve: String,
 }
 
 /// The keys a change's header shows on its buttons, as they are bound now
@@ -118,6 +119,8 @@ pub enum NoteAct {
     Show,
     /// Show the whole text, or fold it back to two lines.
     Expand,
+    /// Resolve a comment's thread on GitHub, or open it again (T-225).
+    Resolve,
 }
 
 /// A note card's button handler: (note index, what to do).
@@ -1009,6 +1012,10 @@ fn comment_row(
         .when(!card_model.pending && !card_model.when.is_empty(), |d| {
             d.child(card_aside(t, card_model.when.clone()))
         })
+        .when_some(card_model.thread.as_ref().filter(|m| m.resolved), |d, m| {
+            d.child(card_tag("Resolved".into(), t.colors.success))
+                .children(m.by.clone().map(|by| card_aside(t, format!("by {by}"))))
+        })
         .child(div().flex_1())
         .when(card_model.replies > 0, |d| {
             d.child(card_aside(
@@ -1027,6 +1034,22 @@ fn comment_row(
             None,
             NoteAct::Hide,
         ))
+        .when_some(
+            card_model.thread.as_ref().filter(|m| m.can_toggle),
+            |d, m| {
+                d.child(action(
+                    "comment-resolve",
+                    if m.resolved { "Reopen" } else { "Resolve" },
+                    Some(&cx.note_keys.resolve),
+                    Some(if m.resolved {
+                        Icon::MessageSquare
+                    } else {
+                        Icon::Check
+                    }),
+                    NoteAct::Resolve,
+                ))
+            },
+        )
         .when(long, |d| {
             d.child(action(
                 "comment-expand",

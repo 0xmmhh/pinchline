@@ -172,6 +172,16 @@ impl AppView {
             }
             return cx.notify();
         }
+        // `⇧X`: resolve the comment thread here, or open it again (T-225).
+        if action == KeyAction::ResolveThread {
+            if matches!(self.nav.screen, Screen::Workspace { .. })
+                && !self.overlay_open()
+                && self.composing.is_none()
+            {
+                self.resolve_key(cx);
+            }
+            return cx.notify();
+        }
         if action == KeyAction::RetryAgent {
             self.retry_agent(cx);
             return cx.notify();
