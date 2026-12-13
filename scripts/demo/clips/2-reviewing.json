@@ -1,0 +1,15 @@
+{
+  "start": ["mark keep", 0, 0],
+  "end": ["mark end", 0, 0.4],
+  "cams": [
+    {"at": ["keys j", 0, -0.6], "to": [915, 420, 1.3], "dur": 0.8},
+    {"at": ["keys ]n", 0, 0.25], "to": [915, 560, 1.6], "dur": 0.8},
+    {"at": ["keys e", 1, 0.5], "to": [915, 430, 1.3], "dur": 0.7},
+    {"at": ["keys L", 0, -0.8], "to": [1150, 240, 1.9], "dur": 0.7},
+    {"at": ["keys L", 0, 0.35], "to": "full", "dur": 0.7},
+    {"at": ["keys ⌘j", 0, -0.7], "to": [200, 440, 2.0], "dur": 0.7},
+    {"at": ["keys ⌘j", 0, 0.6], "to": "full", "dur": 0.7},
+    {"at": ["keys L", 1, 0.35], "to": [600, 290, 1.8], "dur": 0.8}
+  ],
+  "keys": {"j": "Move", "]n": "Next AI note", "e": ["Show more", "Show less"], "L": "Mark reviewed", "⌘j": "Next step"}
+}

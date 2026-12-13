@@ -9,6 +9,7 @@ mod markdown_view;
 mod open;
 mod queue_screen;
 mod render;
+mod script;
 mod settings_setup;
 mod sidebar;
 mod step_done;
@@ -405,6 +406,8 @@ pub struct AppView {
     ref_handler: Option<RefHandler>,
     agent_field: Option<gpui::Entity<TextareaState>>,
     fill_agent: Option<String>,
+    /// Text a `REVIEW_SCRIPT` step types into the field being edited (dev).
+    script_type: Option<String>,
     settings_scroll: ScrollHandle,
     /// The first-run checklist while open, and its click handler (T-111).
     setup: Option<crate::setup::State>,
@@ -973,6 +976,7 @@ impl AppView {
             ref_handler: None,
             agent_field: None,
             fill_agent: None,
+            script_type: None,
             settings_scroll: ScrollHandle::new(),
             replan: false,
             setup: None,
@@ -1162,6 +1166,7 @@ impl AppView {
         if let Ok(keys) = std::env::var("REVIEW_KEYS") {
             me.replay_keys(&keys, cx);
         }
+        me.run_script(cx);
         // REVIEW_KEYS_LATE="jjj|⌘b" replays keys after REVIEW_LATE_S seconds
         // (default 9, once GitHub's data is in; dev, for screenshots). `|`
         // separates groups, played 200 ms apart; a group is played whole, so

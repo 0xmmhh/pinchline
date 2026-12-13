@@ -1,0 +1,14 @@
+{
+  "start": ["mark keep", 0, 0],
+  "end": ["mark end", 0, 0.5],
+  "cams": [
+    {"at": ["keys j", 0, -0.7], "to": [720, 350, 1.45], "dur": 0.8},
+    {"at": ["keys \\n", 0, 0.15], "to": "full", "dur": 0.6},
+    {"at": ["reached description", 0, 0.5], "to": [720, 335, 1.55], "dur": 0.9},
+    {"at": ["keys \\n", 1, -1.3], "to": [720, 790, 2.1], "dur": 0.8},
+    {"at": ["keys \\n", 1, 0.0], "to": "full", "dur": 0.5},
+    {"at": ["keys ⌘j", 0, -0.8], "to": [560, 300, 1.35], "dur": 0.8},
+    {"at": ["keys ⌘k", 0, 1.0], "to": "full", "dur": 0.8}
+  ],
+  "keys": {"j": "Move", "\\n": ["Open", "Start the review"], "⌘j": "Next step", "⌘k": "Previous step"}
+}
