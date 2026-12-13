@@ -287,6 +287,7 @@ pub fn conversation() -> Vec<Entry> {
         id: None,
         reply_to: None,
         side: None,
+        start_line: None,
         diff_hunk: Some(
             "@@ -10,4 +10,5 @@ fn evict()\n let a = 1;\n-let b = 2;\n+let b = 3;\n+let c = a + b;"
                 .into(),

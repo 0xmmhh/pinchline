@@ -187,6 +187,9 @@ impl AppView {
                 cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
+            .on_action(
+                cx.listener(|this, _: &diffview::SuggestChange, _w, cx| this.insert_suggestion(cx)),
+            )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
                 cx.notify();

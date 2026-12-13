@@ -44,7 +44,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `Shift+L` / `u` | mark a change as reviewed / undo |
 | `space` | fold a change to one row, or expand it again |
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
-| `m` | comment on the line (`⌘↵` adds it to the review) |
+| `m` | comment on the line, or on the lines selected with `V` (`^G` suggests a change, `⌘↵` adds it to the review) |
 | `V` then `y` | select lines, copy |
 | `⌘I` | open or close Ask, about the cursor line (`⌘.` stops its answer) |
 | `⌥⌘←` / `⌥⌘→` | keys to the diff / to the Ask field, the panel stays open |

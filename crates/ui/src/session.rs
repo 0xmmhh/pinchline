@@ -524,10 +524,18 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Hold a comment on `line` of hunk `i` for the review.
-    pub fn add_draft(&self, i: usize, line: &Line, text: &str) -> Result<(), String> {
+    /// Hold a comment on `line` of hunk `i` for the review; with `first`,
+    /// on the lines from `first` to `line` (T-224).
+    pub fn add_draft(
+        &self,
+        i: usize,
+        first: Option<&Line>,
+        line: &Line,
+        text: &str,
+    ) -> Result<(), String> {
         let store = self.store.as_ref().ok_or("this review has no store")?;
         let (side, no) = draft_anchor(line).ok_or("this line has no number")?;
+        let start = first.and_then(|f| range_start(f, line));
         store
             .save_draft(
                 &self.key,
@@ -538,6 +546,7 @@ impl Session {
                     line: no,
                     text: text.to_string(),
                     via: "composer".into(),
+                    start: start.map(|(side, no)| (side.to_string(), no)),
                 },
             )
             .map(|_| ())
@@ -715,6 +724,21 @@ pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
     }
 }
 
+/// Where a comment on the lines from `first` to `last` starts, as GitHub
+/// counts it: on the side of `last` when `first` has a number there (an
+/// unchanged line has both), else on its own side. `None` when the range is
+/// one line, or would start on the new side and end on the old (GitHub
+/// refuses that), so the comment stays on `last` alone.
+pub fn range_start(first: &Line, last: &Line) -> Option<(&'static str, u32)> {
+    let (end_side, end) = draft_anchor(last)?;
+    let start = match first.kind {
+        LineKind::Del => ("old", first.old_no?),
+        _ if end_side == "old" => ("old", first.old_no?),
+        _ => ("new", first.new_no?),
+    };
+    (start != (end_side, end)).then_some(start)
+}
+
 /// Create the app's folder readable by this user only (0700 off Windows):
 /// it holds drafts, chats with the agent, cached PRs and the agent command.
 /// Everything the app saves lives under it, so the folder's mode covers them.
@@ -806,6 +830,41 @@ pub fn app_support_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    fn ln(kind: LineKind, old_no: Option<u32>, new_no: Option<u32>) -> Line {
+        Line {
+            kind,
+            old_no,
+            new_no,
+            text: String::new(),
+            dim: false,
+        }
+    }
+
+    #[test]
+    fn a_range_on_new_lines_starts_on_the_new_side() {
+        let first = ln(LineKind::Context, Some(9), Some(10));
+        let last = ln(LineKind::Add, None, Some(12));
+        assert_eq!(range_start(&first, &last), Some(("new", 10)));
+    }
+
+    #[test]
+    fn a_range_ending_on_a_deleted_line_counts_old_lines() {
+        let first = ln(LineKind::Context, Some(9), Some(10));
+        let last = ln(LineKind::Del, Some(11), None);
+        assert_eq!(range_start(&first, &last), Some(("old", 9)));
+        let first = ln(LineKind::Del, Some(4), None);
+        let last = ln(LineKind::Add, None, Some(5));
+        assert_eq!(range_start(&first, &last), Some(("old", 4)));
+    }
+
+    #[test]
+    fn one_line_or_new_to_old_is_no_range() {
+        let a = ln(LineKind::Add, None, Some(3));
+        assert_eq!(range_start(&a, &a), None);
+        let last = ln(LineKind::Del, Some(7), None);
+        assert_eq!(range_start(&a, &last), None);
+    }
     use super::*;
 
     #[test]
@@ -1088,7 +1147,7 @@ mod tests {
             .find(|l| l.kind == LineKind::Add)
             .unwrap();
         session
-            .add_draft(0, line, "Keep this exact comment")
+            .add_draft(0, None, line, "Keep this exact comment")
             .unwrap();
         drop(session);
 
@@ -1101,7 +1160,7 @@ mod tests {
             .iter()
             .find(|l| l.new_no == Some(2))
             .unwrap();
-        session.add_draft(0, line, &old.text).unwrap();
+        session.add_draft(0, None, line, &old.text).unwrap();
         session
             .store
             .as_ref()

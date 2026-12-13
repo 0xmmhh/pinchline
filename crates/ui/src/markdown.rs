@@ -37,6 +37,12 @@ pub enum Block {
         runs: Vec<Run>,
     },
     Code(String),
+    /// A GitHub suggested change (```suggestion): the lines it replaces,
+    /// when known (see [`show_replaced`]), and the lines it puts there.
+    Suggestion {
+        old: Vec<String>,
+        new: Vec<String>,
+    },
     Quote(Vec<Run>),
     Rule,
     /// A GFM table: the header cells and the body rows (T-124).
@@ -61,13 +67,55 @@ pub fn excerpt(src: &str) -> String {
             | Block::Paragraph(runs)
             | Block::Item { runs, .. }
             | Block::Quote(runs) => Some(plain(runs)),
-            Block::Code(_) | Block::Rule | Block::Table { .. } => None,
+            Block::Code(_) | Block::Suggestion { .. } | Block::Rule | Block::Table { .. } => None,
         })
         .collect();
     text.join(" ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The fence info of a suggestion: `suggestion` (as GitHub writes it) or
+/// `suggestion replaces N` (from [`show_replaced`]) → how many lines are old.
+fn suggestion_info(info: &str) -> Option<usize> {
+    let mut words = info.split_whitespace();
+    if words.next()? != "suggestion" {
+        return None;
+    }
+    match (words.next(), words.next()) {
+        (Some("replaces"), Some(n)) => n.parse().ok(),
+        _ => Some(0),
+    }
+}
+
+/// `text` with the lines each ```suggestion block replaces (`old`) put into
+/// the block, so it draws as a small diff: old lines, then the new ones.
+pub fn show_replaced(text: &str, old: &[String]) -> String {
+    if old.is_empty() {
+        return text.to_string();
+    }
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let fence = line.trim_start();
+        let opens = ["```", "~~~"].iter().any(|f| {
+            fence
+                .strip_prefix(f)
+                .is_some_and(|rest| rest.trim() == "suggestion")
+        });
+        if opens {
+            let indent = &line[..line.len() - fence.len()];
+            out.push(format!(
+                "{indent}{} replaces {}",
+                fence.trim_end(),
+                old.len()
+            ));
+            out.extend(old.iter().map(|l| format!("{indent}{l}")));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n")
 }
 
 /// Parse GitHub-flavored markdown into blocks. HTML is dropped (GitHub PR
@@ -91,6 +139,8 @@ pub fn parse(src: &str) -> Vec<Block> {
     let mut heading: Option<u8> = None;
     let mut quote = 0usize;
     let mut code: Option<String> = None;
+    // A ```suggestion block: how many of its first lines are the replaced ones.
+    let mut suggestion: Option<usize> = None;
     // The open table: header cells, body rows, and the row being read.
     let mut table: Option<(Cells, Vec<Cells>)> = None;
     let mut row: Cells = Vec::new();
@@ -186,10 +236,31 @@ pub fn parse(src: &str) -> Vec<Block> {
             }
             Event::Start(Tag::BlockQuote(_)) => quote += 1,
             Event::End(TagEnd::BlockQuote(_)) => quote = quote.saturating_sub(1),
-            Event::Start(Tag::CodeBlock(_)) => code = Some(String::new()),
+            Event::Start(Tag::CodeBlock(kind)) => {
+                code = Some(String::new());
+                suggestion = match kind {
+                    pulldown_cmark::CodeBlockKind::Fenced(info) => suggestion_info(&info),
+                    pulldown_cmark::CodeBlockKind::Indented => None,
+                };
+            }
             Event::End(TagEnd::CodeBlock) => {
                 if let Some(c) = code.take() {
-                    blocks.push(Block::Code(c.trim_end().to_string()));
+                    blocks.push(match suggestion.take() {
+                        Some(replaced) => {
+                            let mut lines: Vec<String> = c
+                                .strip_suffix('\n')
+                                .unwrap_or(&c)
+                                .split('\n')
+                                .map(String::from)
+                                .collect();
+                            if c.is_empty() {
+                                lines.clear();
+                            }
+                            let new = lines.split_off(replaced.min(lines.len()));
+                            Block::Suggestion { old: lines, new }
+                        }
+                        None => Block::Code(c.trim_end().to_string()),
+                    });
                 }
             }
             Event::Start(Tag::Strong) => style.bold = true,
@@ -265,6 +336,49 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_suggestion_from_github_has_new_lines_only() {
+        let b = parse("Use this:\n\n```suggestion\nlet x = 2;\nlet y = 3;\n```\n");
+        assert_eq!(
+            b[1],
+            Block::Suggestion {
+                old: vec![],
+                new: vec!["let x = 2;".into(), "let y = 3;".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_suggestion_shown_with_the_lines_it_replaces() {
+        let text = show_replaced("```suggestion\nlet x = 2;\n```", &["let x = 1;".into()]);
+        assert_eq!(
+            parse(&text)[0],
+            Block::Suggestion {
+                old: vec!["let x = 1;".into()],
+                new: vec!["let x = 2;".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_suggestion_deletes_the_lines() {
+        let text = show_replaced("```suggestion\n```", &["dead();".into()]);
+        assert_eq!(
+            parse(&text)[0],
+            Block::Suggestion {
+                old: vec!["dead();".into()],
+                new: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn other_code_blocks_are_untouched() {
+        let text = "```rust\nfn a() {}\n```";
+        assert_eq!(show_replaced(text, &["x".into()]), text);
+        assert_eq!(parse(text)[0], Block::Code("fn a() {}".into()));
+    }
 
     #[test]
     fn paragraphs_headings_and_inline_styles() {

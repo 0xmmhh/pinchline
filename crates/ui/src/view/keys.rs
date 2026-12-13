@@ -459,6 +459,13 @@ impl AppView {
             {
                 self.comment_now(cx)
             }
+            // ^G suggests a change, as on GitHub (T-224).
+            "g" if k.modifiers.control
+                && !k.modifiers.platform
+                && self.composing == Some(Field::Comment) =>
+            {
+                self.insert_suggestion(cx)
+            }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
                 Some(Field::Comment) => self.add_to_review(cx),
@@ -884,6 +891,18 @@ impl AppView {
                 };
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
+            // `V` … `m`: one comment on the selected lines (T-224).
+            KeyAction::Comment if self.visual.is_some() => {
+                let anchor = self.visual.unwrap_or((self.hunk_cur, self.line_cur));
+                let (lo, hi) = yank::ordered(anchor, (self.hunk_cur, self.line_cur));
+                if lo.0 != hi.0 {
+                    self.show_toast("Select lines of one change to comment on them".into(), cx);
+                    return true;
+                }
+                self.visual = None;
+                self.set_stop(hi.0, rows::Stop::Body(hi.1));
+                self.open_composer_from(Some(lo.1));
+            }
             KeyAction::Yank => {
                 let hunks: Vec<&Hunk> = self
                     .step_hunks()

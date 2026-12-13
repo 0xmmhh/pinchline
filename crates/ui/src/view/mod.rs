@@ -330,6 +330,12 @@ pub struct AppView {
     /// (step, step-local hunk, line) (T-080).
     comment_field: Option<gpui::Entity<TextareaState>>,
     composer_at: Option<(usize, usize, usize)>,
+    /// A comment on several lines starts at this line of the same change.
+    composer_from: Option<usize>,
+    /// Text rows the composer's field shows (0 = the default three).
+    composer_lines: u8,
+    /// Text to put in the composer at the next frame (a suggestion).
+    fill_comment: Option<String>,
     clear_comment: bool,
     /// A review is being submitted (T-082); clear its text once done.
     submitting: bool,
@@ -963,6 +969,9 @@ impl AppView {
             verdict_scroll: ScrollHandle::new(),
             comment_field: None,
             composer_at: None,
+            composer_from: None,
+            composer_lines: 0,
+            fill_comment: None,
             clear_comment: false,
             submitting: false,
             clear_verdict: false,

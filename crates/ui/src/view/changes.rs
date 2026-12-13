@@ -380,6 +380,28 @@ impl AppView {
         let mut out = Vec::new();
         for d in self.s.drafts() {
             if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id) {
+                let text = if d.text.contains("```suggestion") {
+                    let lines = &self.s.hunks[k].lines;
+                    let first = d
+                        .start
+                        .as_ref()
+                        .and_then(|(side, no)| {
+                            lines.iter().position(|l| match side.as_str() {
+                                "old" => l.old_no == Some(*no),
+                                _ => l.new_no == Some(*no) && l.kind != diff::LineKind::Del,
+                            })
+                        })
+                        .unwrap_or(line)
+                        .min(line);
+                    let old: Vec<String> = lines[first..=line]
+                        .iter()
+                        .filter(|l| l.kind != diff::LineKind::Del)
+                        .map(|l| l.text.clone())
+                        .collect();
+                    markdown::show_replaced(&d.text, &old)
+                } else {
+                    d.text.clone()
+                };
                 out.push((
                     k,
                     line,
@@ -390,7 +412,7 @@ impl AppView {
                         mine: true,
                         pending: true,
                         when: String::new(),
-                        text: d.text.clone(),
+                        text,
                         replies: 0,
                     },
                 ));
@@ -421,6 +443,7 @@ impl AppView {
                 line: Some(no),
                 side,
                 id,
+                start_line,
                 ..
             } = &first.kind
             else {
@@ -434,7 +457,18 @@ impl AppView {
             let Some((k, line)) = self.s.line_at(path, side, *no) else {
                 continue;
             };
-            let mut text = first.body.clone();
+            // A suggestion draws over the lines it replaces (new side only).
+            let mut text = if side == "new" && first.body.contains("```suggestion") {
+                let file = self.s.file(path);
+                let from = start_line.unwrap_or(*no).min(*no) as usize;
+                let old: Vec<String> = file
+                    .get(from.saturating_sub(1)..(*no as usize).min(file.len()))
+                    .map(<[String]>::to_vec)
+                    .unwrap_or_default();
+                markdown::show_replaced(&first.body, &old)
+            } else {
+                first.body.clone()
+            };
             for r in &thread[1..] {
                 text.push_str(&format!(
                     "\n\n**{}** · {}\n\n{}",
@@ -1021,7 +1055,11 @@ impl AppView {
             // As many lines as the text needs: one for a short comment, two
             // folded, all of it expanded.
             let needed = rows::note_md_lines(&card.text, width);
-            let lines = if self.expanded_comments.contains(&card.key) {
+            // A suggested change opens in full: its diff is the point (T-224);
+            // "Show less" folds it like any other card.
+            let expanded =
+                self.expanded_comments.contains(&card.key) != card.text.contains("```suggestion");
+            let lines = if expanded {
                 needed.clamp(1, 40) as u8
             } else {
                 needed.clamp(1, 2) as u8
@@ -1035,7 +1073,7 @@ impl AppView {
                     body: line,
                     long: rows::note_overflows(&card.text, width),
                     narrow: width < NOTE_NARROW,
-                    expanded: self.expanded_comments.contains(&card.key),
+                    expanded,
                     card,
                     lines,
                 },
@@ -1085,6 +1123,7 @@ impl AppView {
                 rows::Row::Composer {
                     hunk: i,
                     body: line,
+                    rows: self.composer_lines,
                 },
             );
         }
@@ -1217,7 +1256,14 @@ impl AppView {
             selection: self
                 .visual
                 .filter(|_| cur.is_some())
-                .map(|a| (a, (self.hunk_cur, self.line_cur))),
+                .map(|a| (a, (self.hunk_cur, self.line_cur)))
+                // The lines a comment on several lines covers stay marked
+                // while it is written (T-224).
+                .or_else(|| {
+                    let (s, i, line) = self.composer_at?;
+                    let from = self.composer_from?;
+                    (s == step).then_some(((i, from), (i, line)))
+                }),
             composer: self.comment_field.as_ref(),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,

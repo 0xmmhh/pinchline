@@ -33,6 +33,9 @@ pub enum EntryKind {
         /// Which side `line` counts on: `LEFT` (old file) or `RIGHT` (new).
         #[serde(default)]
         side: Option<String>,
+        /// The first line of a comment on several lines (`line` is the last).
+        #[serde(default)]
+        start_line: Option<u32>,
     },
 }
 
@@ -218,6 +221,7 @@ pub fn parse_conversation(
                 reply_to: number(&c, "in_reply_to_id"),
                 diff_hunk: string_at(&c, &["diff_hunk"]).filter(|h| !h.is_empty()),
                 side: string_at(&c, &["side"]),
+                start_line: number(&c, "start_line").and_then(|n| u32::try_from(n).ok()),
             },
         });
     }
@@ -242,7 +246,7 @@ mod tests {
     ]"#;
     const INLINE: &str = r#"[
         {"id":77,"pull_request_review_id":1,"user":{"login":"bob"},"body":"nit","created_at":"2026-11-03T08:00:00Z",
-         "path":"src/a.rs","line":12,"side":"RIGHT","in_reply_to_id":null,"diff_hunk":"@@ -10,3 +10,4 @@\n a\n+b"},
+         "path":"src/a.rs","line":12,"start_line":10,"side":"RIGHT","in_reply_to_id":null,"diff_hunk":"@@ -10,3 +10,4 @@\n a\n+b"},
         {"id":78,"pull_request_review_id":1,"user":{"login":"bob"},"body":"old","created_at":"2026-11-03T08:00:01Z",
          "path":"src/b.rs","line":null,"diff_hunk":""},
         {"id":79,"pull_request_review_id":3,"user":{"login":"me"},"body":"mine","created_at":"2026-11-05T08:00:00Z",
@@ -270,6 +274,7 @@ mod tests {
                         reply_to: None,
                         diff_hunk: Some("@@ -10,3 +10,4 @@\n a\n+b".into()),
                         side: Some("RIGHT".into()),
+                        start_line: Some(10),
                     }
                 ),
                 (
@@ -281,6 +286,7 @@ mod tests {
                         reply_to: None,
                         diff_hunk: None,
                         side: None,
+                        start_line: None,
                     }
                 ),
                 (

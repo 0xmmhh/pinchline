@@ -3,6 +3,12 @@ use super::*;
 impl AppView {
     /// `m`: a comment composer under the cursor line (T-080, v1-05).
     pub(super) fn open_composer(&mut self) {
+        self.open_composer_from(None);
+    }
+
+    /// The composer under the cursor line, for the lines from `from` (in the
+    /// same change) down to it: `V` then `m` (T-224).
+    pub(super) fn open_composer_from(&mut self, from: Option<usize>) {
         let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
             return;
         };
@@ -10,6 +16,8 @@ impl AppView {
             return;
         }
         self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.composer_from = from.filter(|&f| f < self.line_cur);
+        self.composer_lines = 0;
         self.fx.composer_out = None;
         self.fx.composer_in = Some(Instant::now());
         self.clear_comment = true;
@@ -47,6 +55,8 @@ impl AppView {
     pub(super) fn close_composer(&mut self) {
         self.fx.composer_out = None;
         self.composer_at = None;
+        self.composer_from = None;
+        self.composer_lines = 0;
         self.clear_comment = true;
         self.composing = None;
         self.focus_field = Some(None);
@@ -58,7 +68,9 @@ impl AppView {
             return;
         };
         if !text.is_empty() {
-            let msg = match self.s.add_draft(k, &self.s.hunks[k].lines[line], &text) {
+            let lines = &self.s.hunks[k].lines;
+            let first = self.composer_from.and_then(|f| lines.get(f));
+            let msg = match self.s.add_draft(k, first, &lines[line], &text) {
                 Ok(()) => {
                     let n = self.s.drafts().len();
                     format!(
@@ -85,6 +97,17 @@ impl AppView {
         let Some((side, no)) = crate::session::draft_anchor(l) else {
             return;
         };
+        let start = self
+            .composer_from
+            .and_then(|f| self.s.hunks[k].lines.get(f))
+            .and_then(|f| crate::session::range_start(f, l));
+        let git_side = |s: &str| {
+            if s == "old" {
+                git::Side::Old
+            } else {
+                git::Side::New
+            }
+        };
         let comment = git::ReviewComment {
             path: self.s.hunks[k].path.clone(),
             side: if side == "old" {
@@ -94,6 +117,7 @@ impl AppView {
             },
             line: no,
             body: text,
+            start: start.map(|(s, n)| (git_side(s), n)),
         };
         // It stays on its line at once, like a note (user, 2026-12-07: it
         // vanished from the diff); the reload after the post replaces this
@@ -114,6 +138,7 @@ impl AppView {
                     reply_to: None,
                     diff_hunk: None,
                     side: Some(if side == "old" { "LEFT" } else { "RIGHT" }.into()),
+                    start_line: start.map(|(_, n)| n),
                 },
             });
         }
@@ -135,6 +160,63 @@ impl AppView {
         })
         .detach();
     }
+}
+
+impl AppView {
+    /// `^G` or "Suggest" in the composer: a ```suggestion block with the
+    /// commented lines of the new version, to edit into the change you want
+    /// (T-224, GitHub's own `^G`). Deleted lines cannot be replaced, so the
+    /// range shrinks to the lines the new version has.
+    pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some((step, i, line)) = self.composer_at else {
+            return;
+        };
+        let Some(&k) = self.s.steps.get(step).and_then(|s| s.hunks.get(i)) else {
+            return;
+        };
+        let lines = &self.s.hunks[k].lines;
+        let from = self.composer_from.unwrap_or(line);
+        let kept: Vec<usize> = (from..=line.min(lines.len().saturating_sub(1)))
+            .filter(|&j| lines[j].kind != diff::LineKind::Del)
+            .collect();
+        let (Some(&first), Some(&last)) = (kept.first(), kept.last()) else {
+            return self.show_toast(
+                "A suggestion replaces lines of the new version: pick a + or unchanged line".into(),
+                cx,
+            );
+        };
+        let current = self
+            .comment_field
+            .as_ref()
+            .map(|f| f.read(cx).value().to_string())
+            .unwrap_or_default();
+        if current.contains("```suggestion") {
+            return self.show_toast("This comment already suggests a change".into(), cx);
+        }
+        let code: Vec<&str> = kept.iter().map(|&j| lines[j].text.as_str()).collect();
+        let block = suggestion_block(&code);
+        let text = if current.trim().is_empty() {
+            block
+        } else {
+            format!("{}\n\n{block}", current.trim_end())
+        };
+        self.composer_at = Some((step, i, last));
+        self.composer_from = (first < last).then_some(first);
+        self.composer_lines = text_rows(&text);
+        self.fill_comment = Some(text);
+        self.focus_field = Some(Some(Field::Comment));
+        cx.notify();
+    }
+}
+
+/// A GitHub suggestion of `lines` (the code the commented lines become).
+pub(super) fn suggestion_block(lines: &[&str]) -> String {
+    format!("```suggestion\n{}\n```", lines.join("\n"))
+}
+
+/// How many text rows the composer shows for `text` (3 to 14).
+pub(super) fn text_rows(text: &str) -> u8 {
+    text.lines().count().clamp(3, 14) as u8
 }
 
 /// Now as GitHub writes times (`2026-12-07T10:00:00Z`), for a comment shown

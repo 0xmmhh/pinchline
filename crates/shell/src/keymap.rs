@@ -302,6 +302,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::VisualLine, &["ctrl-d"], KeyAction::HalfPageDown),
     (Mode::VisualLine, &["ctrl-u"], KeyAction::HalfPageUp),
     (Mode::VisualLine, &["y"], KeyAction::Yank),
+    (Mode::VisualLine, &["m"], KeyAction::Comment),
     (Mode::VisualLine, &["escape"], KeyAction::Cancel),
     (Mode::VisualLine, &["cmd-i"], KeyAction::AskAgent),
     (Mode::VisualLine, &["alt-cmd-right"], KeyAction::FocusAsk),
@@ -367,7 +368,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Approve, "Mark change as reviewed"),
             (KeyAction::UndoApprove, "Undo reviewed mark"),
-            (KeyAction::Comment, "Comment on line"),
+            (KeyAction::Comment, "Comment on line (or selected lines)"),
             (KeyAction::NoteDismiss, "Hide / show the note"),
             (KeyAction::ToggleNoteText, "Show more / less of the note"),
             (KeyAction::ToggleNotes, "Hide / show AI notes"),
@@ -1275,7 +1276,7 @@ mod tests {
                 &[
                     ("L", "Mark change as reviewed"),
                     ("u", "Undo reviewed mark"),
-                    ("m", "Comment on line"),
+                    ("m", "Comment on line (or selected lines)"),
                     ("x", "Hide / show the note"),
                     ("e", "Show more / less of the note"),
                     ("N", "Hide / show AI notes"),

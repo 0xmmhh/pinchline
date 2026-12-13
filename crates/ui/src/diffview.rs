@@ -44,7 +44,10 @@ pub fn code_px() -> gpui::Pixels {
 }
 
 // The comment composer's buttons (handled by the view, T-080).
-gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
+gpui::actions!(
+    composer,
+    [AddToReview, CommentNow, CancelComment, SuggestChange]
+);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// The slot left of the line numbers that holds the cursor arrow.
@@ -698,12 +701,14 @@ fn action(
 }
 
 /// The inline comment composer under the cursor line (C.5, v1-05).
-fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
+fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
     let button = |id: &'static str, kind, label: &str, key: Option<&str>| {
         components::button(t, id, kind, None, label, key)
     };
+    let full = crate::rows::composer_h(rows);
+    let field = 64. + (full - crate::rows::COMPOSER_H);
     div()
-        .h(px(crate::rows::COMPOSER_H * cx.composer_open))
+        .h(px(full * cx.composer_open))
         .opacity(cx.composer_open)
         .overflow_hidden()
         .flex_none()
@@ -714,7 +719,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
             // nothing inside squashes while it opens or closes (T-116).
             div()
                 .flex_none()
-                .h(px(crate::rows::COMPOSER_H - 20.))
+                .h(px(full - 20.))
                 .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
@@ -725,7 +730,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                 .gap(px(8.))
                 .children(
                     cx.composer
-                        .map(|c| gpui_component::input::Textarea::new(c).h(px(64.))),
+                        .map(|c| gpui_component::input::Textarea::new(c).h(px(field))),
                 )
                 .child(
                     div()
@@ -733,6 +738,19 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                         .items_center()
                         .gap(px(10.))
                         .justify_end()
+                        // T-224: a GitHub suggestion of the commented lines.
+                        .child(
+                            button(
+                                "comment-suggest",
+                                components::ButtonKind::Ghost,
+                                "Suggest a change",
+                                Some("^G"),
+                            )
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(SuggestChange), cx)
+                            }),
+                        )
+                        .child(div().flex_1())
                         .child(
                             button(
                                 "comment-cancel",
@@ -1351,7 +1369,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                 Row::Scope { row, .. } => scope_row(t, row).into_any_element(),
                 Row::Line { .. } => line_row(t, cx, row).into_any_element(),
                 Row::Split { .. } => split_row(t, cx, row).into_any_element(),
-                Row::Composer { .. } => composer_row(t, cx).into_any_element(),
+                Row::Composer { rows, .. } => composer_row(t, cx, *rows).into_any_element(),
                 Row::Comment {
                     card,
                     lines,

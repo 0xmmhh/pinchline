@@ -285,9 +285,26 @@ impl AppView {
             f.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if self.comment_field.is_none() {
-            self.comment_field = Some(cx.new(|cx| {
+            let field = cx.new(|cx| {
                 TextareaState::new(window, cx).placeholder("Leave a comment on this line")
-            }));
+            });
+            // The composer grows with its text, for a suggestion's code (T-224).
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let rows = composer::text_rows(f.read(cx).value().as_ref());
+                    if rows != this.composer_lines.max(3) {
+                        this.composer_lines = rows;
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            self.comment_field = Some(field);
+        }
+        if let Some(c) = self.comment_field.clone()
+            && let Some(text) = self.fill_comment.take()
+        {
+            c.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if let Some(reply) = self.reply.clone()
             && std::mem::take(&mut self.clear_reply)

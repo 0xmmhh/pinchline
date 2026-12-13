@@ -3,7 +3,8 @@
 //!
 //! - `wait 1500`: pause 1.5 s.
 //! - `keys ⌘j`: replay keys through the keymap (`\n` Enter, `\t` Tab, `\e` esc).
-//! - `type Some text`: type into the field being edited, one character at a time.
+//! - `type Some text`: type into the field being edited, one character at a
+//!   time (`\n` is a new line).
 //! - `submit`: what ↵ or ⌘↵ does in the field being edited (Ask, comment,
 //!   queue filter, Finish review: approve).
 //! - `hold j 8 [ms]`: press a key 8 times, 45 ms apart (or `ms`), so the
@@ -126,7 +127,7 @@ impl AppView {
                     "type" => {
                         log("type", &arg);
                         let mut typed = String::new();
-                        for c in arg.chars() {
+                        for c in unescape(&arg).chars() {
                             typed.push(c);
                             let now = typed.clone();
                             let _ = this.update(cx, |view, cx| {

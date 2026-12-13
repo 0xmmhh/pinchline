@@ -11,8 +11,19 @@ use std::ops::Range;
 pub const HEADER_H: f32 = 40.;
 pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
-/// The inline comment composer under a line (C.5, v1-05).
+/// The inline comment composer under a line (C.5, v1-05), with three rows
+/// of text.
 pub const COMPOSER_H: f32 = 150.;
+
+/// A suggested change in a comment: its label row and each code line.
+pub const SUGGESTION_HEAD_H: f32 = 28.;
+pub const SUGGESTION_LINE_H: f32 = 20.;
+
+/// The composer with `rows` rows of text (it grows for a suggestion's code,
+/// T-224; fewer than three count as three).
+pub fn composer_h(rows: u8) -> f32 {
+    COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
+}
 /// A note or comment card without its text: the space around it (10 px a
 /// side), its padding (11 above, 14 below), header and button rows (24 px
 /// each), the gaps between the rows (6 px each) and the border.
@@ -113,6 +124,9 @@ fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
                 _ => wrap(&plain(runs), room, 9.5) * 21. + 6.,
             },
             Block::Code(code) => wrap(code.trim_end(), room - 30., 8.5) * 20. + 22.,
+            Block::Suggestion { old, new } => {
+                SUGGESTION_HEAD_H + (old.len() + new.len()) as f32 * SUGGESTION_LINE_H + 2.
+            }
             Block::Rule => 9.,
             Block::Table { rows, .. } => (rows.len() + 1) as f32 * 36. + 2.,
         };
@@ -190,8 +204,9 @@ pub enum Row {
         /// Text rows the longer side wraps to (T-117; 1 = one line).
         wrap: u8,
     },
-    /// The open comment composer, under hunk line `body`.
-    Composer { hunk: usize, body: usize },
+    /// The open comment composer, under hunk line `body`, with `rows` rows
+    /// of text.
+    Composer { hunk: usize, body: usize, rows: u8 },
     /// The agent's note `idx` (into `Session::notes`), under its line.
     Note {
         hunk: usize,
@@ -280,7 +295,7 @@ impl Row {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
             Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
-            Row::Composer { .. } => COMPOSER_H,
+            Row::Composer { rows, .. } => composer_h(*rows),
             Row::Note { lines, .. } => note_height(*lines),
             Row::Comment { lines, .. } => comment_height(*lines),
         }
@@ -1108,7 +1123,16 @@ mod tests {
             expanded: false,
         };
         insert_under(&mut cards, 0, 1, draft(1));
-        insert_under(&mut cards, 0, 1, Row::Composer { hunk: 0, body: 1 });
+        insert_under(
+            &mut cards,
+            0,
+            1,
+            Row::Composer {
+                hunk: 0,
+                body: 1,
+                rows: 0,
+            },
+        );
         insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
         assert_eq!(kinds(&cards[0]), ["10", "11", "draft1", "composer", "12"]);
         // The cursor below them moves down by their heights.
@@ -1161,7 +1185,14 @@ mod tests {
     #[test]
     fn window_with_mixed_heights() {
         let mut rows = plain_rows(3);
-        rows.insert(1, Row::Composer { hunk: 0, body: 0 });
+        rows.insert(
+            1,
+            Row::Composer {
+                hunk: 0,
+                body: 0,
+                rows: 0,
+            },
+        );
         // 0..20 line, 20..170 composer, 170..190, 190..210.
         assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
     }
