@@ -1844,6 +1844,9 @@ impl AppView {
                                 .bottom(px(16.))
                                 .left_0()
                                 .w_full()
+                                // The pill stays inside the column, however
+                                // narrow the window (an error ran out of it).
+                                .px(px(16.))
                                 .flex()
                                 .justify_center()
                                 .child(pill),
@@ -1906,6 +1909,8 @@ impl AppView {
                 .top(px(6. * (1. - enter)))
                 .opacity(enter * exit)
                 .max_w(px(720.))
+                // It may shrink below its text's width: the text wraps.
+                .min_w_0()
                 .child(components::icon(icon, 15., color));
             if !self.toast_error {
                 return toast.child(
@@ -1919,12 +1924,18 @@ impl AppView {
             }
             // An error is shown whole: it wraps, scrolls past a few lines
             // and can be copied (user, 2026-12-07).
-            toast.items_start().child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(self.error_details("toast-error", text)),
-            )
+            // A card, not a pill: several lines in a round pill look wrong.
+            toast
+                .items_start()
+                .w_full()
+                .p(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(self.error_details("toast-error", text)),
+                )
         })
     }
 
