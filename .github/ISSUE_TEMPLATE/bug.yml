@@ -1,17 +1,17 @@
 name: Bug report
-description: Something in Review doesn't work as it should.
+description: Something in Pinchline doesn't work as it should.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. If Review posted something to GitHub you did not ask for, say so first: those reports are handled first.
+        Thanks for reporting. If Pinchline posted something to GitHub you did not ask for, say so first: those reports are handled first.
   - type: input
     id: version
     attributes:
-      label: Review version
-      description: The release you installed (for example v0.1.0-beta.2), or the commit if you built it yourself.
-      placeholder: v0.1.0-beta.2
+      label: Pinchline version
+      description: The release you installed (for example v0.2.0-beta.1), or the commit if you built it yourself.
+      placeholder: v0.2.0-beta.1
     validations:
       required: true
   - type: dropdown

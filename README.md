@@ -119,7 +119,7 @@ cargo build --release -p ui
 ./scripts/bundle.sh     # release build into target/Pinchline.app
 ```
 
-When you change a key or a label, update its on-screen hint and the `?` sheet ([keymap](crates/shell/src/keymap.rs)) in the same change.
+How to build, test and send a change: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md), privately.
 
 ## License
 
