@@ -334,9 +334,9 @@ pub struct AppView {
     composer_from: Option<usize>,
     /// The open PR's review threads by their first comment's id (T-225).
     threads: Option<(PrRef, HashMap<u64, git::ReviewThread>)>,
-    /// Threads being resolved or reopened right now: a reload that crosses
-    /// the change keeps what was pressed.
-    threads_changing: HashSet<u64>,
+    /// When each thread was last resolved or reopened here: a reload asked
+    /// for before that keeps what was pressed (its answer is older).
+    threads_changed: HashMap<u64, Instant>,
     /// Text rows the composer's field shows (0 = the default three).
     composer_lines: u8,
     /// Text to put in the composer at the next frame (a suggestion).
@@ -981,7 +981,7 @@ impl AppView {
             composer_at: None,
             composer_from: None,
             threads: None,
-            threads_changing: HashSet::new(),
+            threads_changed: HashMap::new(),
             composer_lines: 0,
             fill_comment: None,
             clear_comment: false,

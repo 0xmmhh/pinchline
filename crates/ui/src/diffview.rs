@@ -709,7 +709,6 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
         components::button(t, id, kind, None, label, key)
     };
     let full = crate::rows::composer_h(rows);
-    let field = 64. + (full - crate::rows::COMPOSER_H);
     div()
         .h(px(full * cx.composer_open))
         .opacity(cx.composer_open)
@@ -731,16 +730,19 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(
-                    cx.composer
-                        .map(|c| gpui_component::input::Textarea::new(c).h(px(field))),
-                )
+                // The field takes what the buttons leave.
+                .children(cx.composer.map(|c| {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(gpui_component::input::Textarea::new(c).h_full())
+                }))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .justify_end()
                         // T-224: a GitHub suggestion of the commented lines.
                         .child(
                             button(
@@ -749,6 +751,8 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
                                 "Suggest a change",
                                 Some("^G"),
                             )
+                            // Ghost grey was lost on the card (user, 2026-12-13).
+                            .text_color(rgb(t.colors.ink))
                             .on_click(|_, w, cx| {
                                 crate::chrome::send(w, Box::new(SuggestChange), cx)
                             }),
@@ -761,6 +765,7 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
                                 "Cancel",
                                 Some("esc"),
                             )
+                            .text_color(rgb(t.colors.ink))
                             .on_click(|_, w, cx| {
                                 crate::chrome::send(w, Box::new(CancelComment), cx)
                             }),

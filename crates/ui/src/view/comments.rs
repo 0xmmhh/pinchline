@@ -100,6 +100,7 @@ impl AppView {
         }
         self.conversation_error = None;
         let fetch_pr = pr.clone();
+        let asked = Instant::now();
         let fetch = cx.background_executor().spawn(async move {
             let gh = GithubRest::new(SystemRunner);
             let me = if announce { my_login(&gh) } else { None };
@@ -120,8 +121,10 @@ impl AppView {
                             if let Some((p, old)) = &view.threads
                                 && *p == pr
                             {
-                                for id in &view.threads_changing {
-                                    if let Some(t) = old.get(id) {
+                                for (id, at) in &view.threads_changed {
+                                    if *at > asked
+                                        && let Some(t) = old.get(id)
+                                    {
                                         threads.insert(*id, t.clone());
                                     }
                                 }
@@ -166,13 +169,24 @@ impl AppView {
             Screen::Workspace {
                 tab: Tab::Conversation,
                 ..
-            } => match self.thread_sel {
-                Some(i) => self.thread_places().get(i).and_then(|(_, id, _)| *id),
-                None => {
-                    let next = self.kl(KeyAction::NextThread);
-                    return self.show_toast(format!("Pick a thread with {next} first"), cx);
-                }
-            },
+            } => {
+                let places = self.thread_places();
+                // Nothing picked: the first thread in view, picked now so
+                // you see which one changed (user, 2026-12-13).
+                let pick = self.thread_sel.or_else(|| {
+                    let offset = usize::from(self.conversation_error.is_some());
+                    let top = self.conv_scroll.top_item().saturating_sub(offset);
+                    places
+                        .iter()
+                        .position(|(item, ..)| *item >= top)
+                        .or_else(|| places.len().checked_sub(1))
+                });
+                let Some(i) = pick else {
+                    return self.show_toast("No comment threads on this pull request".into(), cx);
+                };
+                self.thread_sel = Some(i);
+                places.get(i).and_then(|(_, id, _)| *id)
+            }
             _ => match self.comment_at_cursor() {
                 Some((key, _)) if key.starts_with("draft") => {
                     return self.show_toast(
@@ -222,7 +236,7 @@ impl AppView {
             view.frame_cards.borrow_mut().clear();
         };
         set(self, resolve, if resolve { me } else { None });
-        self.threads_changing.insert(id);
+        self.threads_changed.insert(id, Instant::now());
         let node = t.id.clone();
         // Dev: `REVIEW_THREADS_DRY=1` changes it here only, GitHub is not
         // asked (to try the key on a real PR without resolving anything).
@@ -236,7 +250,6 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
-                view.threads_changing.remove(&id);
                 match result {
                     Ok(now) => {
                         if now != resolve {
@@ -417,7 +430,7 @@ impl AppView {
             // The composer grows with its text, for a suggestion's code (T-224).
             cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    let rows = composer::text_rows(f.read(cx).value().as_ref());
+                    let rows = this.composer_rows(f.read(cx).value().as_ref());
                     if rows != this.composer_lines.max(3) {
                         this.composer_lines = rows;
                         cx.notify();
@@ -430,6 +443,8 @@ impl AppView {
         if let Some(c) = self.comment_field.clone()
             && let Some(text) = self.fill_comment.take()
         {
+            // The text replaces the field's: a clear asked for with it is done.
+            self.clear_comment = false;
             c.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if let Some(reply) = self.reply.clone()

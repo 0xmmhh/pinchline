@@ -129,6 +129,9 @@ pub enum KeyAction {
     /// `⇧X` resolve the comment thread on the cursor line (or the one picked
     /// in Conversation), or open it again (T-225).
     ResolveThread,
+    /// `M` open the comment box with a suggested change of the line (or the
+    /// selected lines) to edit.
+    SuggestChange,
 }
 
 impl KeyAction {
@@ -199,6 +202,7 @@ impl KeyAction {
             KeyAction::FocusDiff => "⌥⌘←",
             KeyAction::FocusAsk => "⌥⌘→",
             KeyAction::ResolveThread => "X",
+            KeyAction::SuggestChange => "M",
         }
     }
 }

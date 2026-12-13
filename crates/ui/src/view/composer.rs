@@ -168,6 +168,22 @@ impl AppView {
     /// (T-224, GitHub's own `^G`). Deleted lines cannot be replaced, so the
     /// range shrinks to the lines the new version has.
     pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
+        self.suggest(false, cx);
+    }
+
+    /// `M`: the composer opened on the line (or the `V` lines) with a
+    /// suggestion of them already in it, to edit (user, 2026-12-13: suggest a
+    /// change without writing a comment first).
+    pub(super) fn open_suggestion(&mut self, from: Option<usize>, cx: &mut Context<Self>) {
+        self.open_composer_from(from);
+        if self.composing == Some(Field::Comment) {
+            self.suggest(true, cx);
+        }
+    }
+
+    /// Put a suggestion of the composer's lines in it; `fresh`: the field is
+    /// being cleared, its old text does not count.
+    fn suggest(&mut self, fresh: bool, cx: &mut Context<Self>) {
         let Some((step, i, line)) = self.composer_at else {
             return;
         };
@@ -185,9 +201,9 @@ impl AppView {
                 cx,
             );
         };
-        let current = self
-            .comment_field
-            .as_ref()
+        let current = (!fresh)
+            .then_some(self.comment_field.as_ref())
+            .flatten()
             .map(|f| f.read(cx).value().to_string())
             .unwrap_or_default();
         if current.contains("```suggestion") {
@@ -202,7 +218,7 @@ impl AppView {
         };
         self.composer_at = Some((step, i, last));
         self.composer_from = (first < last).then_some(first);
-        self.composer_lines = text_rows(&text);
+        self.composer_lines = self.composer_rows(&text);
         self.fill_comment = Some(text);
         self.focus_field = Some(Some(Field::Comment));
         cx.notify();
@@ -215,8 +231,24 @@ pub(super) fn suggestion_block(lines: &[&str]) -> String {
 }
 
 /// How many text rows the composer shows for `text` (3 to 14).
-pub(super) fn text_rows(text: &str) -> u8 {
-    text.lines().count().clamp(3, 14) as u8
+/// Rows `text` takes in a field `cols` characters wide: wrapped lines
+/// count, and one more so the closing fence of a suggestion shows.
+pub(super) fn text_rows(text: &str, cols: usize) -> u8 {
+    let cols = cols.max(20);
+    let rows: usize = text
+        .lines()
+        .map(|l| l.chars().count().div_ceil(cols).max(1))
+        .sum();
+    (rows + 1).clamp(3, 14) as u8
+}
+
+impl AppView {
+    /// [`text_rows`] for the comment field as wide as the diff is now.
+    pub(super) fn composer_rows(&self, text: &str) -> u8 {
+        let width = f32::from(self.scroll.bounds().size.width);
+        // Card margins and padding, then about 9 px a character.
+        text_rows(text, ((width - 100.) / 9.).max(20.) as usize)
+    }
 }
 
 /// Now as GitHub writes times (`2026-12-07T10:00:00Z`), for a comment shown

@@ -328,14 +328,18 @@ impl AppView {
                     self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
-                } else if matches!(action, KeyAction::Comment | KeyAction::VisualLine)
-                    && self.cursor_reveal().is_some()
+                } else if matches!(
+                    action,
+                    KeyAction::Comment | KeyAction::VisualLine | KeyAction::SuggestChange
+                ) && self.cursor_reveal().is_some()
                 {
                     // Revealed lines are not in the pull request's diff.
                     self.show_toast(
                         "Only changed lines can be commented on or selected".into(),
                         cx,
                     );
+                } else if action == KeyAction::SuggestChange {
+                    self.open_suggestion(None, cx);
                 } else {
                     self.workspace_key(action);
                 }
@@ -902,7 +906,7 @@ impl AppView {
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
             // `V` … `m`: one comment on the selected lines (T-224).
-            KeyAction::Comment if self.visual.is_some() => {
+            KeyAction::Comment | KeyAction::SuggestChange if self.visual.is_some() => {
                 let anchor = self.visual.unwrap_or((self.hunk_cur, self.line_cur));
                 let (lo, hi) = yank::ordered(anchor, (self.hunk_cur, self.line_cur));
                 if lo.0 != hi.0 {
@@ -911,7 +915,11 @@ impl AppView {
                 }
                 self.visual = None;
                 self.set_stop(hi.0, rows::Stop::Body(hi.1));
-                self.open_composer_from(Some(lo.1));
+                if action == KeyAction::SuggestChange {
+                    self.open_suggestion(Some(lo.1), cx);
+                } else {
+                    self.open_composer_from(Some(lo.1));
+                }
             }
             KeyAction::Yank => {
                 let hunks: Vec<&Hunk> = self
