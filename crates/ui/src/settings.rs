@@ -226,11 +226,17 @@ pub fn palette_id_of(s: &Settings) -> String {
 
 /// The theme of the chosen palette.
 pub fn theme() -> shell::Theme {
-    let id = palette_id();
-    let t = shell::Theme::palette(&id);
+    theme_of(&palette_id())
+}
+
+/// The theme of palette `id`, as [`theme`] makes it (the command palette
+/// shows one before it is picked).
+pub fn theme_of(id: &str) -> shell::Theme {
+    let id = shell::theme::resolve_id(id);
+    let t = shell::Theme::palette(id);
     // A ported theme is already solid; the generic Solid greys would
     // overwrite its colours.
-    if solid() && shell::ported::find(&id).is_none() {
+    if solid() && shell::ported::find(id).is_none() {
         t.solid()
     } else {
         t

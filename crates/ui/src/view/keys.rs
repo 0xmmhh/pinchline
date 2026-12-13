@@ -56,6 +56,14 @@ impl AppView {
         if self.help && self.help_key(ev, cx) {
             return;
         }
+        // The command palette takes every key while open.
+        if self.picker.is_some() {
+            return self.picker_key(ev, cx);
+        }
+        // So does the search bar while it is typed in.
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_key_event(ev, cx);
+        }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
         }
@@ -113,7 +121,7 @@ impl AppView {
 
     /// Help, setup or Settings on top: keys belong to it, not to the screen below.
     pub(super) fn overlay_open(&self) -> bool {
-        self.help || self.setup.is_some() || self.settings.is_some()
+        self.help || self.setup.is_some() || self.settings.is_some() || self.picker.is_some()
     }
 
     pub(super) fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
@@ -128,6 +136,18 @@ impl AppView {
         }
         if action == KeyAction::Help {
             self.help = true;
+            return cx.notify();
+        }
+        // `⌘P` / `gf`: the command palette (over Settings or setup it waits).
+        if matches!(action, KeyAction::CommandPalette | KeyAction::FindFile) {
+            if self.setup.is_none() && self.settings.is_none() {
+                let mode = if action == KeyAction::FindFile {
+                    picker::PickerMode::Files
+                } else {
+                    picker::PickerMode::All
+                };
+                self.toggle_picker(mode, cx);
+            }
             return cx.notify();
         }
         if action == KeyAction::Settings {
@@ -286,7 +306,7 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
+                if action == KeyAction::Cancel && self.in_composer() {
                     self.cancel_composer();
                 } else if action == KeyAction::Cancel && self.ask_open {
                     // esc in the Ask field closes the panel at once.
@@ -314,6 +334,9 @@ impl AppView {
                 tab: Tab::Conversation,
                 ..
             } if self.conversation_key(action, cx) => {}
+            Screen::Workspace {
+                tab: Tab::Changes, ..
+            } if self.visual.is_none() && self.search_key(action, cx) => {}
             Screen::Workspace { .. } if self.visual_key(action, cx) => {}
             Screen::Workspace {
                 tab: Tab::Changes, ..
@@ -468,21 +491,26 @@ impl AppView {
             "enter"
                 if k.modifiers.platform
                     && k.modifiers.alt
-                    && self.composing == Some(Field::Comment)
+                    && self.in_composer()
                     && self.s.pr.is_some() =>
             {
                 self.comment_now(cx)
             }
-            // ^G suggests a change, as on GitHub (T-224).
+            // ^⇧G: the agent writes the suggestion (user, 2026-12-13).
             "g" if k.modifiers.control
+                && k.modifiers.shift
                 && !k.modifiers.platform
-                && self.composing == Some(Field::Comment) =>
+                && self.in_composer() =>
             {
+                self.suggest_with_ai(cx)
+            }
+            // ^G suggests a change, as on GitHub (T-224).
+            "g" if k.modifiers.control && !k.modifiers.platform && self.in_composer() => {
                 self.insert_suggestion(cx)
             }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
-                Some(Field::Comment) => self.add_to_review(cx),
+                Some(Field::Comment | Field::Suggest) => self.add_to_review(cx),
                 Some(Field::Ask) => self.submit_ask(cx),
                 Some(Field::Agent) => self.save_agent_cmd(cx),
                 Some(Field::Description) => self.save_description(cx),
@@ -501,9 +529,9 @@ impl AppView {
                 }
                 None => return false,
             },
-            "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
+            "escape" if self.in_composer() => self.cancel_composer(),
             "escape" if self.composing == Some(Field::Filter) => self.drop_filter(),
-            // esc or ⇧⌘P (as on GitHub) from Write back to Preview.
+            // esc or ⌘⇧P (as on GitHub) from Write back to Preview.
             "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
             "p" if self.composing == Some(Field::Description)
                 && k.modifiers.platform

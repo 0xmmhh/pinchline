@@ -4,6 +4,7 @@
 //! [`Progress`] counters, [`Coverage`] passthrough for the Verdict donut,
 //! [`fmt_relative`] timestamps, and key parsing (see [`keys`]).
 
+pub mod fuzzy;
 pub mod keymap;
 pub mod keys;
 pub mod platform;

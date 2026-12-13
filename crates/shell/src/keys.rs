@@ -132,6 +132,13 @@ pub enum KeyAction {
     /// `M` open the comment box with a suggested change of the line (or the
     /// selected lines) to edit.
     SuggestChange,
+    /// `⌘⇧P` the command palette: commands, steps, files and themes by name.
+    CommandPalette,
+    /// `⌘P` the palette with the pull request's files only.
+    FindFile,
+    /// `n` the next match of the `/` search in the code (`⇧N` the
+    /// previous one while matches are lit).
+    SearchNext,
 }
 
 impl KeyAction {
@@ -203,6 +210,9 @@ impl KeyAction {
             KeyAction::FocusAsk => "⌥⌘→",
             KeyAction::ResolveThread => "X",
             KeyAction::SuggestChange => "M",
+            KeyAction::CommandPalette => "⌘⇧P",
+            KeyAction::FindFile => "⌘P",
+            KeyAction::SearchNext => "n",
         }
     }
 }

@@ -145,7 +145,7 @@ impl AppView {
                         let _ = this.update(cx, |view, cx| {
                             match view.composing {
                                 Some(Field::Ask) => view.submit_ask(cx),
-                                Some(Field::Comment) => view.add_to_review(cx),
+                                Some(Field::Comment | Field::Suggest) => view.add_to_review(cx),
                                 Some(Field::Verdict) => {
                                     view.submit_review(git::Verdict::Approve, cx)
                                 }

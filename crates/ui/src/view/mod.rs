@@ -7,6 +7,9 @@ mod devhooks;
 mod keys;
 mod markdown_view;
 mod open;
+mod picker;
+mod search;
+pub(crate) use search::find_all;
 mod queue_screen;
 mod render;
 mod script;
@@ -223,6 +226,13 @@ pub struct AppView {
     help_capture: bool,
     help_msg: Option<String>,
     help_scroll: ScrollHandle,
+    /// `⌘P`: the command palette, when open.
+    picker: Option<picker::Picker>,
+    /// `/` in the Code tab: the search of the diff and its matches.
+    diff_search: Option<search::DiffSearch>,
+    picker_scroll: ScrollHandle,
+    /// A theme the palette shows before it is picked.
+    theme_preview: Option<String>,
     help_query: String,
     help_searching: bool,
     keymap: Keymap,
@@ -342,6 +352,16 @@ pub struct AppView {
     /// Text to put in the composer at the next frame (a suggestion).
     fill_comment: Option<String>,
     clear_comment: bool,
+    /// The composer suggests a change: its code box (user, 2026-12-13).
+    suggest_field: Option<gpui::Entity<TextareaState>>,
+    suggesting: bool,
+    /// Rows of the code box; the code to put in it at the next frame.
+    suggest_rows: u8,
+    fill_suggest: Option<String>,
+    /// "Suggest with AI" is waiting for the agent.
+    suggest_busy: bool,
+    /// The comment field's placeholder is the one for a suggestion's note.
+    comment_hint_suggest: bool,
     /// A review is being submitted (T-082); clear its text once done.
     submitting: bool,
     clear_verdict: bool,
@@ -540,6 +560,8 @@ enum Field {
     Verdict,
     /// The inline comment composer under a diff line (T-080).
     Comment,
+    /// The composer's suggested code.
+    Suggest,
     /// The Ask panel's question (T-073).
     Ask,
     /// The agent command in the settings panel (T-090).
@@ -917,6 +939,10 @@ impl AppView {
             help_capture: false,
             help_msg: None,
             help_scroll: ScrollHandle::new(),
+            picker: None,
+            diff_search: None,
+            picker_scroll: ScrollHandle::new(),
+            theme_preview: None,
             help_query: String::new(),
             help_searching: false,
             started: Instant::now(),
@@ -985,6 +1011,12 @@ impl AppView {
             composer_lines: 0,
             fill_comment: None,
             clear_comment: false,
+            suggest_field: None,
+            suggesting: false,
+            suggest_rows: 0,
+            fill_suggest: None,
+            suggest_busy: false,
+            comment_hint_suggest: false,
             submitting: false,
             clear_verdict: false,
             posting: false,

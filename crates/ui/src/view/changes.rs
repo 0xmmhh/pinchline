@@ -1146,7 +1146,7 @@ impl AppView {
                 rows::Row::Composer {
                     hunk: i,
                     body: line,
-                    rows: self.composer_lines,
+                    h: self.composer_height(),
                 },
             );
         }
@@ -1287,7 +1287,28 @@ impl AppView {
                     let from = self.composer_from?;
                     (s == step).then_some(((i, from), (i, line)))
                 }),
-            composer: self.comment_field.as_ref(),
+            search: self.search().filter(|s| !s.query.is_empty()).map(|s| {
+                let current = s.at.and_then(|i| self.search_hits().get(i).cloned());
+                diffview::SearchMark {
+                    query: &s.query,
+                    current: current.map(|h| (self.s.steps[h.step].hunks[h.hunk], h.line, h.range)),
+                }
+            }),
+            composer: self
+                .comment_field
+                .as_ref()
+                .map(|field| diffview::ComposerUi {
+                    field,
+                    suggest: self
+                        .suggesting
+                        .then_some(self.suggest_field.as_ref())
+                        .flatten()
+                        .map(|f| (f, self.suggest_label(), self.suggest_rows)),
+                    busy: self.suggest_busy,
+                    ai: self.agent_available(),
+                    two_rows: self.composer_two_rows(),
+                    pr: self.s.pr.is_some(),
+                }),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),
@@ -1837,23 +1858,41 @@ impl AppView {
                             )
                         },
                     )
-                    .when_some(self.bottom_pill(now), |d, pill| {
+                    .when_some(self.bottom_pill(now), |d, (pill, left)| {
                         d.child(
                             div()
                                 .absolute()
                                 .bottom(px(16.))
                                 .left_0()
                                 .w_full()
+                                // The pill stays inside the column, however
+                                // narrow the window (an error ran out of it).
+                                .px(px(16.))
                                 .flex()
-                                .justify_center()
+                                // The search bar sits left, where the key
+                                // bar is, clear of the Ask pill.
+                                .when(left, |d| d.justify_start())
+                                .when(!left, |d| d.justify_center())
                                 .child(pill),
                         )
                     }),
             )
     }
 
+    /// The pill and whether it sits on the left (the search bar).
+    pub(super) fn bottom_pill(&self, now: Instant) -> Option<(gpui::Div, bool)> {
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_bar().map(|b| (b, true));
+        }
+        let pill = self.center_pill(now);
+        match pill {
+            Some(p) => Some((p, false)),
+            None => self.search_bar().map(|b| (b, true)),
+        }
+    }
+
     /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
-    pub(super) fn bottom_pill(&self, now: Instant) -> Option<gpui::Div> {
+    fn center_pill(&self, now: Instant) -> Option<gpui::Div> {
         let t = &self.theme;
         let bar = || {
             components::glass_bar(t)
@@ -1906,6 +1945,8 @@ impl AppView {
                 .top(px(6. * (1. - enter)))
                 .opacity(enter * exit)
                 .max_w(px(720.))
+                // It may shrink below its text's width: the text wraps.
+                .min_w_0()
                 .child(components::icon(icon, 15., color));
             if !self.toast_error {
                 return toast.child(
@@ -1919,12 +1960,18 @@ impl AppView {
             }
             // An error is shown whole: it wraps, scrolls past a few lines
             // and can be copied (user, 2026-12-07).
-            toast.items_start().child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(self.error_details("toast-error", text)),
-            )
+            // A card, not a pill: several lines in a round pill look wrong.
+            toast
+                .items_start()
+                .w_full()
+                .p(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(self.error_details("toast-error", text)),
+                )
         })
     }
 

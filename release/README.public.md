@@ -40,12 +40,14 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `gg` / `G` | first / last line |
 | `]c` / `[c` | next / previous change |
 | `]f` / `[f` | next / previous file |
+| `⌘P` | go to a file by name |
+| `/` then `n` / `N` | search the code of the whole pull request (lower case ignores case), then next / previous match; `esc` clears it |
 | `⌘J` / `⌘K` | next / previous step |
 | `Shift+L` / `u` | mark a change as reviewed / undo |
 | `space` | fold a change to one row, or expand it again |
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
-| `m` | comment on the line, or on the lines selected with `V` (`^G` suggests a change, `⌘↵` adds it to the review) |
-| `M` | suggest a change to the line, or to the lines selected with `V`: the comment opens with them to edit |
+| `m` | comment on the line, or on the lines selected with `V` (`^G` suggests a change in a code box, `^⇧G` has the agent write it, `⌘↵` adds it to the review) |
+| `M` | suggest a change to the line, or to the lines selected with `V`: a code box opens with them to edit |
 | `V` then `y` | select lines, copy |
 | `⌘I` | open or close Ask, about the cursor line (`⌘.` stops its answer) |
 | `⌥⌘←` / `⌥⌘→` | keys to the diff / to the Ask field, the panel stays open |
@@ -60,6 +62,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `Y` | copy the review as a prompt for an AI agent |
 | `⌘,` | settings |
 | `?` | all keys |
+| `⌘⇧P` | command palette: commands, steps, files and themes by name (`Change theme…` shows each theme as you pick) |
 | `q` | one level back: Conversation or Finish review → code → description → queue; quit from the queue |
 
 In the queue: `j` / `k` move, `↵` opens, `p` starts with the first PR waiting for you, `/` filters, `r` refreshes, `o` opens the PR on GitHub.

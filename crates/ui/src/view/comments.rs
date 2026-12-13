@@ -440,6 +440,38 @@ impl AppView {
             .detach();
             self.comment_field = Some(field);
         }
+        if self.suggest_field.is_none() {
+            let field =
+                cx.new(|cx| TextareaState::new(window, cx).placeholder("The code you suggest"));
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let rows = this.code_rows(f.read(cx).value().as_ref());
+                    if rows != this.suggest_rows {
+                        this.suggest_rows = rows;
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            self.suggest_field = Some(field);
+        }
+        // With a suggestion the comment is the optional reason for it.
+        if let Some(c) = self.comment_field.clone()
+            && self.comment_hint_suggest != self.suggesting
+        {
+            self.comment_hint_suggest = self.suggesting;
+            let hint = if self.suggesting {
+                "Why this change? (optional)"
+            } else {
+                "Leave a comment on this line"
+            };
+            c.update(cx, |r, cx| r.set_placeholder(hint, window, cx));
+        }
+        if let Some(f) = self.suggest_field.clone()
+            && let Some(code) = self.fill_suggest.take()
+        {
+            f.update(cx, |r, cx| r.set_value(code, window, cx));
+        }
         if let Some(c) = self.comment_field.clone()
             && let Some(text) = self.fill_comment.take()
         {
@@ -936,16 +968,17 @@ impl AppView {
                     } else {
                         syntax(i, l)
                     };
-                    let highlights: Vec<_> = rows::runs(&text, &spans, &[], None)
-                        .into_iter()
-                        .map(|r| {
-                            let style = gpui::HighlightStyle {
-                                color: r.role.map(|role| rgb(t.syntax(role)).into()),
-                                ..Default::default()
-                            };
-                            (r.range, style)
-                        })
-                        .collect();
+                    let highlights: Vec<_> =
+                        rows::runs(&text, &spans, &[], None, &rows::Found::default())
+                            .into_iter()
+                            .map(|r| {
+                                let style = gpui::HighlightStyle {
+                                    color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                                    ..Default::default()
+                                };
+                                (r.range, style)
+                            })
+                            .collect();
                     let (bg, rail) = match l.sign {
                         '+' => (Some(t.diff.add_bg), t.diff.add_rail),
                         '-' => (Some(t.diff.del_bg), t.diff.del_rail),

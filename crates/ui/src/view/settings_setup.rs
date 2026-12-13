@@ -324,6 +324,7 @@ impl AppView {
             Field::Reply => self.reply.as_ref(),
             Field::Verdict => self.verdict_text.as_ref(),
             Field::Comment => self.comment_field.as_ref(),
+            Field::Suggest => self.suggest_field.as_ref(),
             Field::Ask => self.ask_field.as_ref(),
             Field::Agent => self.agent_field.as_ref(),
             Field::Description => self.desc_field.as_ref(),
