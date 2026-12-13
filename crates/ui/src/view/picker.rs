@@ -1,5 +1,5 @@
-//! `⌘P`: the command palette (user, 2026-12-13). One field over commands,
-//! the review's steps and files, and themes; `gf` opens it on files only.
+//! `⌘⇧P`: the command palette (user, 2026-12-13). One field over commands,
+//! the review's steps and files, and themes; `⌘P` opens it on files only.
 //! Typing filters by [`shell::fuzzy::fuzzy`], `↑ ↓` pick, `↵` runs, `esc`
 //! closes. "Change theme…" lists the themes and shows each as it is picked;
 //! `esc` puts the theme back.
@@ -59,6 +59,7 @@ const NOT_LISTED: &[KeyAction] = &[
     KeyAction::FocusDiff,
     KeyAction::FocusAsk,
     KeyAction::CommandPalette,
+    KeyAction::FindFile,
 ];
 
 /// Commands of the queue, listed nowhere else.
@@ -103,7 +104,7 @@ pub(super) fn byte_ranges(text: &str, chars: &[usize]) -> Vec<std::ops::Range<us
 }
 
 impl AppView {
-    /// Open the palette (`⌘P`, `gf`), or close it when it is open.
+    /// Open the palette (`⌘⇧P`, `⌘P`), or close it when it is open.
     pub(super) fn toggle_picker(&mut self, mode: PickerMode, cx: &mut Context<Self>) {
         if self.picker.is_some() {
             return self.close_picker();

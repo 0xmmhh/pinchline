@@ -26,34 +26,51 @@ impl AppView {
         self.follow = true;
     }
 
+    /// One of the composer's fields has the keys.
+    pub(super) fn in_composer(&self) -> bool {
+        matches!(self.composing, Some(Field::Comment | Field::Suggest))
+    }
+
     /// The composer's text and the line it is about, if open.
     pub(super) fn composer_target(&self, cx: &Context<Self>) -> Option<(usize, usize, String)> {
         let (step, i, line) = self.composer_at?;
         let &k = self.s.steps.get(step)?.hunks.get(i)?;
-        let text = self
+        let mut text = self
             .comment_field
             .as_ref()?
             .read(cx)
             .value()
             .trim()
             .to_string();
+        // The code box becomes GitHub's ```suggestion block.
+        if self.suggesting
+            && let Some(code) = self.suggest_field.as_ref().map(|f| f.read(cx).value())
+        {
+            let code: Vec<&str> = code.trim_end_matches('\n').lines().collect();
+            let block = suggestion_block(&code);
+            text = if text.is_empty() {
+                block
+            } else {
+                format!("{text}\n\n{block}")
+            };
+        }
         Some((k, line, text))
     }
 
-    /// esc / Cancel: the composer folds away the way it opened (T-114);
-    /// `tick_motion` drops it once the fold is over.
+    /// esc / Cancel: the composer goes at once (user, 2026-12-13: the
+    /// fold left an empty gap under the line while the diff kept its room).
     pub(super) fn cancel_composer(&mut self) {
         if self.composer_at.is_none() {
             return;
         }
-        self.composing = None;
-        self.focus_field = Some(None);
         self.fx.composer_in = None;
-        self.fx.composer_out = Some(Instant::now());
+        self.close_composer();
     }
 
     pub(super) fn close_composer(&mut self) {
         self.fx.composer_out = None;
+        self.suggesting = false;
+        self.suggest_rows = 0;
         self.composer_at = None;
         self.composer_from = None;
         self.composer_lines = 0;
@@ -163,66 +180,197 @@ impl AppView {
 }
 
 impl AppView {
-    /// `^G` or "Suggest" in the composer: a ```suggestion block with the
+    /// `^G` or "Suggest a change": a code box under the comment with the
     /// commented lines of the new version, to edit into the change you want
-    /// (T-224, GitHub's own `^G`). Deleted lines cannot be replaced, so the
+    /// (T-224; user, 2026-12-13: the raw ```suggestion text in the comment
+    /// was not something a first-time user would understand). Pressed again
+    /// it takes the suggestion away. Deleted lines cannot be replaced, so the
     /// range shrinks to the lines the new version has.
     pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
-        self.suggest(false, cx);
+        if self.suggesting {
+            self.suggesting = false;
+            self.suggest_rows = 0;
+            self.composing = Some(Field::Comment);
+            self.focus_field = Some(Some(Field::Comment));
+            return cx.notify();
+        }
+        self.suggest(cx);
     }
 
-    /// `M`: the composer opened on the line (or the `V` lines) with a
-    /// suggestion of them already in it, to edit (user, 2026-12-13: suggest a
-    /// change without writing a comment first).
+    /// `M`: the composer opened on the line (or the `V` lines) with the code
+    /// box ready to edit (user, 2026-12-13).
     pub(super) fn open_suggestion(&mut self, from: Option<usize>, cx: &mut Context<Self>) {
         self.open_composer_from(from);
         if self.composing == Some(Field::Comment) {
-            self.suggest(true, cx);
+            self.suggest(cx);
         }
     }
 
-    /// Put a suggestion of the composer's lines in it; `fresh`: the field is
-    /// being cleared, its old text does not count.
-    fn suggest(&mut self, fresh: bool, cx: &mut Context<Self>) {
-        let Some((step, i, line)) = self.composer_at else {
-            return;
-        };
-        let Some(&k) = self.s.steps.get(step).and_then(|s| s.hunks.get(i)) else {
-            return;
-        };
+    /// The new-version lines of the composer's range: (first, last) line
+    /// indices and their text; `None` when only deleted lines are picked.
+    fn suggest_lines(&self) -> Option<(usize, usize, usize, Vec<String>)> {
+        let (step, i, line) = self.composer_at?;
+        let &k = self.s.steps.get(step)?.hunks.get(i)?;
         let lines = &self.s.hunks[k].lines;
         let from = self.composer_from.unwrap_or(line);
         let kept: Vec<usize> = (from..=line.min(lines.len().saturating_sub(1)))
             .filter(|&j| lines[j].kind != diff::LineKind::Del)
             .collect();
-        let (Some(&first), Some(&last)) = (kept.first(), kept.last()) else {
+        let (&first, &last) = (kept.first()?, kept.last()?);
+        let code = kept.iter().map(|&j| lines[j].text.clone()).collect();
+        Some((k, first, last, code))
+    }
+
+    /// Open the code box with the composer's lines in it.
+    fn suggest(&mut self, cx: &mut Context<Self>) {
+        let Some((step, i, _)) = self.composer_at else {
+            return;
+        };
+        let Some((_, first, last, code)) = self.suggest_lines() else {
             return self.show_toast(
                 "A suggestion replaces lines of the new version: pick a + or unchanged line".into(),
                 cx,
             );
         };
-        let current = (!fresh)
-            .then_some(self.comment_field.as_ref())
-            .flatten()
-            .map(|f| f.read(cx).value().to_string())
-            .unwrap_or_default();
-        if current.contains("```suggestion") {
-            return self.show_toast("This comment already suggests a change".into(), cx);
-        }
-        let code: Vec<&str> = kept.iter().map(|&j| lines[j].text.as_str()).collect();
-        let block = suggestion_block(&code);
-        let text = if current.trim().is_empty() {
-            block
-        } else {
-            format!("{}\n\n{block}", current.trim_end())
-        };
+        let text = code.join("\n");
         self.composer_at = Some((step, i, last));
         self.composer_from = (first < last).then_some(first);
-        self.composer_lines = self.composer_rows(&text);
-        self.fill_comment = Some(text);
-        self.focus_field = Some(Some(Field::Comment));
+        self.suggesting = true;
+        self.suggest_rows = self.code_rows(&text);
+        self.fill_suggest = Some(text);
+        self.composing = Some(Field::Suggest);
+        self.focus_field = Some(Some(Field::Suggest));
         cx.notify();
     }
+
+    /// "Lines 14–15" / "Line 14": what the suggestion replaces, as the new
+    /// version numbers them.
+    pub(super) fn suggest_label(&self) -> String {
+        let Some((k, first, last, _)) = self.suggest_lines() else {
+            return String::new();
+        };
+        let no = |j: usize| self.s.hunks[k].lines[j].new_no.unwrap_or(0);
+        if first == last {
+            format!("line {}", no(first))
+        } else {
+            format!("lines {}–{}", no(first), no(last))
+        }
+    }
+
+    /// "Suggest with AI": the agent writes the replacement for the lines,
+    /// following the comment when there is one; its code fills the box.
+    pub(super) fn suggest_with_ai(&mut self, cx: &mut Context<Self>) {
+        if self.suggest_busy {
+            return;
+        }
+        if !self.agent_available() {
+            return self.show_toast("Set up an agent in Settings to suggest with AI".into(), cx);
+        }
+        if !self.suggesting {
+            self.suggest(cx);
+            if !self.suggesting {
+                return;
+            }
+        }
+        let Some((k, _, _, code)) = self.suggest_lines() else {
+            return;
+        };
+        let note = self
+            .comment_field
+            .as_ref()
+            .map(|f| f.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let path = self.s.hunks[k].path.clone();
+        let prompt = ai_suggest_prompt(&path, &self.suggest_label(), &code.join("\n"), &note);
+        let (key, cwd) = (self.s.key.clone(), self.s.repo.clone());
+        let agent_slot = self.ask_agent.clone();
+        self.suggest_busy = true;
+        let job = cx.background_executor().spawn(async move {
+            let client = {
+                let mut slot = agent_slot.lock().map_err(|_| "agent lock".to_string())?;
+                match slot.as_ref() {
+                    Some((k, c, _)) if *k == key => c.clone(),
+                    _ => {
+                        let c = Arc::new(
+                            agent::acp::AcpClient::spawn(
+                                &crate::settings::agent_cmd(),
+                                &cwd,
+                                login_path(),
+                            )
+                            .map_err(|e| e.0)?,
+                        );
+                        let s = c.new_session(&cwd).map_err(|e| e.0)?;
+                        *slot = Some((key.clone(), c.clone(), s));
+                        c
+                    }
+                }
+            };
+            // Its own session: the request stays out of the Ask history.
+            let session = client.new_session(&cwd).map_err(|e| e.0)?;
+            let mut answer = String::new();
+            client
+                .prompt(&session, &prompt, |u| {
+                    if let agent::acp::Update::Text(t) = u {
+                        answer.push_str(&t);
+                    }
+                })
+                .map_err(|e| e.0)?;
+            Ok::<String, String>(answer)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.suggest_busy = false;
+                match result.map(|a| extract_code(&a)) {
+                    Ok(Some(code)) if view.suggesting => {
+                        view.suggest_rows = view.code_rows(&code);
+                        view.fill_suggest = Some(code);
+                    }
+                    Ok(_) => view.show_toast("The agent wrote no code to suggest".into(), cx),
+                    Err(e) => view.show_toast(
+                        format!("Could not suggest with AI: {}", ask::tidy_error(&e)),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// What the agent is asked for "Suggest with AI".
+pub(super) fn ai_suggest_prompt(path: &str, place: &str, code: &str, note: &str) -> String {
+    let goal = if note.is_empty() {
+        "Improve them if something is wrong or unclear; if they are fine, return them unchanged."
+            .to_string()
+    } else {
+        format!("The reviewer's comment says what to change:\n{note}")
+    };
+    format!(
+        "You help review a pull request. Rewrite {place} of `{path}`:\n\n```\n{code}\n```\n\n\
+         {goal}\n\nReply with only the replacement lines in one fenced code block, \
+         keeping the indentation. No explanation."
+    )
+}
+
+/// The first fenced code block of `answer`, or all of it when it has none.
+pub(super) fn extract_code(answer: &str) -> Option<String> {
+    let mut lines = answer.lines();
+    let mut found = None;
+    while let Some(l) = lines.next() {
+        if l.trim_start().starts_with("```") {
+            let body: Vec<&str> = lines
+                .by_ref()
+                .take_while(|l| !l.trim_start().starts_with("```"))
+                .collect();
+            found = Some(body.join("\n"));
+            break;
+        }
+    }
+    let code = found.unwrap_or_else(|| answer.trim_matches('\n').to_string());
+    (!code.trim().is_empty()).then_some(code)
 }
 
 /// A GitHub suggestion of `lines` (the code the commented lines become).
@@ -230,9 +378,8 @@ pub(super) fn suggestion_block(lines: &[&str]) -> String {
     format!("```suggestion\n{}\n```", lines.join("\n"))
 }
 
-/// How many text rows the composer shows for `text` (3 to 14).
-/// Rows `text` takes in a field `cols` characters wide: wrapped lines
-/// count, and one more so the closing fence of a suggestion shows.
+/// Rows `text` takes in a field `cols` characters wide (3 to 14): wrapped
+/// lines count, and one more for the cursor.
 pub(super) fn text_rows(text: &str, cols: usize) -> u8 {
     let cols = cols.max(20);
     let rows: usize = text
@@ -243,6 +390,59 @@ pub(super) fn text_rows(text: &str, cols: usize) -> u8 {
 }
 
 impl AppView {
+    /// Rows of the suggestion's code box for `code` (1 to 12, wrapped lines
+    /// counted).
+    pub(super) fn code_rows(&self, code: &str) -> u8 {
+        let width = f32::from(self.scroll.bounds().size.width);
+        let cols = (((width - 100.) / 9.).max(20.)) as usize;
+        let rows: usize = code
+            .lines()
+            .map(|l| l.chars().count().div_ceil(cols).max(1))
+            .sum();
+        rows.clamp(1, 12) as u8
+    }
+
+    /// The composer's height: the comment, the suggestion box when open and
+    /// a second button row when the window is narrow.
+    pub(super) fn composer_height(&self) -> f32 {
+        rows::composer_h(self.composer_lines)
+            + if self.suggesting {
+                rows::suggest_box_h(self.suggest_rows)
+            } else {
+                0.
+            }
+            + if self.composer_two_rows() {
+                rows::COMPOSER_BUTTONS_H
+            } else {
+                0.
+            }
+    }
+
+    /// The composer's buttons do not fit on one row in the diff's width
+    /// (user, 2026-12-13: they ran out of the card).
+    pub(super) fn composer_two_rows(&self) -> bool {
+        let width = f32::from(self.scroll.bounds().size.width);
+        // Card margins and padding; then each button at about 9 px a
+        // character of label and key, its padding and the gaps.
+        let room = width - 28. - 22.;
+        let button = |label: &str, key: &str| {
+            (label.chars().count() + key.chars().count()) as f32 * 9. + 2. * 10. + 18. + 10.
+        };
+        let mut need = button("Cancel", "esc") + button("Add to review", "⌘↵");
+        if self.s.pr.is_some() {
+            need += button("Comment now", "⌥⌘↵");
+        }
+        need += if self.suggesting {
+            0.
+        } else {
+            button("Suggest a change", "^G")
+        };
+        if self.agent_available() && !self.suggesting {
+            need += button("Suggest with AI", "^⇧G");
+        }
+        width > 0. && need > room
+    }
+
     /// [`text_rows`] for the comment field as wide as the diff is now.
     pub(super) fn composer_rows(&self, text: &str) -> u8 {
         let width = f32::from(self.scroll.bounds().size.width);
@@ -258,4 +458,32 @@ fn chrono_now() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     crate::queue::format_rfc3339(secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_code_is_the_first_fenced_block_or_the_whole_answer() {
+        let a = "Here:\n```rust\n    let x = 1;\n    let y = 2;\n```\nDone.";
+        assert_eq!(
+            extract_code(a).as_deref(),
+            Some("    let x = 1;\n    let y = 2;")
+        );
+        assert_eq!(
+            extract_code("\nlet x = 1;\n").as_deref(),
+            Some("let x = 1;")
+        );
+        assert_eq!(extract_code("```\n```"), None);
+    }
+
+    #[test]
+    fn the_prompt_carries_the_lines_and_the_comment() {
+        let p = ai_suggest_prompt("src/a.rs", "lines 3–4", "a\nb", "use a lock");
+        assert!(p.contains("lines 3–4 of `src/a.rs`"));
+        assert!(p.contains("```\na\nb\n```"));
+        assert!(p.contains("use a lock"));
+        assert!(ai_suggest_prompt("x", "line 1", "a", "").contains("unchanged"));
+    }
 }

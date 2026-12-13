@@ -348,6 +348,16 @@ pub struct AppView {
     /// Text to put in the composer at the next frame (a suggestion).
     fill_comment: Option<String>,
     clear_comment: bool,
+    /// The composer suggests a change: its code box (user, 2026-12-13).
+    suggest_field: Option<gpui::Entity<TextareaState>>,
+    suggesting: bool,
+    /// Rows of the code box; the code to put in it at the next frame.
+    suggest_rows: u8,
+    fill_suggest: Option<String>,
+    /// "Suggest with AI" is waiting for the agent.
+    suggest_busy: bool,
+    /// The comment field's placeholder is the one for a suggestion's note.
+    comment_hint_suggest: bool,
     /// A review is being submitted (T-082); clear its text once done.
     submitting: bool,
     clear_verdict: bool,
@@ -546,6 +556,8 @@ enum Field {
     Verdict,
     /// The inline comment composer under a diff line (T-080).
     Comment,
+    /// The composer's suggested code.
+    Suggest,
     /// The Ask panel's question (T-073).
     Ask,
     /// The agent command in the settings panel (T-090).
@@ -994,6 +1006,12 @@ impl AppView {
             composer_lines: 0,
             fill_comment: None,
             clear_comment: false,
+            suggest_field: None,
+            suggesting: false,
+            suggest_rows: 0,
+            fill_suggest: None,
+            suggest_busy: false,
+            comment_hint_suggest: false,
             submitting: false,
             clear_verdict: false,
             posting: false,

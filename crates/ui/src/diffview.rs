@@ -46,7 +46,13 @@ pub fn code_px() -> gpui::Pixels {
 // The comment composer's buttons (handled by the view, T-080).
 gpui::actions!(
     composer,
-    [AddToReview, CommentNow, CancelComment, SuggestChange]
+    [
+        AddToReview,
+        CommentNow,
+        CancelComment,
+        SuggestChange,
+        SuggestWithAi
+    ]
 );
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
@@ -172,6 +178,26 @@ pub struct HunkState<'a> {
     pub new_since: bool,
 }
 
+/// The open composer: its fields and what its buttons show.
+pub struct ComposerUi<'a> {
+    pub field: &'a gpui::Entity<gpui_component::input::TextareaState>,
+    /// A suggested change: its code field, the lines it replaces
+    /// ("line 14") and its rows.
+    pub suggest: Option<(
+        &'a gpui::Entity<gpui_component::input::TextareaState>,
+        String,
+        u8,
+    )>,
+    /// "Suggest with AI" is waiting for the agent.
+    pub busy: bool,
+    /// An agent is set up: "Suggest with AI" is offered.
+    pub ai: bool,
+    /// The buttons take two rows (a narrow diff).
+    pub two_rows: bool,
+    /// A pull request is open: "Comment now" is offered.
+    pub pr: bool,
+}
+
 /// Everything the cards of one step share.
 pub struct Ctx<'a> {
     pub s: &'a Session,
@@ -182,8 +208,8 @@ pub struct Ctx<'a> {
     pub cursor_reveal: Option<(usize, Reveal)>,
     /// Visual line mode: the anchor and the cursor (T-032).
     pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
-    /// The inline comment composer's text field, when open (T-080).
-    pub composer: Option<&'a gpui::Entity<gpui_component::input::TextareaState>>,
+    /// The inline comment composer, when open (T-080).
+    pub composer: Option<ComposerUi<'a>>,
     /// The agent's name on note cards (`omp`).
     pub agent: &'a str,
     /// A note card's buttons and the hidden-note marks.
@@ -703,12 +729,150 @@ fn action(
         })
 }
 
-/// The inline comment composer under the cursor line (C.5, v1-05).
-fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
-    let button = |id: &'static str, kind, label: &str, key: Option<&str>| {
-        components::button(t, id, kind, None, label, key)
+/// The inline comment composer under the cursor line (C.5, v1-05): the
+/// comment, an optional suggested change in its own code box, and buttons
+/// filled like a note's (user, 2026-12-13: the grey ones were lost).
+fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
+    let button = |id: &'static str, kind, icon, label: &str, key: Option<&str>| {
+        components::button(t, id, kind, icon, label, key)
     };
-    let full = crate::rows::composer_h(rows);
+    let card = components::ButtonKind::Card;
+    let Some(ui) = cx.composer.as_ref() else {
+        return div();
+    };
+    let ai = |label: &str| {
+        button(
+            "comment-ai",
+            card,
+            Some(Icon::Sparkles),
+            if ui.busy { "Writing…" } else { label },
+            Some("^⇧G"),
+        )
+        .when(ui.busy, |d| d.opacity(0.6))
+        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestWithAi), cx))
+    };
+    // Suggest (or the AI) on the left, the ways to finish on the right.
+    let left = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .when(ui.suggest.is_none(), |d| {
+            d.child(
+                button(
+                    "comment-suggest",
+                    card,
+                    None,
+                    "Suggest a change",
+                    Some("^G"),
+                )
+                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
+            )
+        })
+        .when(ui.ai && ui.suggest.is_none(), |d| {
+            d.child(ai("Suggest with AI"))
+        });
+    let right = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            button("comment-cancel", card, None, "Cancel", Some("esc"))
+                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CancelComment), cx)),
+        )
+        // T-118: post this one comment at once (pull requests only).
+        .when(ui.pr, |d| {
+            d.child(
+                button("comment-now", card, None, "Comment now", Some("⌥⌘↵"))
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CommentNow), cx)),
+            )
+        })
+        .child(
+            button(
+                "comment-add",
+                components::ButtonKind::Primary,
+                None,
+                "Add to review",
+                Some("⌘↵"),
+            )
+            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
+        );
+    let buttons = if ui.two_rows {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().h(px(28.)).flex().items_center().child(left))
+            .child(div().h(px(28.)).flex().justify_end().child(right))
+    } else {
+        div()
+            .flex_none()
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child(left)
+            .child(right)
+    };
+    // The suggestion: what it replaces, then the code to edit.
+    let suggestion = ui.suggest.as_ref().map(|(code, place, rows)| {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .h(px(crate::rows::SUGGEST_LABEL_H))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_color(rgb(t.colors.ink))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Suggested change"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(rgb(t.colors.muted))
+                            .child(format!("· {place}")),
+                    )
+                    .when(ui.ai, |d| d.child(ai("Rewrite with AI").h(px(24.))))
+                    .child(
+                        button("comment-unsuggest", card, None, "Remove", Some("^G"))
+                            .h(px(24.))
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(SuggestChange), cx)
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(crate::rows::suggest_code_h(*rows)))
+                    .font_family(mono())
+                    .child(gpui_component::input::Textarea::new(code).h_full()),
+            )
+            // What happens to it, for someone suggesting the first time.
+            .child(
+                div()
+                    .h(px(crate::rows::SUGGEST_HINT_H))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(components::fs(13.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(
+                        "Edit the code into what it should be. The author applies it in one click.",
+                    ),
+            )
+    });
     div()
         .h(px(full * cx.composer_open))
         .opacity(cx.composer_open)
@@ -717,8 +881,8 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
         .px(px(14.))
         .py(px(10.))
         .child(
-            // A fixed-height card the row reveals and hides like a drawer:
-            // nothing inside squashes while it opens or closes (T-116).
+            // A fixed-height card the row reveals like a drawer: nothing
+            // inside squashes while it opens (T-116).
             div()
                 .flex_none()
                 .h(px(full - 20.))
@@ -730,70 +894,15 @@ fn composer_row(t: &Theme, cx: &Ctx, rows: u8) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                // The field takes what the buttons leave.
-                .children(cx.composer.map(|c| {
+                // The comment takes what the rest leaves.
+                .child(
                     div()
                         .flex_1()
                         .min_h_0()
-                        .child(gpui_component::input::Textarea::new(c).h_full())
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        // T-224: a GitHub suggestion of the commented lines.
-                        .child(
-                            button(
-                                "comment-suggest",
-                                components::ButtonKind::Ghost,
-                                "Suggest a change",
-                                Some("^G"),
-                            )
-                            // Ghost grey was lost on the card (user, 2026-12-13).
-                            .text_color(rgb(t.colors.ink))
-                            .on_click(|_, w, cx| {
-                                crate::chrome::send(w, Box::new(SuggestChange), cx)
-                            }),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            button(
-                                "comment-cancel",
-                                components::ButtonKind::Ghost,
-                                "Cancel",
-                                Some("esc"),
-                            )
-                            .text_color(rgb(t.colors.ink))
-                            .on_click(|_, w, cx| {
-                                crate::chrome::send(w, Box::new(CancelComment), cx)
-                            }),
-                        )
-                        // T-118: post this one comment at once (pull requests only).
-                        .when(cx.s.pr.is_some(), |d| {
-                            d.child(
-                                button(
-                                    "comment-now",
-                                    components::ButtonKind::Secondary,
-                                    "Comment now",
-                                    Some("⌥⌘↵"),
-                                )
-                                .on_click(|_, w, cx| {
-                                    crate::chrome::send(w, Box::new(CommentNow), cx)
-                                }),
-                            )
-                        })
-                        .child(
-                            button(
-                                "comment-add",
-                                components::ButtonKind::Primary,
-                                "Add to review",
-                                Some("⌘↵"),
-                            )
-                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
-                        ),
-                ),
+                        .child(gpui_component::input::Textarea::new(ui.field).h_full()),
+                )
+                .children(suggestion)
+                .child(buttons),
         )
 }
 
@@ -1397,7 +1506,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                 Row::Scope { row, .. } => scope_row(t, row).into_any_element(),
                 Row::Line { .. } => line_row(t, cx, row).into_any_element(),
                 Row::Split { .. } => split_row(t, cx, row).into_any_element(),
-                Row::Composer { rows, .. } => composer_row(t, cx, *rows).into_any_element(),
+                Row::Composer { h, .. } => composer_row(t, cx, *h).into_any_element(),
                 Row::Comment {
                     card,
                     lines,

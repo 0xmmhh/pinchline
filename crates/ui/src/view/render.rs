@@ -168,6 +168,7 @@ impl AppView {
                     Field::Reply,
                     Field::Verdict,
                     Field::Comment,
+                    Field::Suggest,
                     Field::Ask,
                     Field::Description,
                     Field::Filter,
@@ -190,6 +191,9 @@ impl AppView {
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(
                 cx.listener(|this, _: &diffview::SuggestChange, _w, cx| this.insert_suggestion(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &diffview::SuggestWithAi, _w, cx| this.suggest_with_ai(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();

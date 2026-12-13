@@ -19,11 +19,26 @@ pub const COMPOSER_H: f32 = 150.;
 pub const SUGGESTION_HEAD_H: f32 = 28.;
 pub const SUGGESTION_LINE_H: f32 = 20.;
 
-/// The composer with `rows` rows of text (it grows for a suggestion's code,
-/// T-224; fewer than three count as three).
+/// The composer with `rows` rows of comment text (fewer than three count
+/// as three).
 pub fn composer_h(rows: u8) -> f32 {
     COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
 }
+
+/// The composer's suggested-change box with `code` rows of code: its label
+/// row, the field (padding 16) and the hint under it, with their gaps and
+/// the gap above; less the comment row it saves (the comment, only a reason
+/// then, gets two rows instead of three).
+pub fn suggest_box_h(code: u8) -> f32 {
+    SUGGEST_LABEL_H + 6. + suggest_code_h(code) + 6. + SUGGEST_HINT_H + 8. - LINE_H
+}
+pub const SUGGEST_HINT_H: f32 = 18.;
+pub const SUGGEST_LABEL_H: f32 = 24.;
+pub fn suggest_code_h(code: u8) -> f32 {
+    f32::from(code.max(1)) * LINE_H + 16.
+}
+/// A second row for the composer's buttons when one row is too narrow.
+pub const COMPOSER_BUTTONS_H: f32 = 28. + 8.;
 /// A note or comment card without its text: the space around it (10 px a
 /// side), its padding (11 above, 14 below), header and button rows (24 px
 /// each), the gaps between the rows (6 px each) and the border.
@@ -204,9 +219,8 @@ pub enum Row {
         /// Text rows the longer side wraps to (T-117; 1 = one line).
         wrap: u8,
     },
-    /// The open comment composer, under hunk line `body`, with `rows` rows
-    /// of text.
-    Composer { hunk: usize, body: usize, rows: u8 },
+    /// The open comment composer, under hunk line `body`, `h` px tall.
+    Composer { hunk: usize, body: usize, h: f32 },
     /// The agent's note `idx` (into `Session::notes`), under its line.
     Note {
         hunk: usize,
@@ -305,7 +319,7 @@ impl Row {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
             Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
-            Row::Composer { rows, .. } => composer_h(*rows),
+            Row::Composer { h, .. } => *h,
             Row::Note { lines, .. } => note_height(*lines),
             Row::Comment { lines, .. } => comment_height(*lines),
         }
@@ -1141,7 +1155,7 @@ mod tests {
             Row::Composer {
                 hunk: 0,
                 body: 1,
-                rows: 0,
+                h: COMPOSER_H,
             },
         );
         insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
@@ -1201,7 +1215,7 @@ mod tests {
             Row::Composer {
                 hunk: 0,
                 body: 0,
-                rows: 0,
+                h: COMPOSER_H,
             },
         );
         // 0..20 line, 20..170 composer, 170..190, 190..210.

@@ -98,7 +98,8 @@ impl AppView {
     pub(super) fn replay_keys(&mut self, keys: &str, cx: &mut Context<Self>) {
         let (mut ctrl, mut cmd, mut alt) = (false, false, false);
         for (i, c) in keys.chars().enumerate() {
-            // `^j` is ctrl-j, `⌘j` is cmd-j, `⌥⌘←` alt-cmd-left.
+            // `^j` is ctrl-j, `⌘j` is cmd-j, `⌥⌘←` alt-cmd-left; a capital
+            // after ^ or ⌘ adds shift (`⌘P` is cmd-shift-p).
             if c == '⌥' && !alt {
                 alt = true;
                 continue;
@@ -111,6 +112,7 @@ impl AppView {
                 cmd = true;
                 continue;
             }
+            let shift = (ctrl || cmd) && c.is_ascii_uppercase();
             let ch = if ctrl || cmd {
                 c.to_ascii_lowercase()
             } else {
@@ -139,12 +141,16 @@ impl AppView {
             }
             // ^G in the comment composer suggests a change (its own key, not
             // the keymap's).
-            if self.composing == Some(Field::Comment) && ctrl && name == "g" {
-                self.insert_suggestion(cx);
+            if self.in_composer() && ctrl && name == "g" {
+                if shift {
+                    self.suggest_with_ai(cx);
+                } else {
+                    self.insert_suggestion(cx);
+                }
                 (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }
-            let key = Key::from_platform(name, Some(&ch), ctrl, alt, false, cmd);
+            let key = Key::from_platform(name, Some(&ch), ctrl, alt, shift, cmd);
             (ctrl, cmd, alt) = (false, false, false);
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
                 for action in actions {

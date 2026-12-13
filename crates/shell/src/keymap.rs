@@ -274,8 +274,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["u"], KeyAction::UndoApprove),
     (Mode::Normal, &["m"], KeyAction::Comment),
     (Mode::Normal, &["shift-m"], KeyAction::SuggestChange),
-    (Mode::Normal, &["cmd-p"], KeyAction::CommandPalette),
-    (Mode::Normal, &["g", "f"], KeyAction::FindFile),
+    (Mode::Normal, &["cmd-shift-p"], KeyAction::CommandPalette),
+    (Mode::Normal, &["cmd-p"], KeyAction::FindFile),
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
@@ -377,7 +377,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::Comment, "Comment on line (or selected lines)"),
             (
                 KeyAction::SuggestChange,
-                "Suggest a change to the line (or selected lines)",
+                "Suggest a change to the line (or selected lines); in a comment ^G adds or removes one, ^⇧G has the agent write it",
             ),
             (
                 KeyAction::ResolveThread,
@@ -935,6 +935,18 @@ mod tests {
             km.feed(Mode::Normal, &p("?", Some("?"), true), 0),
             acts(&[KeyAction::Help])
         );
+        // ⌘P finds a file, ⌘⇧P (macOS sends "p" or "P") is the palette.
+        let cmd_p = |c, shift| Key::from_platform("p", Some(c), false, false, shift, true);
+        assert_eq!(
+            km.feed(Mode::Normal, &cmd_p("p", false), 0),
+            acts(&[KeyAction::FindFile])
+        );
+        for c in ["p", "P"] {
+            assert_eq!(
+                km.feed(Mode::Normal, &cmd_p(c, true), 0),
+                acts(&[KeyAction::CommandPalette])
+            );
+        }
         assert_eq!(
             km.feed(Mode::Normal, &p("{", Some("{"), true), 0),
             acts(&[KeyAction::LoadFunction])
@@ -1269,7 +1281,7 @@ mod tests {
                     ("[c", "Previous change"),
                     ("]f", "Next file"),
                     ("[f", "Previous file"),
-                    ("gf", "Go to a file by name"),
+                    ("⌘P", "Go to a file by name"),
                     ("⌘J", "Next step"),
                     ("⌘K", "Previous step"),
                     ("← →", "Switch side (side-by-side view)"),
@@ -1296,7 +1308,10 @@ mod tests {
                     ("L", "Mark change as reviewed"),
                     ("u", "Undo reviewed mark"),
                     ("m", "Comment on line (or selected lines)"),
-                    ("M", "Suggest a change to the line (or selected lines)"),
+                    (
+                        "M",
+                        "Suggest a change to the line (or selected lines); in a comment ^G adds or removes one, ^⇧G has the agent write it",
+                    ),
                     ("X", "Resolve / reopen the comment thread"),
                     ("x", "Hide / show the note"),
                     ("e", "Show more / less of the note"),
@@ -1332,7 +1347,7 @@ mod tests {
                 &[
                     ("esc", "Close / back"),
                     ("?", "All keys"),
-                    ("⌘P", "Command palette: commands, steps, files, themes"),
+                    ("⌘⇧P", "Command palette: commands, steps, files, themes"),
                     ("H", "Show or hide the key bar"),
                     ("q", "Back one level / quit"),
                     ("p", "Start with the first PR waiting for you"),

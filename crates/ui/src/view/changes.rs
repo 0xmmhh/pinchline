@@ -1146,7 +1146,7 @@ impl AppView {
                 rows::Row::Composer {
                     hunk: i,
                     body: line,
-                    rows: self.composer_lines,
+                    h: self.composer_height(),
                 },
             );
         }
@@ -1287,7 +1287,21 @@ impl AppView {
                     let from = self.composer_from?;
                     (s == step).then_some(((i, from), (i, line)))
                 }),
-            composer: self.comment_field.as_ref(),
+            composer: self
+                .comment_field
+                .as_ref()
+                .map(|field| diffview::ComposerUi {
+                    field,
+                    suggest: self
+                        .suggesting
+                        .then_some(self.suggest_field.as_ref())
+                        .flatten()
+                        .map(|f| (f, self.suggest_label(), self.suggest_rows)),
+                    busy: self.suggest_busy,
+                    ai: self.agent_available(),
+                    two_rows: self.composer_two_rows(),
+                    pr: self.s.pr.is_some(),
+                }),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),

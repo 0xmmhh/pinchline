@@ -302,7 +302,7 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
+                if action == KeyAction::Cancel && self.in_composer() {
                     self.cancel_composer();
                 } else if action == KeyAction::Cancel && self.ask_open {
                     // esc in the Ask field closes the panel at once.
@@ -484,21 +484,26 @@ impl AppView {
             "enter"
                 if k.modifiers.platform
                     && k.modifiers.alt
-                    && self.composing == Some(Field::Comment)
+                    && self.in_composer()
                     && self.s.pr.is_some() =>
             {
                 self.comment_now(cx)
             }
-            // ^G suggests a change, as on GitHub (T-224).
+            // ^⇧G: the agent writes the suggestion (user, 2026-12-13).
             "g" if k.modifiers.control
+                && k.modifiers.shift
                 && !k.modifiers.platform
-                && self.composing == Some(Field::Comment) =>
+                && self.in_composer() =>
             {
+                self.suggest_with_ai(cx)
+            }
+            // ^G suggests a change, as on GitHub (T-224).
+            "g" if k.modifiers.control && !k.modifiers.platform && self.in_composer() => {
                 self.insert_suggestion(cx)
             }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
-                Some(Field::Comment) => self.add_to_review(cx),
+                Some(Field::Comment | Field::Suggest) => self.add_to_review(cx),
                 Some(Field::Ask) => self.submit_ask(cx),
                 Some(Field::Agent) => self.save_agent_cmd(cx),
                 Some(Field::Description) => self.save_description(cx),
@@ -517,9 +522,9 @@ impl AppView {
                 }
                 None => return false,
             },
-            "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
+            "escape" if self.in_composer() => self.cancel_composer(),
             "escape" if self.composing == Some(Field::Filter) => self.drop_filter(),
-            // esc or ⇧⌘P (as on GitHub) from Write back to Preview.
+            // esc or ⌘⇧P (as on GitHub) from Write back to Preview.
             "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
             "p" if self.composing == Some(Field::Description)
                 && k.modifiers.platform
