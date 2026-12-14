@@ -193,7 +193,7 @@ impl AppView {
                     }
                     None if manual => {
                         self.show_update_note(
-                            format!("Pinchline {} is the newest version", current_version()),
+                            format!("v{} is the newest version", current_version()),
                             false,
                             cx,
                         );
@@ -279,7 +279,7 @@ impl AppView {
         }
         let release = offer.release.clone();
         let version = release.version.to_string();
-        offer.stage = UpdateStage::Working(format!("Downloading Pinchline {version}…"));
+        offer.stage = UpdateStage::Working(format!("Downloading v{version}…"));
         self.update_notes = false;
         cx.notify();
         let work = update::work_dir(&install);
@@ -340,7 +340,7 @@ impl AppView {
                 return fail(
                     &this,
                     cx,
-                    format!("Pinchline {version} is installed; open it again yourself ({e})"),
+                    format!("v{version} is installed; open Pinchline again yourself ({e})"),
                 );
             }
             set(&this, cx, UpdateStage::Working("Restarting…".into()));
@@ -393,7 +393,7 @@ impl AppView {
                     div()
                         .text_color(rgb(c.ink))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(format!("Pinchline {version} was not installed")),
+                        .child(format!("Version v{version} was not installed")),
                 )
                 .child(self.error_details("update-error", msg))
                 .child(
@@ -444,32 +444,29 @@ impl AppView {
                                 div()
                                     .text_color(rgb(c.ink))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("Pinchline {version} is available")),
+                                    .child(format!("Version v{version} is available")),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(c.muted))
-                            .child(match &offer.install {
-                                Ok(_) => format!(
-                                    "You have {}. Updating restarts Pinchline; your reviews and drafts stay.",
-                                    current_version()
-                                ),
-                                Err(why) => format!("You have {}. {why}", current_version()),
-                            }),
-                    )
+                    .child(div().text_color(rgb(c.muted)).child(match &offer.install {
+                        Ok(_) => {
+                            "Updating restarts Pinchline; your reviews and drafts stay.".to_string()
+                        }
+                        Err(why) => why.clone(),
+                    }))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(px(6.))
                             .child(main)
-                            .child(btn("update-notes", ButtonKind::Secondary, "What's new").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_notes = true;
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(
+                                btn("update-notes", ButtonKind::Secondary, "What's new").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_notes = true;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
                             .child(btn("update-later", ButtonKind::Ghost, "Later").on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.update_later();
@@ -512,11 +509,7 @@ impl AppView {
         }
         let offer = self.update.as_ref()?;
         let t = &self.theme;
-        let notes = if offer.release.notes.trim().is_empty() {
-            "This release has no notes.".to_string()
-        } else {
-            offer.release.notes.clone()
-        };
+        let notes = notes_body(&offer.release.notes);
         let blocks = markdown::parse(&notes);
         let can_update = offer.install.is_ok() && offer.stage == UpdateStage::Offered;
         Some(
@@ -553,10 +546,7 @@ impl AppView {
                                     div()
                                         .text_size(components::fs(22.))
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .child(format!(
-                                            "What's new in Pinchline {}",
-                                            offer.release.version
-                                        )),
+                                        .child(format!("What's new in v{}", offer.release.version)),
                                 )
                                 .child(
                                     div()
@@ -630,9 +620,47 @@ impl AppView {
     }
 }
 
+/// The notes to show under "What's new in vX": without a first heading
+/// that says the same ("What's new", GitHub's "What's Changed", …).
+fn notes_body(notes: &str) -> String {
+    let notes = notes.trim();
+    let (first, rest) = notes.split_once('\n').unwrap_or((notes, ""));
+    let heading = first.trim_start_matches('#').trim().to_lowercase();
+    let same = first.starts_with('#')
+        && [
+            "what's new",
+            "what’s new",
+            "what's changed",
+            "what’s changed",
+            "changes",
+            "changelog",
+            "release notes",
+        ]
+        .contains(&heading.trim_end_matches(':'));
+    let body = if same { rest.trim() } else { notes };
+    if body.is_empty() {
+        "This release has no notes.".to_string()
+    } else {
+        body.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_do_not_repeat_the_title() {
+        assert_eq!(
+            notes_body("## What's new\n\n- a\n\n## Fixes\n- b"),
+            "- a\n\n## Fixes\n- b"
+        );
+        assert_eq!(notes_body("## What's Changed\n* x by @y"), "* x by @y");
+        assert_eq!(notes_body("## Fixes\n- b"), "## Fixes\n- b");
+        assert_eq!(notes_body("- a"), "- a");
+        assert_eq!(notes_body("## What's new"), "This release has no notes.");
+        assert_eq!(notes_body("  "), "This release has no notes.");
+    }
 
     #[test]
     fn the_crate_version_parses() {
