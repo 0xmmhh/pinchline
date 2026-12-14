@@ -240,14 +240,14 @@ impl AppView {
             rows.push(PickRow {
                 pick: Pick::UpdateNow,
                 kind: "Command",
-                text: format!("Update to Pinchline {v}"),
+                text: format!("Update to v{v}"),
                 detail: "restarts".into(),
                 key: None,
             });
             rows.push(PickRow {
                 pick: Pick::WhatsNew,
                 kind: "Command",
-                text: format!("What's new in Pinchline {v}"),
+                text: format!("What's new in v{v}"),
                 detail: String::new(),
                 key: None,
             });
