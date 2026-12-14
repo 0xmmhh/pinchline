@@ -33,6 +33,9 @@ pub(super) enum Pick {
     },
     ChangeTheme,
     Theme(&'static str),
+    CheckUpdates,
+    UpdateNow,
+    WhatsNew,
 }
 
 /// One row: what it does, the text matched and shown, and what is shown
@@ -232,6 +235,30 @@ impl AppView {
             detail: String::new(),
             key: None,
         });
+        if let Some(o) = self.update.as_ref() {
+            let v = o.release.version.to_string();
+            rows.push(PickRow {
+                pick: Pick::UpdateNow,
+                kind: "Command",
+                text: format!("Update to Pinchline {v}"),
+                detail: "restarts".into(),
+                key: None,
+            });
+            rows.push(PickRow {
+                pick: Pick::WhatsNew,
+                kind: "Command",
+                text: format!("What's new in Pinchline {v}"),
+                detail: String::new(),
+                key: None,
+            });
+        }
+        rows.push(PickRow {
+            pick: Pick::CheckUpdates,
+            kind: "Command",
+            text: "Check for updates".into(),
+            detail: format!("you have {}", super::update::current_version()),
+            key: None,
+        });
         rows
     }
 
@@ -388,6 +415,18 @@ impl AppView {
             Pick::File { step, hunk, line } => {
                 self.close_picker();
                 self.jump_to_note(step, hunk, line);
+            }
+            Pick::CheckUpdates => {
+                self.close_picker();
+                self.check_for_update(true, cx);
+            }
+            Pick::UpdateNow => {
+                self.close_picker();
+                self.update_now(cx);
+            }
+            Pick::WhatsNew => {
+                self.close_picker();
+                self.update_notes = true;
             }
         }
         cx.notify();

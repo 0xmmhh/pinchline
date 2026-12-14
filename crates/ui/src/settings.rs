@@ -67,6 +67,8 @@ pub struct Settings {
     pub explain: Option<String>,
     /// Extra words for drafted descriptions, e.g. a team template.
     pub desc_instructions: Option<String>,
+    /// Look for a newer release once a day (default on; `view/update.rs`).
+    pub check_updates: Option<bool>,
 }
 
 /// The look a new settings file starts with (the maintainer's own, T-200):
@@ -113,6 +115,7 @@ impl Settings {
             desc_style: Some("standard".into()),
             explain: Some("junior".into()),
             desc_instructions: None,
+            check_updates: Some(true),
         }
     }
 

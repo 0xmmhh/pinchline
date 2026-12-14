@@ -17,6 +17,7 @@ mod settings_setup;
 mod sidebar;
 mod step_done;
 mod submit;
+mod update;
 mod widgets;
 mod workspace;
 
@@ -458,6 +459,17 @@ pub struct AppView {
     toast: Option<(String, Instant)>,
     /// The toast reports a failure.
     toast_error: bool,
+    /// A newer release on offer (`view/update.rs`).
+    update: Option<update::UpdateOffer>,
+    /// "What's new" is open over the screen.
+    update_notes: bool,
+    /// A check for a new release is running.
+    update_checking: bool,
+    /// The version "Later" hid until the next start.
+    update_dismissed: Option<git::update::Version>,
+    /// The answer of a manual check ("newest version", an error), shown in
+    /// the corner for a few seconds; toasts only show inside a review.
+    update_note: Option<(String, bool)>,
 }
 
 /// A planning job: the session's key, where the agent runs, what it plans.
@@ -991,6 +1003,11 @@ impl AppView {
             visual: None,
             toast: None,
             toast_error: false,
+            update: None,
+            update_notes: false,
+            update_checking: false,
+            update_dismissed: None,
+            update_note: None,
             steps_scroll: ScrollHandle::new(),
             summary_scroll: ScrollHandle::new(),
             conversation: None,
@@ -1181,6 +1198,7 @@ impl AppView {
             let _ = view.update(app, |v, cx| v.row_action(a, cx));
         }));
         me.sync_queue_count();
+        me.start_update_checks(cx);
         // PINCHLINE_OPEN=owner/repo#N opens that PR at start (dev); with
         // PINCHLINE_AUTOSTART=1 the review starts as soon as it is prepared.
         if let Ok(spec) = std::env::var("PINCHLINE_OPEN")

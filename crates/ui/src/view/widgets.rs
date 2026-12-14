@@ -140,9 +140,6 @@ impl AppView {
         }
         Some(
             self.card()
-                .absolute()
-                .top(px(40.))
-                .right(px(16.))
                 .px(px(12.))
                 .py(px(6.))
                 .flex()

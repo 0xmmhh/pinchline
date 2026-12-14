@@ -66,7 +66,8 @@ impl AppView {
         }
         // T-127: an overlay opening fades and rises in; closing stays instant
         // (a close should get out of the way).
-        let overlay = self.help || self.setup.is_some() || self.settings.is_some();
+        let overlay =
+            self.help || self.setup.is_some() || self.settings.is_some() || self.update_notes;
         if overlay && !self.last_overlay {
             self.fx.overlay_in = Some(now);
             window.request_animation_frame();
@@ -312,11 +313,24 @@ impl AppView {
             .child(chrome::chrome(t, body.into_any_element()))
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
-            .children(self.render_background_ai())
+            // The top-right corner: work in the background, then a new release.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(40.))
+                    .right(px(16.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(px(8.))
+                    .children(self.render_background_ai())
+                    .children(self.render_update_card(cx)),
+            )
             .when(self.help, |d| {
                 d.child(self.overlay_in(self.render_help(cx)))
             })
             .children(self.render_picker(cx))
+            .children(self.render_update_notes(cx).map(|o| self.overlay_in(o)))
             .when_some(self.setup.as_ref(), |d, st| {
                 d.child(self.overlay_in(crate::setup::render(
                     t,

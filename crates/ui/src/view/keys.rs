@@ -57,6 +57,15 @@ impl AppView {
             return;
         }
         // The command palette takes every key while open.
+        // "What's new" takes the keys: esc closes it, ↵ updates.
+        if self.update_notes {
+            match ev.keystroke.key.as_str() {
+                "escape" => self.update_notes_key(KeyAction::Cancel, cx),
+                "enter" => self.update_notes_key(KeyAction::Confirm, cx),
+                _ => {}
+            }
+            return;
+        }
         if self.picker.is_some() {
             return self.picker_key(ev, cx);
         }
@@ -121,10 +130,17 @@ impl AppView {
 
     /// Help, setup or Settings on top: keys belong to it, not to the screen below.
     pub(super) fn overlay_open(&self) -> bool {
-        self.help || self.setup.is_some() || self.settings.is_some() || self.picker.is_some()
+        self.help
+            || self.setup.is_some()
+            || self.settings.is_some()
+            || self.picker.is_some()
+            || self.update_notes
     }
 
     pub(super) fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
+        if self.update_notes {
+            return self.update_notes_key(action, cx);
+        }
         if self.help {
             if matches!(action, KeyAction::Help | KeyAction::Cancel) {
                 self.help = false;
