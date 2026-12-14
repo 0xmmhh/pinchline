@@ -7,8 +7,12 @@ mod devhooks;
 mod keys;
 mod markdown_view;
 mod open;
+mod picker;
+mod search;
+pub(crate) use search::find_all;
 mod queue_screen;
 mod render;
+mod script;
 mod settings_setup;
 mod sidebar;
 mod step_done;
@@ -222,6 +226,13 @@ pub struct AppView {
     help_capture: bool,
     help_msg: Option<String>,
     help_scroll: ScrollHandle,
+    /// `⌘P`: the command palette, when open.
+    picker: Option<picker::Picker>,
+    /// `/` in the Code tab: the search of the diff and its matches.
+    diff_search: Option<search::DiffSearch>,
+    picker_scroll: ScrollHandle,
+    /// A theme the palette shows before it is picked.
+    theme_preview: Option<String>,
     help_query: String,
     help_searching: bool,
     keymap: Keymap,
@@ -329,7 +340,30 @@ pub struct AppView {
     /// (step, step-local hunk, line) (T-080).
     comment_field: Option<gpui::Entity<TextareaState>>,
     composer_at: Option<(usize, usize, usize)>,
+    /// A comment on several lines starts at this line of the same change.
+    composer_from: Option<usize>,
+    /// The open PR's review threads by their first comment's id (T-225).
+    threads: Option<(PrRef, HashMap<u64, git::ReviewThread>)>,
+    /// Your review started on github.com and left unsent: its comments.
+    unsent: Option<(PrRef, usize)>,
+    /// When each thread was last resolved or reopened here: a reload asked
+    /// for before that keeps what was pressed (its answer is older).
+    threads_changed: HashMap<u64, Instant>,
+    /// Text rows the composer's field shows (0 = the default three).
+    composer_lines: u8,
+    /// Text to put in the composer at the next frame (a suggestion).
+    fill_comment: Option<String>,
     clear_comment: bool,
+    /// The composer suggests a change: its code box (user, 2026-12-13).
+    suggest_field: Option<gpui::Entity<TextareaState>>,
+    suggesting: bool,
+    /// Rows of the code box; the code to put in it at the next frame.
+    suggest_rows: u8,
+    fill_suggest: Option<String>,
+    /// "Suggest with AI" is waiting for the agent.
+    suggest_busy: bool,
+    /// The comment field's placeholder is the one for a suggestion's note.
+    comment_hint_suggest: bool,
     /// A review is being submitted (T-082); clear its text once done.
     submitting: bool,
     clear_verdict: bool,
@@ -391,7 +425,7 @@ pub struct AppView {
     /// the last planning error (T-071).
     planning: Option<(String, Instant)>,
     plan_error: Option<String>,
-    /// When the previous frame started (`REVIEW_PROFILE`).
+    /// When the previous frame started (`PINCHLINE_PROFILE`).
     last_frame: Option<Instant>,
     /// `card_models` per step, built once per frame (T-092).
     frame_cards: RefCell<HashMap<usize, Rc<Vec<rows::CardModel>>>>,
@@ -405,6 +439,8 @@ pub struct AppView {
     ref_handler: Option<RefHandler>,
     agent_field: Option<gpui::Entity<TextareaState>>,
     fill_agent: Option<String>,
+    /// Text a `PINCHLINE_SCRIPT` step types into the field being edited (dev).
+    script_type: Option<String>,
     settings_scroll: ScrollHandle,
     /// The first-run checklist while open, and its click handler (T-111).
     setup: Option<crate::setup::State>,
@@ -526,6 +562,8 @@ enum Field {
     Verdict,
     /// The inline comment composer under a diff line (T-080).
     Comment,
+    /// The composer's suggested code.
+    Suggest,
     /// The Ask panel's question (T-073).
     Ask,
     /// The agent command in the settings panel (T-090).
@@ -648,6 +686,11 @@ struct DeleteComment(u64, bool);
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(no_json)]
 struct CancelDeleteComment;
+
+/// Resolve the thread that starts with comment `.0`, or open it again.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct ToggleThread(u64);
 
 /// "Copy error": the whole text of an error to the clipboard.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -898,6 +941,11 @@ impl AppView {
             help_capture: false,
             help_msg: None,
             help_scroll: ScrollHandle::new(),
+            picker: None,
+            diff_search: None,
+            unsent: None,
+            picker_scroll: ScrollHandle::new(),
+            theme_preview: None,
             help_query: String::new(),
             help_searching: false,
             started: Instant::now(),
@@ -960,7 +1008,18 @@ impl AppView {
             verdict_scroll: ScrollHandle::new(),
             comment_field: None,
             composer_at: None,
+            composer_from: None,
+            threads: None,
+            threads_changed: HashMap::new(),
+            composer_lines: 0,
+            fill_comment: None,
             clear_comment: false,
+            suggest_field: None,
+            suggesting: false,
+            suggest_rows: 0,
+            fill_suggest: None,
+            suggest_busy: false,
+            comment_hint_suggest: false,
             submitting: false,
             clear_verdict: false,
             posting: false,
@@ -973,6 +1032,7 @@ impl AppView {
             ref_handler: None,
             agent_field: None,
             fill_agent: None,
+            script_type: None,
             settings_scroll: ScrollHandle::new(),
             replan: false,
             setup: None,
@@ -1076,9 +1136,9 @@ impl AppView {
             .detach();
             // T-111: a new user sees what is missing (gh, sign-in, agent).
             me.recheck_setup(cx, true);
-            // REVIEW_SETUP=1 opens the Setup screen at launch, `=test` also
+            // PINCHLINE_SETUP=1 opens the Setup screen at launch, `=test` also
             // runs "Test connection" (dev).
-            if let Ok(mode) = std::env::var("REVIEW_SETUP") {
+            if let Ok(mode) = std::env::var("PINCHLINE_SETUP") {
                 me.open_setup(cx);
                 if mode == "test" {
                     me.setup_event(crate::setup::Event::TestAgent, cx);
@@ -1121,17 +1181,17 @@ impl AppView {
             let _ = view.update(app, |v, cx| v.row_action(a, cx));
         }));
         me.sync_queue_count();
-        // REVIEW_OPEN=owner/repo#N opens that PR at start (dev); with
-        // REVIEW_AUTOSTART=1 the review starts as soon as it is prepared.
-        if let Ok(spec) = std::env::var("REVIEW_OPEN")
+        // PINCHLINE_OPEN=owner/repo#N opens that PR at start (dev); with
+        // PINCHLINE_AUTOSTART=1 the review starts as soon as it is prepared.
+        if let Ok(spec) = std::env::var("PINCHLINE_OPEN")
             && let Some((repo, number)) = spec.split_once('#')
             && let Some((owner, name)) = repo.split_once('/')
             && let Ok(number) = number.parse()
         {
             let target = Target::Pr(PrRef::new(owner, name, number));
-            // REVIEW_DELAY_MS waits before opening (dev: time to start a
+            // PINCHLINE_DELAY_MS waits before opening (dev: time to start a
             // screen recording of the transitions).
-            match std::env::var("REVIEW_DELAY_MS")
+            match std::env::var("PINCHLINE_DELAY_MS")
                 .ok()
                 .and_then(|v| v.parse().ok())
             {
@@ -1150,25 +1210,26 @@ impl AppView {
                 None => me.open_target(target, cx),
             }
         }
-        // REVIEW_START=workspace skips straight to the workspace (dev).
-        if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
+        // PINCHLINE_START=workspace skips straight to the workspace (dev).
+        if std::env::var("PINCHLINE_START").as_deref() == Ok("workspace") {
             me.open = Some(Target::Local);
             me.nav.open_pr(0);
             me.start_review();
             me.after_start_hooks(cx);
         }
-        // REVIEW_KEYS="ljl?" replays typed characters through the keymap
+        // PINCHLINE_KEYS="ljl?" replays typed characters through the keymap
         // (dev; useful where real keystrokes can't be synthesised).
-        if let Ok(keys) = std::env::var("REVIEW_KEYS") {
+        if let Ok(keys) = std::env::var("PINCHLINE_KEYS") {
             me.replay_keys(&keys, cx);
         }
-        // REVIEW_KEYS_LATE="jjj|⌘b" replays keys after REVIEW_LATE_S seconds
+        me.run_script(cx);
+        // PINCHLINE_KEYS_LATE="jjj|⌘b" replays keys after PINCHLINE_LATE_S seconds
         // (default 9, once GitHub's data is in; dev, for screenshots). `|`
         // separates groups, played 200 ms apart; a group is played whole, so
         // `⌘b` keeps its modifier.
-        if let Ok(keys) = std::env::var("REVIEW_KEYS_LATE") {
+        if let Ok(keys) = std::env::var("PINCHLINE_KEYS_LATE") {
             let keys = keys.replace("\\n", "\n").replace("\\e", "\u{1b}");
-            let wait = std::env::var("REVIEW_LATE_S")
+            let wait = std::env::var("PINCHLINE_LATE_S")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(9);
@@ -1339,6 +1400,7 @@ mod tests {
 
     fn entry(author: &str, at: &str, kind: git::EntryKind) -> git::Entry {
         git::Entry {
+            unsent: false,
             id: None,
             bot: false,
             author: author.to_string(),

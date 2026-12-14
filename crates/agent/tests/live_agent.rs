@@ -1,4 +1,4 @@
-//! Talks to the real agent (`REVIEW_AGENT_CMD`, default omp). Costs tokens.
+//! Talks to the real agent (`PINCHLINE_AGENT_CMD`, default omp). Costs tokens.
 //! `cargo test -p agent --test live_agent -- --ignored --nocapture`
 
 use agent::acp::{AcpClient, Update, agent_cmd, login_path};

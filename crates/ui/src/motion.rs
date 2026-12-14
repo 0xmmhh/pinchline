@@ -46,7 +46,7 @@ pub fn for_key<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// `true` when motion should be replaced by short cross-fades: the
-/// setting (or `REVIEW_REDUCED_MOTION`) if set, else the macOS "Reduce
+/// setting (or `PINCHLINE_REDUCED_MOTION`) if set, else the macOS "Reduce
 /// motion" setting (read once).
 pub fn reduced_motion() -> bool {
     if KEY_INSTANT.with(std::cell::Cell::get) {

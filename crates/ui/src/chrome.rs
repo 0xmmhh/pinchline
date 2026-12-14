@@ -52,7 +52,7 @@ pub enum Backdrop {
     /// window with only a light dark tint (the videos' aurora is the author's
     /// wallpaper seen through it).
     Glass,
-    /// The videos' wallpaper painted as a gradient (`REVIEW_BACKDROP=aurora`),
+    /// The videos' wallpaper painted as a gradient (`PINCHLINE_BACKDROP=aurora`),
     /// for screenshots on a plain desktop.
     Aurora,
     /// Opaque VS Code colours, no blur (`backdrop = "solid"`).
@@ -60,7 +60,7 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
-    /// From the settings (`REVIEW_BACKDROP` or `backdrop` in the file).
+    /// From the settings (`PINCHLINE_BACKDROP` or `backdrop` in the file).
     pub fn from_env() -> Self {
         if crate::settings::aurora() {
             Backdrop::Aurora
@@ -73,7 +73,7 @@ impl Backdrop {
 }
 
 /// Opacity of the dark tint over the blurred desktop in glass mode
-/// (`REVIEW_GLASS_TINT=00..ff` overrides it).
+/// (`PINCHLINE_GLASS_TINT=00..ff` overrides it).
 pub const GLASS_TINT: u8 = 0x80;
 
 /// Make the window, its blur and gpui-component's widgets (text fields) match
@@ -171,9 +171,9 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
 }
 
 /// Whether the window draws its own caption buttons: off a Mac, or with
-/// `REVIEW_PC_CHROME=1` (dev, to look at them on a Mac).
+/// `PINCHLINE_PC_CHROME=1` (dev, to look at them on a Mac).
 pub fn pc_chrome() -> bool {
-    !cfg!(target_os = "macos") || std::env::var_os("REVIEW_PC_CHROME").is_some()
+    !cfg!(target_os = "macos") || std::env::var_os("PINCHLINE_PC_CHROME").is_some()
 }
 
 const CAPTION_BUTTON_W: f32 = 46.;

@@ -1,5 +1,5 @@
 name: Question
-description: Ask how something in Review works.
+description: Ask how something in Pinchline works.
 labels: ["question"]
 body:
   - type: textarea
@@ -16,5 +16,5 @@ body:
   - type: input
     id: version
     attributes:
-      label: Review version
+      label: Pinchline version
       description: The release you installed, if it matters for the question.

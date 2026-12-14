@@ -1,0 +1,66 @@
+# Take B: starts on the description of the PR planned in take A (same home,
+# cached plan). Comments, Ask, reviewed marks, Finish review → Approve, o.
+until description 60
+wait 300
+mark keep
+wait 6500
+mark start
+keys \n
+until workspace 20
+wait 1800
+hold j 7 70
+wait 300
+keys m
+wait 300
+type Why cap Quantity at 100? Wholesale orders can be bigger. Should the limit come from config?
+wait 300
+submit
+wait 900
+keys L
+wait 900
+keys ⌘j
+wait 1800
+hold j 5 70
+wait 300
+keys ⌘i
+wait 300
+type Is this safe when two POST requests arrive at the same time?
+wait 300
+submit
+until answer 240
+wait 3000
+keys ⌘i
+wait 300
+keys m
+wait 300
+type OrderStore is a singleton and `List<T>` is not thread-safe, so two POSTs at once can get the same id or corrupt the list. Could Add take a lock?
+wait 300
+submit
+wait 900
+keys L
+wait 700
+keys ⌘j
+wait 1300
+keys L
+wait 600
+keys ⌘j
+wait 1300
+keys L
+wait 600
+keys ⌘j
+wait 1300
+keys L
+wait 900
+keys v
+wait 900
+keys \n
+wait 300
+type Clean and small change. Two questions inline, nothing blocking.
+wait 600
+mark before-approve
+# Approve: posts the review with the held comments to GitHub.
+submit
+until submitted 60
+wait 1500
+keys o
+wait 1200

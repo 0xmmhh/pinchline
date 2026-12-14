@@ -52,6 +52,12 @@ const MIN_WINDOW_W: f32 = 560.;
 
 fn main() {
     use_login_path();
+    // The app was called Review: its folder moves to the new name once.
+    if std::env::var_os("PINCHLINE_HOME").is_none()
+        && let Some(dir) = shell::platform::move_old_data()
+    {
+        eprintln!("pinchline: moved the old Review data to {}", dir.display());
+    }
     session::secure_app_dir();
     let app = Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(assets::Assets);
@@ -69,8 +75,8 @@ fn main() {
         // Text fields, the window's vibrancy and the toolkit follow the chosen
         // palette, whatever the system appearance is (T-131).
         chrome::apply_appearance(settings::theme().appearance, cx);
-        // REVIEW_WINDOW=640x800 opens the window at that size (dev, to try narrow layouts).
-        let (w, h) = std::env::var("REVIEW_WINDOW")
+        // PINCHLINE_WINDOW=640x800 opens the window at that size (dev, to try narrow layouts).
+        let (w, h) = std::env::var("PINCHLINE_WINDOW")
             .ok()
             .and_then(|v| {
                 let (w, h) = v.split_once('x')?;
@@ -84,7 +90,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(MIN_WINDOW_W), px(520.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("review".into()),
+                        title: Some("Pinchline".into()),
                         appears_transparent: true,
                         traffic_light_position: Some(point(px(14.), px(14.))),
                     }),
@@ -117,7 +123,7 @@ fn main() {
     });
 }
 
-/// `review [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]`.
+/// `pinchline [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]`.
 ///
 /// The queue shows your GitHub PRs (unless `--demo`/`--offline`) and, when
 /// there is one, the local review of REPO (default: the current directory).
@@ -147,16 +153,16 @@ fn load_session() -> (session::Session, view::Options) {
         let reset = flag("--reset");
         let dir = sandbox::default_dir();
         let repo = sandbox::ensure(&dir, reset).unwrap_or_else(|e| {
-            eprintln!("review: {e}");
+            eprintln!("pinchline: {e}");
             std::process::exit(2);
         });
         eprintln!(
-            "review: sandbox at {}{}",
+            "pinchline: sandbox at {}{}",
             repo.display(),
             if reset { " (reset)" } else { "" }
         );
         return local(session::Session::load(&repo, None).unwrap_or_else(|e| {
-            eprintln!("review: {e}");
+            eprintln!("pinchline: {e}");
             std::process::exit(2);
         }));
     }
@@ -165,7 +171,7 @@ fn load_session() -> (session::Session, view::Options) {
         Some(repo) => local(
             session::Session::load(std::path::Path::new(repo.as_str()), positional.get(1).map(|s| s.as_str()))
                 .unwrap_or_else(|e| {
-                    eprintln!("review: {e}\nusage: review [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]");
+                    eprintln!("pinchline: {e}\nusage: pinchline [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]");
                     std::process::exit(2);
                 }),
         ),

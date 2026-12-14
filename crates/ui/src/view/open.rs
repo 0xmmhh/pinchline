@@ -86,7 +86,7 @@ impl AppView {
                         });
                     }
                     Ok(None) => view.round = None,
-                    Err(e) => eprintln!("review: could not load your last review: {e}"),
+                    Err(e) => eprintln!("pinchline: could not load your last review: {e}"),
                 }
                 view.frame_cards.borrow_mut().clear();
                 cx.notify();
@@ -222,7 +222,7 @@ impl AppView {
     pub(super) fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
         let PlanJob { key, cwd, req } = job;
         // Only the program's name: the command line may carry an API key.
-        eprintln!("review: planning {key} with {}", super::agent_name());
+        eprintln!("pinchline: planning {key} with {}", super::agent_name());
         self.planning = Some((key.clone(), Instant::now()));
         let task = cx.background_executor().spawn(async move {
             agent::planning::run(&crate::settings::agent_cmd(), &cwd, login_path(), &req)
@@ -248,14 +248,18 @@ impl AppView {
         let plan = match result {
             Ok(plan) => plan,
             Err(err) => {
-                eprintln!("review: planning {key} failed after {took:.0}s: {err}");
+                eprintln!("pinchline: planning {key} failed after {took:.0}s: {err}");
                 self.plan_error = Some(err.clone());
-                self.show_toast(format!("{} could not plan: {err}", agent_name()), cx);
+                // A missing agent is told by the bar under the description,
+                // with its Set up button: a toast would only repeat it.
+                if self.agent_available() {
+                    self.show_toast(format!("Could not plan the review: {err}"), cx);
+                }
                 return;
             }
         };
         eprintln!(
-            "review: planned {key} in {took:.0}s: {} steps, {} notes",
+            "pinchline: planned {key} in {took:.0}s: {} steps, {} notes",
             plan.steps.len(),
             plan.notes.len()
         );
@@ -358,13 +362,61 @@ impl AppView {
         }
         // What went wrong, in a few words; the steps then follow the files
         // (user, 2026-12-06: "using 4 steps, one per file" told nothing).
+        // Said so that someone new knows what is missing and what they get
+        // instead (user, 2026-12-13: "no-such-agent is not installed" meant
+        // nothing).
         if self.plan_error.is_some() && !self.agent_available() {
-            return format!("{} is not installed", agent_name());
+            return "No AI agent set up, so the steps follow the files".to_string();
         }
         match &self.plan_error {
-            Some(e) => format!("No plan: {} {}", agent_name(), plan_failure(e)),
+            Some(e) => format!("AI plan failed: {} {}", agent_name(), plan_failure(e)),
             None => format!("{} steps, one per file", s.steps.len()),
         }
+    }
+
+    /// The plan failed or there is no agent: what happened, and the button
+    /// that fixes it (Retry, or Set up agent). Shown under the description of
+    /// a pull request and of local changes alike.
+    pub(super) fn plan_problem(&self, s: &Session) -> Option<gpui::Div> {
+        if self.plan_error.is_none() || s.planned_by_agent || self.planning_since(s).is_some() {
+            return None;
+        }
+        let t = &self.theme;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_w_0()
+                .text_color(rgb(t.colors.deletion))
+                .child(components::icon(Icon::X, 16., t.colors.deletion))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(520.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(self.plan_status(s)),
+                )
+                .child(
+                    components::button(
+                        t,
+                        "retry-plan",
+                        ButtonKind::Card,
+                        None,
+                        if self.agent_available() {
+                            "Retry"
+                        } else {
+                            "Set up agent"
+                        },
+                        Some(&self.kl(KeyAction::RetryAgent)),
+                    )
+                    .flex_none()
+                    .h(px(30.))
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(RetryAct), cx)),
+                ),
+        )
     }
 
     /// Check the PR out and diff it in the background; once done, the start
@@ -388,7 +440,7 @@ impl AppView {
                 }
                 if let Ok((worktree, hunks)) = &result {
                     eprintln!(
-                        "review: prepared {} at {} ({} hunks)",
+                        "pinchline: prepared {} at {} ({} hunks)",
                         pr.key(),
                         worktree.display(),
                         hunks.len()
@@ -422,12 +474,12 @@ impl AppView {
                         cx,
                     );
                 }
-                if std::env::var("REVIEW_AUTOSTART").as_deref() == Ok("1")
+                if std::env::var("PINCHLINE_AUTOSTART").as_deref() == Ok("1")
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
-                    // With REVIEW_DELAY_MS the description stays up a moment,
+                    // With PINCHLINE_DELAY_MS the description stays up a moment,
                     // so a recording shows both transitions (T-103).
-                    let pause = std::env::var_os("REVIEW_DELAY_MS")
+                    let pause = std::env::var_os("PINCHLINE_DELAY_MS")
                         .map_or(Duration::ZERO, |_| Duration::from_millis(1500));
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(pause).await;
@@ -547,7 +599,7 @@ impl AppView {
         self.start_review();
         self.conv_refresh = true;
         eprintln!(
-            "review: reviewing {} — {} steps, {} hunks, {} approved",
+            "pinchline: reviewing {} — {} steps, {} hunks, {} approved",
             self.s.key,
             self.s.steps.len(),
             self.s.hunks.len(),
@@ -675,7 +727,7 @@ impl AppView {
             return;
         };
         eprintln!(
-            "review: refreshing {} ({})",
+            "pinchline: refreshing {} ({})",
             pr.key(),
             if loud { "R" } else { "timer" }
         );

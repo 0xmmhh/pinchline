@@ -1,7 +1,7 @@
 name: Release
 
-# Tag `vX.Y.Z` for a draft release: builds Review.app for Apple silicon and Intel and
-# review.exe for Windows x64 (T-177), zips them, writes SHA256SUMS and attaches
+# Tag `vX.Y.Z` for a draft release: builds Pinchline.app for Apple silicon and Intel and
+# pinchline.exe for Windows x64 (T-177), zips them, writes SHA256SUMS and attaches
 # them (and install.sh, install.ps1) to a draft GitHub release.
 # Run by hand (workflow_dispatch) to build the zips as artifacts without a release.
 on:
@@ -9,9 +9,13 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# The build jobs only read the code. The release job below asks for more on its own.
+permissions:
+  contents: read
+
 jobs:
   build:
-    name: Review.app (${{ matrix.arch }})
+    name: Pinchline.app (${{ matrix.arch }})
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -34,20 +38,20 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build and sign Review.app
-        run: REVIEW_TARGET=${{ matrix.target }} ./scripts/bundle.sh
+      - name: Build and sign Pinchline.app
+        run: PINCHLINE_TARGET=${{ matrix.target }} ./scripts/bundle.sh
 
       - name: Zip
-        run: ditto -c -k --keepParent target/Review.app Review-${{ matrix.arch }}.zip
+        run: ditto -c -k --keepParent target/Pinchline.app Pinchline-${{ matrix.arch }}.zip
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Review-${{ matrix.arch }}
-          path: Review-${{ matrix.arch }}.zip
+          name: Pinchline-${{ matrix.arch }}
+          path: Pinchline-${{ matrix.arch }}.zip
           retention-days: 7
 
   windows:
-    name: review.exe (Windows x64)
+    name: pinchline.exe (Windows x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -58,21 +62,21 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build review.exe
+      - name: Build pinchline.exe
         run: cargo build --release -p ui
 
       - name: Zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\review.exe dist\
+          Copy-Item target\release\pinchline.exe dist\
           Copy-Item LICENSE dist\
-          Compress-Archive -Path dist\* -DestinationPath Review-windows-x86_64.zip
+          Compress-Archive -Path dist\* -DestinationPath Pinchline-windows-x86_64.zip
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Review-windows-x86_64
-          path: Review-windows-x86_64.zip
+          name: Pinchline-windows-x86_64
+          path: Pinchline-windows-x86_64.zip
           retention-days: 7
 
   release:
@@ -105,25 +109,25 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd dist && sha256sum Review-*.zip > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum Pinchline-*.zip > SHA256SUMS && cat SHA256SUMS
 
       # GitHub's /latest skips prereleases, so the attached install scripts
       # carry this tag and download this tag's files.
       - name: Install scripts for this tag
         run: |
-          sed "s/\${REVIEW_VERSION:-latest}/\${REVIEW_VERSION:-$GITHUB_REF_NAME}/" scripts/install.sh > dist/install.sh
+          sed "s/\${PINCHLINE_VERSION:-latest}/\${PINCHLINE_VERSION:-$GITHUB_REF_NAME}/" scripts/install.sh > dist/install.sh
           sed "s/else { 'latest' }/else { '$GITHUB_REF_NAME' }/" scripts/install.ps1 > dist/install.ps1
           grep -q "$GITHUB_REF_NAME" dist/install.sh
           grep -q "$GITHUB_REF_NAME" dist/install.ps1
 
       # Anyone can check a download with:
-      #   gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool
+      #   gh attestation verify Pinchline-arm64.zip --repo 0xmmhh/pinchline
       - name: Attest build provenance
         # Pinned to a commit (v4.2.2): it signs our release files, so a moved tag must not change it.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/Review-*.zip
+            dist/Pinchline-*.zip
             dist/SHA256SUMS
             dist/install.sh
             dist/install.ps1
@@ -137,5 +141,5 @@ jobs:
           pre=
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --generate-notes \
-            dist/Review-arm64.zip dist/Review-x86_64.zip dist/Review-windows-x86_64.zip \
+            dist/Pinchline-arm64.zip dist/Pinchline-x86_64.zip dist/Pinchline-windows-x86_64.zip \
             dist/SHA256SUMS dist/install.sh dist/install.ps1

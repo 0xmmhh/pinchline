@@ -1,17 +1,17 @@
 name: Bug report
-description: Something in Review doesn't work as it should.
+description: Something in Pinchline doesn't work as it should.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. If Review posted something to GitHub you did not ask for, say so first: those reports are handled first.
+        Thanks for reporting. If Pinchline posted something to GitHub you did not ask for, say so first: those reports are handled first.
   - type: input
     id: version
     attributes:
-      label: Review version
-      description: The release you installed (for example v0.1.0-beta.2), or the commit if you built it yourself.
-      placeholder: v0.1.0-beta.2
+      label: Pinchline version
+      description: The release you installed (for example v0.3.0), or the commit if you built it yourself.
+      placeholder: v0.3.0
     validations:
       required: true
   - type: dropdown
@@ -36,7 +36,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: The keys you pressed or what you clicked, in order. Using `review --sandbox` helps if the bug shows there too.
+      description: The keys you pressed or what you clicked, in order. Using `pinchline --sandbox` helps if the bug shows there too.
       placeholder: |
         1. Open a pull request from the queue
         2. Press ]c three times

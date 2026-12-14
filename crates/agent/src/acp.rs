@@ -21,13 +21,13 @@ use serde_json::{Value, json};
 
 use crate::AgentError;
 
-/// The agent the app starts unless `REVIEW_AGENT_CMD` names another ACP
+/// The agent the app starts unless `PINCHLINE_AGENT_CMD` names another ACP
 /// agent (`opencode acp`, …). The user picked omp (2026-11-27).
 pub const DEFAULT_AGENT_CMD: &str = "omp --mode acp";
 
 /// The command to start the agent with.
 pub fn agent_cmd() -> String {
-    std::env::var("REVIEW_AGENT_CMD").unwrap_or_else(|_| DEFAULT_AGENT_CMD.to_string())
+    std::env::var("PINCHLINE_AGENT_CMD").unwrap_or_else(|_| DEFAULT_AGENT_CMD.to_string())
 }
 
 /// `PATH` as the user's login shell sets it. An app started from Finder or
@@ -258,7 +258,7 @@ impl AcpClient {
         // An agent that is missing or not logged in dies before answering.
         let explain = |e: AgentError| {
             AgentError(format!(
-                "`{cmd}` did not start as an ACP agent ({}). Is it installed? Set \"agent_cmd\" in settings.json.",
+                "`{cmd}` did not start ({}). Check that it is installed and signed in, or choose another agent in Settings (⌘,).",
                 e.0
             ))
         };
@@ -423,11 +423,7 @@ fn route(
                 return;
             };
             let result = match (msg.get("result"), msg.get("error")) {
-                (_, Some(e)) => Err(e
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("agent error")
-                    .to_string()),
+                (_, Some(e)) => Err(error_text(e)),
                 (Some(r), None) => Ok(r.clone()),
                 (None, None) => Ok(Value::Null),
             };
@@ -461,8 +457,45 @@ fn route(
     }
 }
 
+/// The reason in a JSON-RPC error. Agents often put a generic message
+/// ("Internal error") in `message` and the real reason in `data`: omp sends
+/// `{"details": "No API key found for …"}` there (user, 2026-12-13: the
+/// app said only "Internal error").
+fn error_text(e: &Value) -> String {
+    let message = e
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("agent error");
+    let data = e.get("data");
+    let details = data
+        .and_then(|d| d.get("details").or_else(|| d.get("message")))
+        .and_then(Value::as_str)
+        .or_else(|| data.and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    match details {
+        Some(d) => d.to_string(),
+        None => message.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_error_gives_the_agents_reason_not_internal_error() {
+        let e = serde_json::json!({"code": -32603, "message": "Internal error",
+            "data": {"details": "No API key found for experiential.\n\nUse /login"}});
+        assert_eq!(
+            error_text(&e),
+            "No API key found for experiential.\n\nUse /login"
+        );
+        let plain = serde_json::json!({"code": -32601, "message": "session/load is not supported"});
+        assert_eq!(error_text(&plain), "session/load is not supported");
+        let text =
+            serde_json::json!({"code": 1, "message": "Internal error", "data": "rate limited"});
+        assert_eq!(error_text(&text), "rate limited");
+    }
+
     use super::*;
 
     #[test]

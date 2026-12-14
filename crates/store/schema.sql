@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS drafts (
     side    TEXT NOT NULL,
     line    INTEGER NOT NULL,
     text    TEXT NOT NULL,
-    via     TEXT NOT NULL
+    via     TEXT NOT NULL,
+    -- A comment on several lines: where the range starts (T-224).
+    start_side TEXT,
+    start_line INTEGER
 );
 CREATE INDEX IF NOT EXISTS drafts_pr ON drafts (pr);
 

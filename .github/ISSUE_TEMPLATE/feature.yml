@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something Review could do.
+description: Suggest something Pinchline could do.
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -12,7 +12,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: What would you like Review to do?
+      label: What would you like Pinchline to do?
       description: Keys, screens or GitHub actions you have in mind, if any.
     validations:
       required: true

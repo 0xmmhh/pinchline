@@ -57,6 +57,9 @@ pub struct Draft {
     pub line: u32,
     pub text: String,
     pub via: String,
+    /// A comment on several lines starts here: (side, line); `line` is the
+    /// last line of the range (T-224).
+    pub start: Option<(String, u32)>,
 }
 
 /// Current step + focused hunk, restored on reopen.
@@ -111,6 +114,19 @@ impl Store {
         if !has_key {
             self.conn
                 .execute("ALTER TABLE approvals ADD COLUMN content_key TEXT", [])?;
+        }
+        // Databases created before T-224 hold one-line drafts only.
+        for (column, kind) in [("start_side", "TEXT"), ("start_line", "INTEGER")] {
+            let has = self
+                .conn
+                .prepare("SELECT 1 FROM pragma_table_info('drafts') WHERE name = ?1")?
+                .exists([column])?;
+            if !has {
+                self.conn.execute(
+                    &format!("ALTER TABLE drafts ADD COLUMN {column} {kind}"),
+                    [],
+                )?;
+            }
         }
         Ok(())
     }
@@ -301,15 +317,17 @@ impl Store {
     pub fn save_draft(&self, pr: &str, draft: &Draft) -> Result<i64> {
         self.touch(pr)?;
         self.conn.execute(
-            "INSERT INTO drafts (pr, hunk_id, side, line, text, via)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO drafts (pr, hunk_id, side, line, text, via, start_side, start_line)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 pr,
                 draft.hunk_id,
                 draft.side,
                 draft.line as i64,
                 draft.text,
-                draft.via
+                draft.via,
+                draft.start.as_ref().map(|(side, _)| side.as_str()),
+                draft.start.as_ref().map(|(_, line)| *line as i64),
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -317,7 +335,8 @@ impl Store {
 
     pub fn drafts(&self, pr: &str) -> Result<Vec<Draft>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, hunk_id, side, line, text, via FROM drafts WHERE pr = ?1 ORDER BY id",
+            "SELECT id, hunk_id, side, line, text, via, start_side, start_line
+             FROM drafts WHERE pr = ?1 ORDER BY id",
         )?;
         let drafts = stmt
             .query_map(params![pr], |row| {
@@ -331,6 +350,11 @@ impl Store {
                     },
                     text: row.get(4)?,
                     via: row.get(5)?,
+                    start: {
+                        let side: Option<String> = row.get(6)?;
+                        let line: Option<i64> = row.get(7)?;
+                        side.zip(line).map(|(s, n)| (s, n as u32))
+                    },
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -491,7 +515,43 @@ mod tests {
             line: 60,
             text: text.to_string(),
             via: "AddToReview".to_string(),
+            start: None,
         }
+    }
+
+    #[test]
+    fn a_draft_on_several_lines_keeps_its_start() {
+        let store = Store::open_in_memory().unwrap();
+        let mut d = draft("h", "three lines");
+        d.start = Some(("new".into(), 58));
+        store.save_draft("p", &d).unwrap();
+        store.save_draft("p", &draft("h", "one line")).unwrap();
+        let got = store.drafts("p").unwrap();
+        assert_eq!(got[0].start, Some(("new".into(), 58)));
+        assert_eq!(got[1].start, None);
+    }
+
+    #[test]
+    fn drafts_of_an_older_database_get_the_range_columns() {
+        let path = std::env::temp_dir().join(format!("pinchline-drafts-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, pr TEXT NOT NULL,
+                 hunk_id TEXT NOT NULL, side TEXT NOT NULL, line INTEGER NOT NULL,
+                 text TEXT NOT NULL, via TEXT NOT NULL);
+                 INSERT INTO drafts (pr, hunk_id, side, line, text, via)
+                 VALUES ('p', 'h', 'new', 3, 'old one', 'composer');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let got = store.drafts("p").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].start, None);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

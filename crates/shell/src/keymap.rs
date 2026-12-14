@@ -240,6 +240,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["]", "n"], KeyAction::NextNote),
     (Mode::Normal, &["[", "n"], KeyAction::PrevNote),
     (Mode::Normal, &["x"], KeyAction::NoteDismiss),
+    (Mode::Normal, &["shift-x"], KeyAction::ResolveThread),
     (Mode::Normal, &["shift-n"], KeyAction::ToggleNotes),
     (Mode::Normal, &["e"], KeyAction::ToggleNoteText),
     (Mode::Normal, &["cmd-."], KeyAction::StopAsk),
@@ -253,6 +254,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-r"], KeyAction::RetryAgent),
     (Mode::Normal, &["left"], KeyAction::OtherSide),
     (Mode::Normal, &["/"], KeyAction::Filter),
+    (Mode::Normal, &["n"], KeyAction::SearchNext),
     (Mode::Normal, &["]", "t"], KeyAction::NextThread),
     (Mode::Normal, &["[", "t"], KeyAction::PrevThread),
     (Mode::Normal, &["right"], KeyAction::OtherSide),
@@ -272,6 +274,9 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-l"], KeyAction::Approve),
     (Mode::Normal, &["u"], KeyAction::UndoApprove),
     (Mode::Normal, &["m"], KeyAction::Comment),
+    (Mode::Normal, &["shift-m"], KeyAction::SuggestChange),
+    (Mode::Normal, &["cmd-shift-p"], KeyAction::CommandPalette),
+    (Mode::Normal, &["cmd-p"], KeyAction::FindFile),
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
@@ -302,6 +307,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::VisualLine, &["ctrl-d"], KeyAction::HalfPageDown),
     (Mode::VisualLine, &["ctrl-u"], KeyAction::HalfPageUp),
     (Mode::VisualLine, &["y"], KeyAction::Yank),
+    (Mode::VisualLine, &["m"], KeyAction::Comment),
+    (Mode::VisualLine, &["shift-m"], KeyAction::SuggestChange),
     (Mode::VisualLine, &["escape"], KeyAction::Cancel),
     (Mode::VisualLine, &["cmd-i"], KeyAction::AskAgent),
     (Mode::VisualLine, &["alt-cmd-right"], KeyAction::FocusAsk),
@@ -342,6 +349,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevChange, "Previous change"),
             (KeyAction::NextFile, "Next file"),
             (KeyAction::PrevFile, "Previous file"),
+            (KeyAction::FindFile, "Go to a file by name"),
             (KeyAction::NextStep, "Next step"),
             (KeyAction::PrevStep, "Previous step"),
             (KeyAction::OtherSide, "Switch side (side-by-side view)"),
@@ -349,6 +357,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevThread, "Previous comment thread"),
             (KeyAction::NextNote, "Next agent note"),
             (KeyAction::PrevNote, "Previous agent note"),
+            (KeyAction::SearchNext, "Next match of the search"),
         ],
     ),
     (
@@ -367,10 +376,21 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Approve, "Mark change as reviewed"),
             (KeyAction::UndoApprove, "Undo reviewed mark"),
-            (KeyAction::Comment, "Comment on line"),
+            (KeyAction::Comment, "Comment on line (or selected lines)"),
+            (
+                KeyAction::SuggestChange,
+                "Suggest a change to the line (or selected lines); in a comment ^G adds or removes one, ^⇧G has the agent write it",
+            ),
+            (
+                KeyAction::ResolveThread,
+                "Resolve / reopen the comment thread",
+            ),
             (KeyAction::NoteDismiss, "Hide / show the note"),
             (KeyAction::ToggleNoteText, "Show more / less of the note"),
-            (KeyAction::ToggleNotes, "Hide / show AI notes"),
+            (
+                KeyAction::ToggleNotes,
+                "Hide / show AI notes (previous match while searching)",
+            ),
             (KeyAction::VisualLine, "Select lines"),
             (KeyAction::Yank, "Copy selection"),
             (KeyAction::CopyForAgent, "Copy review as an AI prompt"),
@@ -405,6 +425,10 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Cancel, "Close / back"),
             (KeyAction::Help, "All keys"),
+            (
+                KeyAction::CommandPalette,
+                "Command palette: commands, steps, files, themes",
+            ),
             (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
             (KeyAction::BackToQueue, "Back one level / quit"),
             (
@@ -412,7 +436,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
                 "Start with the first PR waiting for you",
             ),
             (KeyAction::Refresh, "Refresh from GitHub"),
-            (KeyAction::Filter, "Filter the queue"),
+            (KeyAction::Filter, "Filter the queue, or search the code"),
             (KeyAction::OpenLocal, "Open a local repository"),
             (KeyAction::OpenPrLink, "Open a pull request from a link"),
             (KeyAction::OpenOnGithub, "Open on GitHub"),
@@ -806,16 +830,16 @@ mod tests {
             press(&mut km, Mode::Normal, "shift-l", 0),
             acts(&[KeyAction::Approve])
         );
-        km.set_override(KeyAction::Approve, vec![key("n")]);
+        km.set_override(KeyAction::Approve, vec![key("b")]);
         assert_eq!(
-            press(&mut km, Mode::Normal, "n", 0),
+            press(&mut km, Mode::Normal, "b", 0),
             acts(&[KeyAction::Approve])
         );
         assert_eq!(press(&mut km, Mode::Normal, "shift-l", 0), Feed::Unbound);
         assert!(km.is_custom(KeyAction::Approve));
-        assert_eq!(km.label(KeyAction::Approve), "n");
+        assert_eq!(km.label(KeyAction::Approve), "b");
         // An action with alternates keeps them: j moves, so does the arrow.
-        km.set_override(KeyAction::MoveDown, vec![key("n")]);
+        km.set_override(KeyAction::MoveDown, vec![key("b")]);
         assert_eq!(
             press(&mut km, Mode::Normal, "down", 0),
             acts(&[KeyAction::MoveDown])
@@ -833,19 +857,19 @@ mod tests {
     #[test]
     fn overrides_round_trip_through_the_settings_file() {
         let mut km = Keymap::default_bindings();
-        km.set_override(KeyAction::Approve, vec![key("n")]);
+        km.set_override(KeyAction::Approve, vec![key("b")]);
         km.set_override(KeyAction::GoTop, vec![key("g"), key("h")]);
         let saved = km.saved_overrides();
         assert_eq!(
             saved,
             vec![
-                ("Approve".to_string(), "n".to_string()),
+                ("Approve".to_string(), "b".to_string()),
                 ("GoTop".to_string(), "g h".to_string())
             ]
         );
         let mut again = Keymap::with_overrides(&saved);
         assert_eq!(
-            press(&mut again, Mode::Normal, "n", 0),
+            press(&mut again, Mode::Normal, "b", 0),
             acts(&[KeyAction::Approve])
         );
         assert_eq!(press(&mut again, Mode::Normal, "g", 0), Feed::Pending);
@@ -880,7 +904,7 @@ mod tests {
         assert_eq!(km.conflict(&[key("j")], KeyAction::MoveDown), None);
         // `g` starts gg / gd / gs: taking it alone would shadow them.
         assert!(km.conflict(&[key("g")], KeyAction::Approve).is_some());
-        assert_eq!(km.conflict(&[key("n")], KeyAction::Approve), None);
+        assert_eq!(km.conflict(&[key("b")], KeyAction::Approve), None);
         // The fixed keys cannot be changed.
         assert!(!rebindable(KeyAction::Cancel) && !rebindable(KeyAction::Confirm));
         assert!(rebindable(KeyAction::Approve));
@@ -916,6 +940,18 @@ mod tests {
             km.feed(Mode::Normal, &p("?", Some("?"), true), 0),
             acts(&[KeyAction::Help])
         );
+        // ⌘P finds a file, ⌘⇧P (macOS sends "p" or "P") is the palette.
+        let cmd_p = |c, shift| Key::from_platform("p", Some(c), false, false, shift, true);
+        assert_eq!(
+            km.feed(Mode::Normal, &cmd_p("p", false), 0),
+            acts(&[KeyAction::FindFile])
+        );
+        for c in ["p", "P"] {
+            assert_eq!(
+                km.feed(Mode::Normal, &cmd_p(c, true), 0),
+                acts(&[KeyAction::CommandPalette])
+            );
+        }
         assert_eq!(
             km.feed(Mode::Normal, &p("{", Some("{"), true), 0),
             acts(&[KeyAction::LoadFunction])
@@ -1250,6 +1286,7 @@ mod tests {
                     ("[c", "Previous change"),
                     ("]f", "Next file"),
                     ("[f", "Previous file"),
+                    ("⌘P", "Go to a file by name"),
                     ("⌘J", "Next step"),
                     ("⌘K", "Previous step"),
                     ("← →", "Switch side (side-by-side view)"),
@@ -1257,6 +1294,7 @@ mod tests {
                     ("[t", "Previous comment thread"),
                     ("]n", "Next agent note"),
                     ("[n", "Previous agent note"),
+                    ("n", "Next match of the search"),
                 ],
             ),
             (
@@ -1275,10 +1313,15 @@ mod tests {
                 &[
                     ("L", "Mark change as reviewed"),
                     ("u", "Undo reviewed mark"),
-                    ("m", "Comment on line"),
+                    ("m", "Comment on line (or selected lines)"),
+                    (
+                        "M",
+                        "Suggest a change to the line (or selected lines); in a comment ^G adds or removes one, ^⇧G has the agent write it",
+                    ),
+                    ("X", "Resolve / reopen the comment thread"),
                     ("x", "Hide / show the note"),
                     ("e", "Show more / less of the note"),
-                    ("N", "Hide / show AI notes"),
+                    ("N", "Hide / show AI notes (previous match while searching)"),
                     ("V", "Select lines"),
                     ("y", "Copy selection"),
                     ("Y", "Copy review as an AI prompt"),
@@ -1310,11 +1353,12 @@ mod tests {
                 &[
                     ("esc", "Close / back"),
                     ("?", "All keys"),
+                    ("⌘⇧P", "Command palette: commands, steps, files, themes"),
                     ("H", "Show or hide the key bar"),
                     ("q", "Back one level / quit"),
                     ("p", "Start with the first PR waiting for you"),
                     ("r", "Refresh from GitHub"),
-                    ("/", "Filter the queue"),
+                    ("/", "Filter the queue, or search the code"),
                     ("O", "Open a local repository"),
                     ("⌘L", "Open a pull request from a link"),
                     ("o", "Open on GitHub"),

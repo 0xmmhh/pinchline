@@ -123,9 +123,14 @@ impl AppView {
                 format!("{} Loading pull requests…", components::spinner()),
                 "Asking GitHub for your PRs and the ones waiting for your review.".to_string(),
             ),
+            QueueStatus::Failed(e) if self.queue_needs_setup() && queue::gh_missing(e) => (
+                "Install the GitHub CLI".to_string(),
+                "Pinchline reaches GitHub through the GitHub CLI (gh), which is not on this computer."
+                    .to_string(),
+            ),
             QueueStatus::Failed(_) if self.queue_needs_setup() => (
                 "Sign in to GitHub".to_string(),
-                "Review lists your pull requests and posts your reviews through GitHub."
+                "Pinchline lists your pull requests and posts your reviews through GitHub."
                     .to_string(),
             ),
             QueueStatus::Failed(e) => (
@@ -178,6 +183,10 @@ impl AppView {
                     },
                 )
                 .when(self.queue_needs_setup(), |d| {
+                    let gh_missing = matches!(
+                        &self.queue.status,
+                        QueueStatus::Failed(e) if queue::gh_missing(e)
+                    );
                     d.child(
                         div().pt(px(10.)).child(
                             components::button(
@@ -185,8 +194,16 @@ impl AppView {
                                 "queue-sign-in",
                                 ButtonKind::Primary,
                                 None,
-                                "Sign in with GitHub",
-                                Some(&self.kl(KeyAction::Confirm)),
+                                if gh_missing {
+                                    "Set up GitHub"
+                                } else {
+                                    "Sign in with GitHub"
+                                },
+                                // ↵ opens the selected row when there is one
+                                // (user, 2026-12-13: which does ↵ do?).
+                                (!self.queue_has_rows())
+                                    .then(|| self.kl(KeyAction::Confirm))
+                                    .as_deref(),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
                         ),

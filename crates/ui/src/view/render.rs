@@ -18,10 +18,11 @@ impl AppView {
         // text_xs / text_sm follow the interface size too (T-156).
         window.set_rem_size(px(16. * crate::settings::ui_scale()));
         // A palette picked in Settings applies at once (T-131).
-        let wanted = crate::settings::palette_id();
+        // The command palette shows a theme before it is picked.
+        let wanted = (self.theme_preview.clone()).unwrap_or_else(crate::settings::palette_id);
         if wanted != self.palette {
+            self.theme = crate::settings::theme_of(&wanted);
             self.palette = wanted;
-            self.theme = crate::settings::theme();
             chrome::apply_appearance(self.theme.appearance, cx);
         }
         // State only changes between frames: the cards are rebuilt once per frame.
@@ -134,14 +135,14 @@ impl AppView {
         // ... and dropped after it, so code between frames never sees stale ones.
         self.frame_cards.get_mut().clear();
         self.fetch_avatars(cx);
-        // REVIEW_PROFILE=1 logs slow frames (building the element tree).
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        // PINCHLINE_PROFILE=1 logs slow frames (building the element tree).
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             let ms = frame_start.elapsed().as_secs_f32() * 1000.;
             let gap = self
                 .last_frame
                 .replace(frame_start)
                 .map_or(0., |l| (frame_start - l).as_secs_f32() * 1000.);
-            eprintln!("review: frame built in {ms:.1} ms, {gap:.1} ms since the last");
+            eprintln!("pinchline: frame built in {ms:.1} ms, {gap:.1} ms since the last");
         }
         div()
             .id("root")
@@ -167,6 +168,7 @@ impl AppView {
                     Field::Reply,
                     Field::Verdict,
                     Field::Comment,
+                    Field::Suggest,
                     Field::Ask,
                     Field::Description,
                     Field::Filter,
@@ -187,6 +189,12 @@ impl AppView {
                 cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
+            .on_action(
+                cx.listener(|this, _: &diffview::SuggestChange, _w, cx| this.insert_suggestion(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &diffview::SuggestWithAi, _w, cx| this.suggest_with_ai(cx)),
+            )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
                 cx.notify();
@@ -197,6 +205,7 @@ impl AppView {
                 this.toast = Some(("Copied the error".into(), Instant::now()));
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, a: &ToggleThread, _, cx| this.toggle_thread(a.0, cx)))
             .on_action(cx.listener(|this, a: &AskDeleteComment, _, cx| {
                 this.confirm_delete = Some(a.0);
                 cx.notify();
@@ -307,6 +316,7 @@ impl AppView {
             .when(self.help, |d| {
                 d.child(self.overlay_in(self.render_help(cx)))
             })
+            .children(self.render_picker(cx))
             .when_some(self.setup.as_ref(), |d, st| {
                 d.child(self.overlay_in(crate::setup::render(
                     t,

@@ -45,9 +45,9 @@ impl AppView {
 
     pub(super) fn on_key_inner(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         self.note_activity();
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             eprintln!(
-                "review: key {:?} char {:?} mode {:?}",
+                "pinchline: key {:?} char {:?} mode {:?}",
                 ev.keystroke.key,
                 ev.keystroke.key_char,
                 self.mode()
@@ -55,6 +55,14 @@ impl AppView {
         }
         if self.help && self.help_key(ev, cx) {
             return;
+        }
+        // The command palette takes every key while open.
+        if self.picker.is_some() {
+            return self.picker_key(ev, cx);
+        }
+        // So does the search bar while it is typed in.
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_key_event(ev, cx);
         }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
@@ -113,7 +121,7 @@ impl AppView {
 
     /// Help, setup or Settings on top: keys belong to it, not to the screen below.
     pub(super) fn overlay_open(&self) -> bool {
-        self.help || self.setup.is_some() || self.settings.is_some()
+        self.help || self.setup.is_some() || self.settings.is_some() || self.picker.is_some()
     }
 
     pub(super) fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
@@ -128,6 +136,18 @@ impl AppView {
         }
         if action == KeyAction::Help {
             self.help = true;
+            return cx.notify();
+        }
+        // `⌘P` / `gf`: the command palette (over Settings or setup it waits).
+        if matches!(action, KeyAction::CommandPalette | KeyAction::FindFile) {
+            if self.setup.is_none() && self.settings.is_none() {
+                let mode = if action == KeyAction::FindFile {
+                    picker::PickerMode::Files
+                } else {
+                    picker::PickerMode::All
+                };
+                self.toggle_picker(mode, cx);
+            }
             return cx.notify();
         }
         if action == KeyAction::Settings {
@@ -172,6 +192,16 @@ impl AppView {
             }
             return cx.notify();
         }
+        // `⇧X`: resolve the comment thread here, or open it again (T-225).
+        if action == KeyAction::ResolveThread {
+            if matches!(self.nav.screen, Screen::Workspace { .. })
+                && !self.overlay_open()
+                && self.composing.is_none()
+            {
+                self.resolve_key(cx);
+            }
+            return cx.notify();
+        }
         if action == KeyAction::RetryAgent {
             self.retry_agent(cx);
             return cx.notify();
@@ -187,6 +217,11 @@ impl AppView {
                 _ => self.open.clone(),
             };
             match target {
+                // PINCHLINE_NO_BROWSER=1 only logs the link (dev: a demo recording
+                // shows the page in another browser).
+                Some(Target::Pr(pr)) if std::env::var_os("PINCHLINE_NO_BROWSER").is_some() => {
+                    eprintln!("pinchline: open {}", pr_url(&pr));
+                }
                 Some(Target::Pr(pr)) => cx.open_url(&pr_url(&pr)),
                 _ => self.show_toast("A local review has no GitHub page".into(), cx),
             }
@@ -271,7 +306,7 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
+                if action == KeyAction::Cancel && self.in_composer() {
                     self.cancel_composer();
                 } else if action == KeyAction::Cancel && self.ask_open {
                     // esc in the Ask field closes the panel at once.
@@ -299,6 +334,9 @@ impl AppView {
                 tab: Tab::Conversation,
                 ..
             } if self.conversation_key(action, cx) => {}
+            Screen::Workspace {
+                tab: Tab::Changes, ..
+            } if self.visual.is_none() && self.search_key(action, cx) => {}
             Screen::Workspace { .. } if self.visual_key(action, cx) => {}
             Screen::Workspace {
                 tab: Tab::Changes, ..
@@ -313,14 +351,18 @@ impl AppView {
                     self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
-                } else if matches!(action, KeyAction::Comment | KeyAction::VisualLine)
-                    && self.cursor_reveal().is_some()
+                } else if matches!(
+                    action,
+                    KeyAction::Comment | KeyAction::VisualLine | KeyAction::SuggestChange
+                ) && self.cursor_reveal().is_some()
                 {
                     // Revealed lines are not in the pull request's diff.
                     self.show_toast(
                         "Only changed lines can be commented on or selected".into(),
                         cx,
                     );
+                } else if action == KeyAction::SuggestChange {
+                    self.open_suggestion(None, cx);
                 } else {
                     self.workspace_key(action);
                 }
@@ -399,7 +441,7 @@ impl AppView {
             _ => return false,
         };
         let max = f32::from(self.verdict_scroll.max_offset().y);
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             let b = self.verdict_scroll.bounds();
             let kids: Vec<String> = (0..4)
                 .filter_map(|i| self.verdict_scroll.bounds_for_item(i))
@@ -412,7 +454,7 @@ impl AppView {
                 })
                 .collect();
             eprintln!(
-                "review: verdict scroll h={:.0} max={max:.0} children={kids:?}",
+                "pinchline: verdict scroll h={:.0} max={max:.0} children={kids:?}",
                 f32::from(b.size.height)
             );
         }
@@ -449,14 +491,26 @@ impl AppView {
             "enter"
                 if k.modifiers.platform
                     && k.modifiers.alt
-                    && self.composing == Some(Field::Comment)
+                    && self.in_composer()
                     && self.s.pr.is_some() =>
             {
                 self.comment_now(cx)
             }
+            // ^⇧G: the agent writes the suggestion (user, 2026-12-13).
+            "g" if k.modifiers.control
+                && k.modifiers.shift
+                && !k.modifiers.platform
+                && self.in_composer() =>
+            {
+                self.suggest_with_ai(cx)
+            }
+            // ^G suggests a change, as on GitHub (T-224).
+            "g" if k.modifiers.control && !k.modifiers.platform && self.in_composer() => {
+                self.insert_suggestion(cx)
+            }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
-                Some(Field::Comment) => self.add_to_review(cx),
+                Some(Field::Comment | Field::Suggest) => self.add_to_review(cx),
                 Some(Field::Ask) => self.submit_ask(cx),
                 Some(Field::Agent) => self.save_agent_cmd(cx),
                 Some(Field::Description) => self.save_description(cx),
@@ -475,9 +529,9 @@ impl AppView {
                 }
                 None => return false,
             },
-            "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
+            "escape" if self.in_composer() => self.cancel_composer(),
             "escape" if self.composing == Some(Field::Filter) => self.drop_filter(),
-            // esc or ⇧⌘P (as on GitHub) from Write back to Preview.
+            // esc or ⌘⇧P (as on GitHub) from Write back to Preview.
             "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
             "p" if self.composing == Some(Field::Description)
                 && k.modifiers.platform
@@ -879,6 +933,22 @@ impl AppView {
                 };
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
+            // `V` … `m`: one comment on the selected lines (T-224).
+            KeyAction::Comment | KeyAction::SuggestChange if self.visual.is_some() => {
+                let anchor = self.visual.unwrap_or((self.hunk_cur, self.line_cur));
+                let (lo, hi) = yank::ordered(anchor, (self.hunk_cur, self.line_cur));
+                if lo.0 != hi.0 {
+                    self.show_toast("Select lines of one change to comment on them".into(), cx);
+                    return true;
+                }
+                self.visual = None;
+                self.set_stop(hi.0, rows::Stop::Body(hi.1));
+                if action == KeyAction::SuggestChange {
+                    self.open_suggestion(Some(lo.1), cx);
+                } else {
+                    self.open_composer_from(Some(lo.1));
+                }
+            }
             KeyAction::Yank => {
                 let hunks: Vec<&Hunk> = self
                     .step_hunks()

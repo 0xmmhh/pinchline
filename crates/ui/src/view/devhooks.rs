@@ -1,37 +1,37 @@
 use super::*;
 
 impl AppView {
-    /// Dev hooks that act once a review has started (`REVIEW_ASK`,
-    /// `REVIEW_DRAFT`, `REVIEW_HOLD`, `REVIEW_KEYS_AFTER_START`): after a PR's
-    /// autostart, or at launch with `REVIEW_START=workspace`.
+    /// Dev hooks that act once a review has started (`PINCHLINE_ASK`,
+    /// `PINCHLINE_DRAFT`, `PINCHLINE_HOLD`, `PINCHLINE_KEYS_AFTER_START`): after a PR's
+    /// autostart, or at launch with `PINCHLINE_START=workspace`.
     pub(super) fn after_start_hooks(&mut self, cx: &mut Context<Self>) {
-        // REVIEW_ASK="question" opens the Ask panel and asks it
+        // PINCHLINE_ASK="question" opens the Ask panel and asks it
         // about the cursor line (dev; runs the real agent).
-        // REVIEW_WORST_ASK=1: a long made-up conversation in the panel (dev).
-        if crate::worst::enabled() && std::env::var_os("REVIEW_WORST_ASK").is_some() {
+        // PINCHLINE_WORST_ASK=1: a long made-up conversation in the panel (dev).
+        if crate::worst::enabled() && std::env::var_os("PINCHLINE_WORST_ASK").is_some() {
             self.ask_open = true;
             self.ask_msgs = crate::worst::ask();
         }
-        if let Ok(q) = std::env::var("REVIEW_ASK") {
+        if let Ok(q) = std::env::var("PINCHLINE_ASK") {
             self.ask_open = true;
             self.ask_question(q, cx);
         }
-        // REVIEW_DRAFT="text" holds a comment on the cursor line
+        // PINCHLINE_DRAFT="text" holds a comment on the cursor line
         // (dev; local only, never posted).
-        if let Ok(text) = std::env::var("REVIEW_DRAFT")
+        if let Ok(text) = std::env::var("PINCHLINE_DRAFT")
             && let Some(&k) = self.step_hunks().get(self.hunk_cur)
         {
             let line = self.s.hunks[k].lines[self.line_cur].clone();
-            let _ = self.s.add_draft(k, &line, &text);
+            let _ = self.s.add_draft(k, None, &line, &text);
         }
-        // REVIEW_EXPAND_NOTES=1 opens every agent note in full (dev; a note
+        // PINCHLINE_EXPAND_NOTES=1 opens every agent note in full (dev; a note
         // opens with a click, which has no key).
-        if std::env::var_os("REVIEW_EXPAND_NOTES").is_some() {
+        if std::env::var_os("PINCHLINE_EXPAND_NOTES").is_some() {
             self.expanded_notes = (0..self.s.notes.len()).collect();
         }
-        // REVIEW_HOLD="j:60" presses `j` 60 times at key-repeat
-        // pace (33 ms), like a held key (dev; with REVIEW_PROFILE).
-        if let Ok(hold) = std::env::var("REVIEW_HOLD")
+        // PINCHLINE_HOLD="j:60" presses `j` 60 times at key-repeat
+        // pace (33 ms), like a held key (dev; with PINCHLINE_PROFILE).
+        if let Ok(hold) = std::env::var("PINCHLINE_HOLD")
             && let Some((key, n)) = hold.split_once(':')
             && let Ok(n) = n.parse::<usize>()
         {
@@ -44,9 +44,9 @@ impl AppView {
                     let _ = this.update(cx, |view, cx| {
                         let start = Instant::now();
                         view.replay_keys(&key, cx);
-                        if std::env::var_os("REVIEW_PROFILE").is_some() {
+                        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
                             eprintln!(
-                                "review: hold key handled in {:.1} ms",
+                                "pinchline: hold key handled in {:.1} ms",
                                 start.elapsed().as_secs_f32() * 1000.
                             );
                         }
@@ -55,16 +55,16 @@ impl AppView {
             })
             .detach();
         }
-        // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
+        // PINCHLINE_KEYS_AFTER_START="d\n" replays keys in the review
         // (dev; `\n` is Enter).
-        if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
+        if let Ok(keys) = std::env::var("PINCHLINE_KEYS_AFTER_START") {
             let keys = keys
                 .replace("\\n", "\n")
                 .replace("\\t", "\t")
                 .replace("\\e", "\u{1b}");
-            // With REVIEW_DELAY_MS, `|`-separated groups play 700 ms apart
+            // With PINCHLINE_DELAY_MS, `|`-separated groups play 700 ms apart
             // after a 1 s pause, so a recording shows each motion.
-            if std::env::var_os("REVIEW_DELAY_MS").is_some() {
+            if std::env::var_os("PINCHLINE_DELAY_MS").is_some() {
                 let groups: Vec<String> = keys.split('|').map(str::to_string).collect();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
@@ -85,7 +85,7 @@ impl AppView {
             }
             self.replay_keys(&keys, cx);
             eprintln!(
-                "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
+                "pinchline: after keys screen={:?} step={} cursor={:?} visual={:?}",
                 self.nav.screen,
                 self.nav.step,
                 (self.hunk_cur, self.line_cur),
@@ -98,7 +98,8 @@ impl AppView {
     pub(super) fn replay_keys(&mut self, keys: &str, cx: &mut Context<Self>) {
         let (mut ctrl, mut cmd, mut alt) = (false, false, false);
         for (i, c) in keys.chars().enumerate() {
-            // `^j` is ctrl-j, `⌘j` is cmd-j, `⌥⌘←` alt-cmd-left.
+            // `^j` is ctrl-j, `⌘j` is cmd-j, `⌥⌘←` alt-cmd-left; a capital
+            // after ^ or ⌘ adds shift (`⌘P` is cmd-shift-p).
             if c == '⌥' && !alt {
                 alt = true;
                 continue;
@@ -111,6 +112,7 @@ impl AppView {
                 cmd = true;
                 continue;
             }
+            let shift = (ctrl || cmd) && c.is_ascii_uppercase();
             let ch = if ctrl || cmd {
                 c.to_ascii_lowercase()
             } else {
@@ -124,14 +126,39 @@ impl AppView {
                 ' ' => "space",
                 '←' => "left",
                 '→' => "right",
+                '↑' => "up",
+                '↓' => "down",
                 _ => ch.as_str(),
             };
+            // The command palette owns the keyboard while it is open.
+            if self.picker.is_some() {
+                self.picker_press(name, Some(&ch), (ctrl, alt, false, cmd), cx);
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
+            // So does the search bar while it is typed in.
+            if self.search().is_some_and(|s| s.typing) {
+                self.search_press(name, Some(&ch), (ctrl, alt, cmd), cx);
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
             // The keys screen owns the keyboard while it is open.
             if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
                 (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }
-            let key = Key::from_platform(name, Some(&ch), ctrl, alt, false, cmd);
+            // ^G in the comment composer suggests a change (its own key, not
+            // the keymap's).
+            if self.in_composer() && ctrl && name == "g" {
+                if shift {
+                    self.suggest_with_ai(cx);
+                } else {
+                    self.insert_suggestion(cx);
+                }
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
+            let key = Key::from_platform(name, Some(&ch), ctrl, alt, shift, cmd);
             (ctrl, cmd, alt) = (false, false, false);
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
                 for action in actions {

@@ -524,10 +524,18 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Hold a comment on `line` of hunk `i` for the review.
-    pub fn add_draft(&self, i: usize, line: &Line, text: &str) -> Result<(), String> {
+    /// Hold a comment on `line` of hunk `i` for the review; with `first`,
+    /// on the lines from `first` to `line` (T-224).
+    pub fn add_draft(
+        &self,
+        i: usize,
+        first: Option<&Line>,
+        line: &Line,
+        text: &str,
+    ) -> Result<(), String> {
         let store = self.store.as_ref().ok_or("this review has no store")?;
         let (side, no) = draft_anchor(line).ok_or("this line has no number")?;
+        let start = first.and_then(|f| range_start(f, line));
         store
             .save_draft(
                 &self.key,
@@ -538,6 +546,7 @@ impl Session {
                     line: no,
                     text: text.to_string(),
                     via: "composer".into(),
+                    start: start.map(|(side, no)| (side.to_string(), no)),
                 },
             )
             .map(|_| ())
@@ -715,6 +724,21 @@ pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
     }
 }
 
+/// Where a comment on the lines from `first` to `last` starts, as GitHub
+/// counts it: on the side of `last` when `first` has a number there (an
+/// unchanged line has both), else on its own side. `None` when the range is
+/// one line, or would start on the new side and end on the old (GitHub
+/// refuses that), so the comment stays on `last` alone.
+pub fn range_start(first: &Line, last: &Line) -> Option<(&'static str, u32)> {
+    let (end_side, end) = draft_anchor(last)?;
+    let start = match first.kind {
+        LineKind::Del => ("old", first.old_no?),
+        _ if end_side == "old" => ("old", first.old_no?),
+        _ => ("new", first.new_no?),
+    };
+    (start != (end_side, end)).then_some(start)
+}
+
 /// Create the app's folder readable by this user only (0700 off Windows):
 /// it holds drafts, chats with the agent, cached PRs and the agent command.
 /// Everything the app saves lives under it, so the folder's mode covers them.
@@ -723,7 +747,7 @@ pub fn secure_app_dir() {
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("review: could not create {}: {e}", dir.display());
+        eprintln!("pinchline: could not create {}: {e}", dir.display());
         return;
     }
     #[cfg(unix)]
@@ -731,7 +755,7 @@ pub fn secure_app_dir() {
         use std::os::unix::fs::PermissionsExt;
         let private = std::fs::Permissions::from_mode(0o700);
         if let Err(e) = std::fs::set_permissions(&dir, private) {
-            eprintln!("review: could not make {} private: {e}", dir.display());
+            eprintln!("pinchline: could not make {} private: {e}", dir.display());
         }
     }
 }
@@ -757,11 +781,16 @@ fn read_inside(repo: &Path, path: &str) -> Option<String> {
     std::fs::read_to_string(full).ok()
 }
 
-/// The app's database of review progress (`review.db` in the app folder).
+/// The app's database of review progress (`pinchline.db` in the app folder).
 fn app_store() -> Option<store::Store> {
     let d = app_support_dir()?;
     std::fs::create_dir_all(&d).ok()?;
-    store::Store::open(d.join("review.db")).ok()
+    // The app was called Review: its database was `review.db`.
+    let db = d.join("pinchline.db");
+    if !db.exists() && d.join("review.db").exists() {
+        let _ = std::fs::rename(d.join("review.db"), &db);
+    }
+    store::Store::open(db).ok()
 }
 
 /// Forget the saved progress of every local review of `repo` (the sandbox's
@@ -771,7 +800,7 @@ pub fn forget_local(repo: &Path) {
         let prefix = local_key(repo, "");
         if let Err(e) = s.forget(&prefix) {
             eprintln!(
-                "review: could not forget the progress of {}: {e}",
+                "pinchline: could not forget the progress of {}: {e}",
                 repo.display()
             );
         }
@@ -785,9 +814,9 @@ fn local_key(repo: &Path, scope: &str) -> String {
     store::pr_key("local", &full.to_string_lossy(), 0) + &format!("@{scope}")
 }
 
-/// The app's folder (`shell::platform::data_dir`; `$REVIEW_HOME` overrides it).
+/// The app's folder (`shell::platform::data_dir`; `$PINCHLINE_HOME` overrides it).
 pub fn app_support_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("REVIEW_HOME") {
+    if let Ok(dir) = std::env::var("PINCHLINE_HOME") {
         return Some(PathBuf::from(dir));
     }
     // Tests never touch the user's real files.
@@ -806,6 +835,41 @@ pub fn app_support_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    fn ln(kind: LineKind, old_no: Option<u32>, new_no: Option<u32>) -> Line {
+        Line {
+            kind,
+            old_no,
+            new_no,
+            text: String::new(),
+            dim: false,
+        }
+    }
+
+    #[test]
+    fn a_range_on_new_lines_starts_on_the_new_side() {
+        let first = ln(LineKind::Context, Some(9), Some(10));
+        let last = ln(LineKind::Add, None, Some(12));
+        assert_eq!(range_start(&first, &last), Some(("new", 10)));
+    }
+
+    #[test]
+    fn a_range_ending_on_a_deleted_line_counts_old_lines() {
+        let first = ln(LineKind::Context, Some(9), Some(10));
+        let last = ln(LineKind::Del, Some(11), None);
+        assert_eq!(range_start(&first, &last), Some(("old", 9)));
+        let first = ln(LineKind::Del, Some(4), None);
+        let last = ln(LineKind::Add, None, Some(5));
+        assert_eq!(range_start(&first, &last), Some(("old", 4)));
+    }
+
+    #[test]
+    fn one_line_or_new_to_old_is_no_range() {
+        let a = ln(LineKind::Add, None, Some(3));
+        assert_eq!(range_start(&a, &a), None);
+        let last = ln(LineKind::Del, Some(7), None);
+        assert_eq!(range_start(&a, &last), None);
+    }
     use super::*;
 
     #[test]
@@ -1069,7 +1133,7 @@ mod tests {
         assert_eq!(s.steps.len(), 1);
         assert_eq!(s.file("b.rs").as_slice(), ["fn b() { 9 }"]);
         s.set_approved(&s.hunks[0].id, true);
-        assert!(app_support_dir().unwrap().join("review.db").exists());
+        assert!(app_support_dir().unwrap().join("pinchline.db").exists());
 
         // Re-opening the PR (e.g. after a restart) restores the approval.
         let again = Session::from_pr(wt.path().to_path_buf(), &detail, hunks);
@@ -1088,7 +1152,7 @@ mod tests {
             .find(|l| l.kind == LineKind::Add)
             .unwrap();
         session
-            .add_draft(0, line, "Keep this exact comment")
+            .add_draft(0, None, line, "Keep this exact comment")
             .unwrap();
         drop(session);
 
@@ -1101,7 +1165,7 @@ mod tests {
             .iter()
             .find(|l| l.new_no == Some(2))
             .unwrap();
-        session.add_draft(0, line, &old.text).unwrap();
+        session.add_draft(0, None, line, &old.text).unwrap();
         session
             .store
             .as_ref()
