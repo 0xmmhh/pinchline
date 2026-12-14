@@ -98,6 +98,22 @@ pub fn apply(msg: &mut Msg, update: Update) {
                 }
             }
         }
+        // What was refused, and pages the agent was let open, show in
+        // the answer's tool log (security layer 1).
+        Update::Permission { what, allowed } => {
+            if !allowed || what.starts_with("open ") {
+                let n = parts.len();
+                parts.push(Part::Tool(ToolLine {
+                    id: format!("permission-{n}"),
+                    title: if allowed {
+                        format!("Allowed: {what}")
+                    } else {
+                        format!("Refused: {what}")
+                    },
+                    done: Some(allowed),
+                }));
+            }
+        }
     }
 }
 
@@ -175,6 +191,41 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn refusals_and_opened_pages_show_in_the_tool_log() {
+        let mut m = Msg::answer();
+        let perm = |what: &str, allowed| Update::Permission {
+            what: what.into(),
+            allowed,
+        };
+        apply(&mut m, perm("read src/a.rs", true));
+        apply(
+            &mut m,
+            perm("read outside the review's folder: /etc/passwd", false),
+        );
+        apply(&mut m, perm("open https://docs.rs/x (allowed site)", true));
+        let Msg::Agent { parts, .. } = &m else {
+            unreachable!()
+        };
+        let titles: Vec<_> = parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Tool(t) => Some((t.title.as_str(), t.done)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                (
+                    "Refused: read outside the review's folder: /etc/passwd",
+                    Some(false)
+                ),
+                ("Allowed: open https://docs.rs/x (allowed site)", Some(true)),
+            ]
+        );
+    }
 
     #[test]
     fn updates_build_the_answer_and_its_tool_log() {

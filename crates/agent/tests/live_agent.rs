@@ -8,7 +8,13 @@ use std::path::Path;
 #[ignore = "starts the real agent and spends tokens"]
 fn the_agent_answers_a_question_about_this_repo() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let client = AcpClient::spawn(&agent_cmd(), &repo, login_path().as_deref()).expect("spawn");
+    let client = AcpClient::spawn(
+        &agent_cmd(),
+        &repo,
+        login_path().as_deref(),
+        agent::permissions::Policy::reading(&repo),
+    )
+    .expect("spawn");
     let session = client.new_session(&repo).expect("session");
     let mut text = String::new();
     let mut tools = 0;

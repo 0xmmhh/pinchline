@@ -185,9 +185,10 @@ pub fn run(
     cwd: &std::path::Path,
     path: Option<&str>,
     req: &PlanRequest,
+    policy: crate::permissions::Policy,
 ) -> Result<Plan, String> {
     use crate::acp::{AcpClient, Update};
-    let client = AcpClient::spawn(cmd, cwd, path).map_err(|e| e.0)?;
+    let client = AcpClient::spawn(cmd, cwd, path, policy).map_err(|e| e.0)?;
     let session = client.new_session(cwd).map_err(|e| e.0)?;
     let mut answer = String::new();
     client

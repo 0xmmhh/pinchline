@@ -72,11 +72,13 @@ pub enum Item {
     TitleMotion,
     TabMotion,
     Updates,
+    WebAccess,
 }
 
-pub const ITEMS: [Item; 24] = [
+pub const ITEMS: [Item; 25] = [
     Item::Agent,
     Item::Model,
+    Item::WebAccess,
     Item::Strictness,
     Item::Explain,
     Item::Answers,
@@ -191,6 +193,7 @@ impl Item {
             Item::TitleMotion => "Animate the title",
             Item::TabMotion => "Animate tab changes",
             Item::Updates => "Update automatically",
+            Item::WebAccess => "Agent web access",
         }
     }
 
@@ -232,6 +235,9 @@ impl Item {
             Item::TabMotion => "The new tab slides in when you switch tabs",
             Item::Updates => {
                 "Once a day, download a newer Pinchline in the background; it is installed when you restart"
+            }
+            Item::WebAccess => {
+                "Pages the agent may open. Allowed sites (docs.rs, MDN, …) are in settings.json"
             }
         }
     }
@@ -464,6 +470,13 @@ impl Panel {
                 s.check_updates = Some(s.check_updates == Some(false));
                 true
             }
+            Item::WebAccess => {
+                use agent::permissions::Fetch;
+                let order = [Fetch::Ask, Fetch::Sites, Fetch::Never];
+                let now = Fetch::parse(s.agent_fetch.as_deref().unwrap_or("ask"));
+                s.agent_fetch = Some(cycle(&order, &now, d).id().into());
+                true
+            }
         }
     }
 }
@@ -571,6 +584,13 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::TitleMotion => on_off(s.title_motion),
         Item::TabMotion => on_off(s.tab_motion),
         Item::Updates => on_off(Some(s.check_updates != Some(false))),
+        Item::WebAccess => {
+            match agent::permissions::Fetch::parse(s.agent_fetch.as_deref().unwrap_or("ask")) {
+                agent::permissions::Fetch::Ask => "Ask me".into(),
+                agent::permissions::Fetch::Sites => "Allowed sites only".into(),
+                agent::permissions::Fetch::Never => "Never".into(),
+            }
+        }
         Item::Motion => match s.reduced_motion {
             None => "Follow system".into(),
             Some(true) => "Reduced".into(),

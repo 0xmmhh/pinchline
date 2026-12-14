@@ -5,8 +5,9 @@
 //! The client is synchronous: a reader thread routes responses to whoever
 //! waits on their id and `session/update` notifications to the running
 //! prompt. Requests from the agent are answered so it never stalls:
-//! permission prompts allow reads and refuse edits, file-system and terminal
-//! calls are refused (the client advertises neither).
+//! permission prompts follow the client's [`Policy`] (`permissions.rs`),
+//! file-system and terminal calls are refused (the client advertises
+//! neither).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -20,6 +21,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::AgentError;
+use crate::permissions::{self, Policy, Verdict};
 
 /// The agent the app starts unless `PINCHLINE_AGENT_CMD` names another ACP
 /// agent (`opencode acp`, …). The user picked omp (2026-11-27).
@@ -78,6 +80,9 @@ pub enum Update {
     },
     /// A tool call finished (`ok` = completed, not failed).
     ToolDone { id: String, ok: bool },
+    /// The agent asked to do something and was allowed or refused
+    /// (`permissions::decide`): `read src/a.rs`, `open https://…`.
+    Permission { what: String, allowed: bool },
 }
 
 /// Decode a `session/update` notification's params.
@@ -110,31 +115,6 @@ pub fn parse_update(params: &Value) -> Option<Update> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-/// The answer to `session/request_permission`: reviewing reads, so allow
-/// read-like tools once and refuse anything that edits, deletes or runs.
-pub fn permission_outcome(params: &Value) -> Value {
-    let kind = params
-        .get("toolCall")
-        .and_then(|t| t.get("kind"))
-        .and_then(Value::as_str)
-        .unwrap_or("other");
-    let reading = matches!(kind, "read" | "search" | "fetch" | "think");
-    let want = if reading { "allow_once" } else { "reject_once" };
-    let options = params
-        .get("options")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let pick = options
-        .iter()
-        .find(|o| o.get("kind").and_then(Value::as_str) == Some(want))
-        .and_then(|o| o.get("optionId").and_then(Value::as_str));
-    match pick {
-        Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
-        None => json!({ "outcome": { "outcome": "cancelled" } }),
     }
 }
 
@@ -199,8 +179,14 @@ fn send_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> Result<(), AgentError> {
 impl AcpClient {
     /// Start `cmd` (run by `/bin/sh -c`, `cmd /C` on Windows, with `path` as `PATH` when given)
     /// in `cwd` and complete the `initialize` handshake.
-    pub fn spawn(cmd: &str, cwd: &Path, path: Option<&str>) -> Result<Self, AgentError> {
-        Self::spawn_within(cmd, cwd, path, Duration::from_secs(60)).map(|(client, _)| client)
+    pub fn spawn(
+        cmd: &str,
+        cwd: &Path,
+        path: Option<&str>,
+        policy: Policy,
+    ) -> Result<Self, AgentError> {
+        Self::spawn_within(cmd, cwd, path, Duration::from_secs(60), policy)
+            .map(|(client, _)| client)
     }
 
     /// Start `cmd`, complete the handshake within `timeout` and return the
@@ -211,7 +197,9 @@ impl AcpClient {
         cwd: &Path,
         path: Option<&str>,
         timeout: Duration,
+        policy: Policy,
     ) -> Result<(Self, Value), AgentError> {
+        let policy = Arc::new(policy);
         let mut command = shell::platform::shell_command(cmd);
         command
             .current_dir(cwd)
@@ -236,7 +224,7 @@ impl AcpClient {
                     let Ok(msg) = serde_json::from_slice::<Value>(&line) else {
                         continue;
                     };
-                    route(&msg, &pending, &updates, &stdin);
+                    route(&msg, &pending, &updates, &stdin, &policy);
                 }
                 // The agent went away: fail everyone still waiting.
                 for (_, tx) in pending
@@ -410,8 +398,9 @@ impl Drop for AcpClient {
 fn route(
     msg: &Value,
     pending: &Pending,
-    updates: &Mutex<HashMap<String, Sender<Event>>>,
-    stdin: &Mutex<ChildStdin>,
+    updates: &Updates,
+    stdin: &Arc<Mutex<ChildStdin>>,
+    policy: &Arc<Policy>,
 ) {
     let id = msg.get("id");
     let method = msg.get("method").and_then(Value::as_str);
@@ -442,18 +431,74 @@ fn route(
                 let _ = tx.send(Event::Update(u));
             }
         }
-        // A request from the agent: always answer.
-        (Some(id), Some(m)) => {
-            let reply = if m == "session/request_permission" {
-                let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                json!({ "jsonrpc": "2.0", "id": id, "result": permission_outcome(&params) })
-            } else {
-                json!({ "jsonrpc": "2.0", "id": id,
-                        "error": { "code": -32601, "message": format!("{m} is not supported") } })
+        // The agent asks to do something: the policy decides, or the user
+        // when the policy says to ask (on a thread of its own, so the
+        // agent's other messages keep flowing meanwhile).
+        (Some(id), Some("session/request_permission")) => {
+            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            let answer = Answer {
+                id: id.clone(),
+                params: params.clone(),
+                session: params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                updates: updates.clone(),
+                stdin: stdin.clone(),
             };
+            match permissions::decide(policy, &params) {
+                Verdict::Allow(what) => answer.send(what, true),
+                Verdict::Refuse(what) => answer.send(what, false),
+                Verdict::Ask(ask) => match policy.asker.clone() {
+                    Some(asker) => {
+                        std::thread::spawn(move || {
+                            let allowed = asker(&ask);
+                            answer.send(format!("open {}", ask.target), allowed);
+                        });
+                    }
+                    None => answer.send(format!("open {}: nobody to ask", ask.target), false),
+                },
+            }
+        }
+        // Any other request from the agent: always answer.
+        (Some(id), Some(m)) => {
+            let reply = json!({ "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32601, "message": format!("{m} is not supported") } });
             let _ = send_line(stdin, &reply);
         }
         _ => {}
+    }
+}
+
+/// The answer to one permission request, and where to report it.
+struct Answer {
+    id: Value,
+    params: Value,
+    session: String,
+    updates: Updates,
+    stdin: Arc<Mutex<ChildStdin>>,
+}
+
+impl Answer {
+    fn send(self, what: String, allowed: bool) {
+        eprintln!(
+            "pinchline: agent {}: {what}",
+            if allowed { "allowed" } else { "refused" }
+        );
+        let result = permissions::outcome(&self.params, allowed);
+        let _ = send_line(
+            &self.stdin,
+            &json!({ "jsonrpc": "2.0", "id": self.id, "result": result }),
+        );
+        if let Some(tx) = self
+            .updates
+            .lock()
+            .ok()
+            .and_then(|u| u.get(&self.session).cloned())
+        {
+            let _ = tx.send(Event::Update(Update::Permission { what, allowed }));
+        }
     }
 }
 
@@ -529,22 +574,6 @@ mod tests {
         assert_eq!(u(json!({"sessionUpdate":"usage_update","used":1})), None);
     }
 
-    #[test]
-    fn permissions_allow_reads_and_refuse_edits() {
-        let options = json!([
-            {"optionId":"a","kind":"allow_once","name":"Allow"},
-            {"optionId":"r","kind":"reject_once","name":"Reject"}
-        ]);
-        let ask = |kind: &str| {
-            permission_outcome(&json!({"toolCall":{"kind":kind},"options":options}))["outcome"]
-                ["optionId"]
-                .clone()
-        };
-        assert_eq!(ask("read"), json!("a"));
-        assert_eq!(ask("edit"), json!("r"));
-        assert_eq!(ask("execute"), json!("r"));
-    }
-
     /// A scripted agent: answers initialize, session/new, then streams a
     /// prompt with a permission request in the middle.
     const FAKE: &str = r#"
@@ -554,7 +583,7 @@ read l
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hel"}}}}'
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"NOT MINE"}}}}'
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t","title":"read: a.rs","kind":"read"}}}'
-echo '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"toolCall":{"kind":"edit"},"options":[{"optionId":"ok","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
+echo '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"kind":"edit"},"options":[{"optionId":"ok","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
 read answer
 case "$answer" in *'"optionId":"no"'*) verdict=refused ;; *) verdict=allowed ;; esac
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"lo '"$verdict"'"}}}}'
@@ -566,7 +595,8 @@ read l
     #[test]
     fn a_scripted_agent_streams_an_answer_and_gets_its_permission_answered() {
         let cmd = format!("sh -c '{}'", FAKE.replace('\'', r"'\''"));
-        let client = AcpClient::spawn(&cmd, Path::new("."), None).unwrap();
+        let client =
+            AcpClient::spawn(&cmd, Path::new("."), None, Policy::reading(Path::new("."))).unwrap();
         let session = client.new_session(Path::new(".")).unwrap();
         assert_eq!(session, "s1");
         let mut got = Vec::new();
@@ -580,6 +610,10 @@ read l
                     id: "t".into(),
                     title: "read: a.rs".into(),
                     kind: "read".into()
+                },
+                Update::Permission {
+                    what: "edit is not allowed while reviewing".into(),
+                    allowed: false
                 },
                 Update::Text("lo refused".into()),
             ]
@@ -599,9 +633,14 @@ read l
 
     #[test]
     fn a_missing_agent_is_an_error_not_a_hang() {
-        let err = AcpClient::spawn("exit 3", Path::new("."), None)
-            .err()
-            .unwrap();
+        let err = AcpClient::spawn(
+            "exit 3",
+            Path::new("."),
+            None,
+            Policy::reading(Path::new(".")),
+        )
+        .err()
+        .unwrap();
         assert!(
             err.0.contains("exited") || err.0.contains("timed out"),
             "{err}"

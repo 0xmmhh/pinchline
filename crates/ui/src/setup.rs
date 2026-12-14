@@ -268,9 +268,14 @@ pub fn test_agent() -> Result<String, String> {
     let cmd = crate::settings::agent_cmd();
     let cwd = std::env::temp_dir();
     let path = path();
-    let (client, info) =
-        agent::acp::AcpClient::spawn_within(&cmd, &cwd, Some(&path), Duration::from_secs(15))
-            .map_err(|e| e.0)?;
+    let (client, info) = agent::acp::AcpClient::spawn_within(
+        &cmd,
+        &cwd,
+        Some(&path),
+        Duration::from_secs(15),
+        agent::permissions::Policy::reading(&cwd),
+    )
+    .map_err(|e| e.0)?;
     drop(client);
     let name = info["agentInfo"]["name"].as_str().unwrap_or("The agent");
     Ok(match info["agentInfo"]["version"].as_str() {
