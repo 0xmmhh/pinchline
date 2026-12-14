@@ -71,9 +71,10 @@ pub enum Item {
     KeyMotion,
     TitleMotion,
     TabMotion,
+    Updates,
 }
 
-pub const ITEMS: [Item; 23] = [
+pub const ITEMS: [Item; 24] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -97,6 +98,7 @@ pub const ITEMS: [Item; 23] = [
     Item::KeyMotion,
     Item::TitleMotion,
     Item::TabMotion,
+    Item::Updates,
 ];
 
 /// Interface fonts offered when installed (`None` = the system font).
@@ -188,6 +190,7 @@ impl Item {
             Item::KeyMotion => "Animate key presses",
             Item::TitleMotion => "Animate the title",
             Item::TabMotion => "Animate tab changes",
+            Item::Updates => "Check for updates",
         }
     }
 
@@ -227,6 +230,7 @@ impl Item {
             }
             Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
             Item::TabMotion => "The new tab slides in when you switch tabs",
+            Item::Updates => "Once a day, ask GitHub whether a newer Pinchline is out",
         }
     }
 }
@@ -454,6 +458,10 @@ impl Panel {
                 s.tab_motion = Some(!s.tab_motion.unwrap_or(false));
                 true
             }
+            Item::Updates => {
+                s.check_updates = Some(s.check_updates == Some(false));
+                true
+            }
         }
     }
 }
@@ -560,6 +568,7 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::Animations => on_off(s.animations),
         Item::TitleMotion => on_off(s.title_motion),
         Item::TabMotion => on_off(s.tab_motion),
+        Item::Updates => on_off(Some(s.check_updates != Some(false))),
         Item::Motion => match s.reduced_motion {
             None => "Follow system".into(),
             Some(true) => "Reduced".into(),

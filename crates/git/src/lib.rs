@@ -17,6 +17,7 @@ pub mod github;
 pub mod pending;
 pub mod rounds;
 pub mod threads;
+pub mod update;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
