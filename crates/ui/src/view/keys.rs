@@ -58,7 +58,7 @@ impl AppView {
         }
         // The command palette takes every key while open.
         // "What's new" takes the keys: esc closes it, ↵ updates.
-        if self.update_notes {
+        if self.update_notes.is_some() {
             match ev.keystroke.key.as_str() {
                 "escape" => self.update_notes_key(KeyAction::Cancel, cx),
                 "enter" => self.update_notes_key(KeyAction::Confirm, cx),
@@ -134,11 +134,11 @@ impl AppView {
             || self.setup.is_some()
             || self.settings.is_some()
             || self.picker.is_some()
-            || self.update_notes
+            || self.update_notes.is_some()
     }
 
     pub(super) fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
-        if self.update_notes {
+        if self.update_notes.is_some() {
             return self.update_notes_key(action, cx);
         }
         if self.help {

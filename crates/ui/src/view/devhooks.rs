@@ -131,7 +131,7 @@ impl AppView {
                 _ => ch.as_str(),
             };
             // So does "What's new" (esc, ↵).
-            if self.update_notes {
+            if self.update_notes.is_some() {
                 match name {
                     "escape" => self.update_notes_key(KeyAction::Cancel, cx),
                     "enter" => self.update_notes_key(KeyAction::Confirm, cx),

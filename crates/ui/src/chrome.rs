@@ -176,7 +176,7 @@ pub fn pc_chrome() -> bool {
     !cfg!(target_os = "macos") || std::env::var_os("PINCHLINE_PC_CHROME").is_some()
 }
 
-const CAPTION_BUTTON_W: f32 = 46.;
+pub const CAPTION_BUTTON_W: f32 = 46.;
 /// Height of the caption buttons, as in Windows 11.
 pub const CAPTION_H: f32 = 32.;
 

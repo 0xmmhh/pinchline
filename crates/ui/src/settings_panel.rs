@@ -190,7 +190,7 @@ impl Item {
             Item::KeyMotion => "Animate key presses",
             Item::TitleMotion => "Animate the title",
             Item::TabMotion => "Animate tab changes",
-            Item::Updates => "Check for updates",
+            Item::Updates => "Update automatically",
         }
     }
 
@@ -230,7 +230,9 @@ impl Item {
             }
             Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
             Item::TabMotion => "The new tab slides in when you switch tabs",
-            Item::Updates => "Once a day, ask GitHub whether a newer Pinchline is out",
+            Item::Updates => {
+                "Once a day, download a newer Pinchline in the background; it is installed when you restart"
+            }
         }
     }
 }
