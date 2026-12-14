@@ -7,6 +7,7 @@ mod devhooks;
 mod keys;
 mod markdown_view;
 mod open;
+mod permits;
 mod picker;
 mod search;
 pub(crate) use search::find_all;
@@ -475,6 +476,8 @@ pub struct AppView {
     /// The answer of a manual check ("newest version", an error), shown in
     /// the corner for a few seconds; toasts only show inside a review.
     update_note: Option<(String, bool)>,
+    /// `crate::permits::version()` when last drawn.
+    permit_version: u64,
 }
 
 /// A planning job: the session's key, where the agent runs, what it plans.
@@ -1015,6 +1018,7 @@ impl AppView {
             update_checking: false,
             update_closed: None,
             update_note: None,
+            permit_version: 0,
             steps_scroll: ScrollHandle::new(),
             summary_scroll: ScrollHandle::new(),
             conversation: None,
@@ -1206,6 +1210,7 @@ impl AppView {
         }));
         me.sync_queue_count();
         me.start_update_checks(cx);
+        me.start_permit_watch(cx);
         // PINCHLINE_OPEN=owner/repo#N opens that PR at start (dev); with
         // PINCHLINE_AUTOSTART=1 the review starts as soon as it is prepared.
         if let Ok(spec) = std::env::var("PINCHLINE_OPEN")

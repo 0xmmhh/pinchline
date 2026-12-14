@@ -12,6 +12,7 @@ mod fonts;
 mod gallery;
 mod markdown;
 mod motion;
+mod permits;
 mod queue;
 mod refs;
 mod rows;

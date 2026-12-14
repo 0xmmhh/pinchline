@@ -76,9 +76,13 @@ impl AppView {
         let (tx, fin, cancel) = (text.clone(), done.clone(), self.desc_cancel.clone());
         std::thread::spawn(move || {
             let run = || -> Result<String, String> {
-                let client =
-                    agent::acp::AcpClient::spawn(&crate::settings::agent_cmd(), &cwd, login_path())
-                        .map_err(|e| e.0)?;
+                let client = agent::acp::AcpClient::spawn(
+                    &crate::settings::agent_cmd(),
+                    &cwd,
+                    login_path(),
+                    crate::permits::policy(&cwd),
+                )
+                .map_err(|e| e.0)?;
                 let session = client.new_session(&cwd).map_err(|e| e.0)?;
                 if let Ok(mut c) = cancel.lock() {
                     *c = Some(client.canceller(&session));

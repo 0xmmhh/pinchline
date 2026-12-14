@@ -69,6 +69,12 @@ pub struct Settings {
     pub desc_instructions: Option<String>,
     /// Look for a newer release once a day (default on; `view/update.rs`).
     pub check_updates: Option<bool>,
+    /// The agent's web access: "ask" (default), "sites" or "never"
+    /// (`agent::permissions::Fetch`).
+    pub agent_fetch: Option<String>,
+    /// Sites the agent may open without asking; unset = the defaults
+    /// (`agent::permissions::DEFAULT_SITES`).
+    pub fetch_sites: Option<Vec<String>>,
 }
 
 /// The look a new settings file starts with (the maintainer's own, T-200):
@@ -116,6 +122,8 @@ impl Settings {
             explain: Some("junior".into()),
             desc_instructions: None,
             check_updates: Some(true),
+            agent_fetch: Some("ask".into()),
+            fetch_sites: None,
         }
     }
 

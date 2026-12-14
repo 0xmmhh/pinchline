@@ -331,6 +331,7 @@ impl AppView {
                     .flex_col()
                     .items_end()
                     .gap(px(8.))
+                    .children(self.render_permit_card())
                     .children(self.render_background_ai())
                     .children(self.render_update_corner(cx)),
             )

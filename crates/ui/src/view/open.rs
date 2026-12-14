@@ -225,7 +225,14 @@ impl AppView {
         eprintln!("pinchline: planning {key} with {}", super::agent_name());
         self.planning = Some((key.clone(), Instant::now()));
         let task = cx.background_executor().spawn(async move {
-            agent::planning::run(&crate::settings::agent_cmd(), &cwd, login_path(), &req)
+            let policy = crate::permits::policy(&cwd);
+            agent::planning::run(
+                &crate::settings::agent_cmd(),
+                &cwd,
+                login_path(),
+                &req,
+                policy,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

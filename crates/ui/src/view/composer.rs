@@ -302,6 +302,7 @@ impl AppView {
                                 &crate::settings::agent_cmd(),
                                 &cwd,
                                 login_path(),
+                                crate::permits::policy(&cwd),
                             )
                             .map_err(|e| e.0)?,
                         );
