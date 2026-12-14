@@ -366,6 +366,8 @@ impl AppView {
                     self.expanded_notes.insert(idx);
                 }
             }
+            // Agent notes have no thread on GitHub.
+            NoteAct::Resolve => {}
         }
         self.frame_cards.borrow_mut().clear();
         cx.notify();
@@ -380,6 +382,28 @@ impl AppView {
         let mut out = Vec::new();
         for d in self.s.drafts() {
             if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id) {
+                let text = if d.text.contains("```suggestion") {
+                    let lines = &self.s.hunks[k].lines;
+                    let first = d
+                        .start
+                        .as_ref()
+                        .and_then(|(side, no)| {
+                            lines.iter().position(|l| match side.as_str() {
+                                "old" => l.old_no == Some(*no),
+                                _ => l.new_no == Some(*no) && l.kind != diff::LineKind::Del,
+                            })
+                        })
+                        .unwrap_or(line)
+                        .min(line);
+                    let old: Vec<String> = lines[first..=line]
+                        .iter()
+                        .filter(|l| l.kind != diff::LineKind::Del)
+                        .map(|l| l.text.clone())
+                        .collect();
+                    markdown::show_replaced(&d.text, &old)
+                } else {
+                    d.text.clone()
+                };
                 out.push((
                     k,
                     line,
@@ -390,8 +414,9 @@ impl AppView {
                         mine: true,
                         pending: true,
                         when: String::new(),
-                        text: d.text.clone(),
+                        text,
                         replies: 0,
+                        thread: None,
                     },
                 ));
             }
@@ -405,7 +430,7 @@ impl AppView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        for item in crate::timeline::timeline(entries) {
+        for item in crate::timeline::timeline_where(entries, true) {
             let crate::timeline::Item::Thread {
                 path,
                 entries: thread,
@@ -421,6 +446,7 @@ impl AppView {
                 line: Some(no),
                 side,
                 id,
+                start_line,
                 ..
             } = &first.kind
             else {
@@ -434,7 +460,18 @@ impl AppView {
             let Some((k, line)) = self.s.line_at(path, side, *no) else {
                 continue;
             };
-            let mut text = first.body.clone();
+            // A suggestion draws over the lines it replaces (new side only).
+            let mut text = if side == "new" && first.body.contains("```suggestion") {
+                let file = self.s.file(path);
+                let from = start_line.unwrap_or(*no).min(*no) as usize;
+                let old: Vec<String> = file
+                    .get(from.saturating_sub(1)..(*no as usize).min(file.len()))
+                    .map(<[String]>::to_vec)
+                    .unwrap_or_default();
+                markdown::show_replaced(&first.body, &old)
+            } else {
+                first.body.clone()
+            };
             for r in &thread[1..] {
                 text.push_str(&format!(
                     "\n\n**{}** · {}\n\n{}",
@@ -454,10 +491,22 @@ impl AppView {
                     author: first.author.clone(),
                     bot: first.bot,
                     mine: me == Some(first.author.as_str()),
-                    pending: false,
+                    // Unsent on github.com: it goes out with your verdict.
+                    pending: first.unsent,
                     when: queue::relative_time(&first.created_at, now),
                     text,
                     replies: thread.len() - 1,
+                    thread: id
+                        .and_then(|id| self.thread_of(id))
+                        .map(|t| rows::ThreadMark {
+                            resolved: t.resolved,
+                            by: t.resolved_by.clone(),
+                            can_toggle: if t.resolved {
+                                t.can_unresolve
+                            } else {
+                                t.can_resolve
+                            },
+                        }),
                 },
             ));
         }
@@ -487,6 +536,11 @@ impl AppView {
             NoteAct::Expand => {
                 if !self.expanded_comments.remove(key) {
                     self.expanded_comments.insert(key.to_string());
+                }
+            }
+            NoteAct::Resolve => {
+                if let Some(id) = key.strip_prefix("gh").and_then(|id| id.parse().ok()) {
+                    self.toggle_thread(id, cx);
                 }
             }
         }
@@ -942,9 +996,9 @@ impl AppView {
             .map(|c| !(c.hunks.len() == 1 && self.collapsed(ks[c.hunks[0]])))
             .collect();
         let visible = rows::visible_lines(&cards, &tops, &open, -offset, -offset + view_h);
-        if std::env::var_os("REVIEW_PROFILE").is_some() {
+        if std::env::var_os("PINCHLINE_PROFILE").is_some() {
             eprintln!(
-                "review: seen pass step={} tops={tops:?} open={open:?} visible={}",
+                "pinchline: seen pass step={} tops={tops:?} open={open:?} visible={}",
                 self.nav.step,
                 visible.len()
             );
@@ -1021,8 +1075,16 @@ impl AppView {
             // As many lines as the text needs: one for a short comment, two
             // folded, all of it expanded.
             let needed = rows::note_md_lines(&card.text, width);
-            let lines = if self.expanded_comments.contains(&card.key) {
+            // A suggested change opens in full: its diff is the point (T-224);
+            // "Show less" folds it like any other card.
+            // A resolved thread folds to one line (T-225).
+            let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
+            let expanded = self.expanded_comments.contains(&card.key)
+                != (card.text.contains("```suggestion") && !resolved);
+            let lines = if expanded {
                 needed.clamp(1, 40) as u8
+            } else if resolved {
+                1
             } else {
                 needed.clamp(1, 2) as u8
             };
@@ -1033,9 +1095,9 @@ impl AppView {
                 rows::Row::Comment {
                     hunk: i,
                     body: line,
-                    long: rows::note_overflows(&card.text, width),
+                    long: rows::note_overflows(&card.text, width) || resolved,
                     narrow: width < NOTE_NARROW,
-                    expanded: self.expanded_comments.contains(&card.key),
+                    expanded,
                     card,
                     lines,
                 },
@@ -1085,6 +1147,7 @@ impl AppView {
                 rows::Row::Composer {
                     hunk: i,
                     body: line,
+                    h: self.composer_height(),
                 },
             );
         }
@@ -1217,8 +1280,36 @@ impl AppView {
             selection: self
                 .visual
                 .filter(|_| cur.is_some())
-                .map(|a| (a, (self.hunk_cur, self.line_cur))),
-            composer: self.comment_field.as_ref(),
+                .map(|a| (a, (self.hunk_cur, self.line_cur)))
+                // The lines a comment on several lines covers stay marked
+                // while it is written (T-224).
+                .or_else(|| {
+                    let (s, i, line) = self.composer_at?;
+                    let from = self.composer_from?;
+                    (s == step).then_some(((i, from), (i, line)))
+                }),
+            search: self.search().filter(|s| !s.query.is_empty()).map(|s| {
+                let current = s.at.and_then(|i| self.search_hits().get(i).cloned());
+                diffview::SearchMark {
+                    query: &s.query,
+                    current: current.map(|h| (self.s.steps[h.step].hunks[h.hunk], h.line, h.range)),
+                }
+            }),
+            composer: self
+                .comment_field
+                .as_ref()
+                .map(|field| diffview::ComposerUi {
+                    field,
+                    suggest: self
+                        .suggesting
+                        .then_some(self.suggest_field.as_ref())
+                        .flatten()
+                        .map(|f| (f, self.suggest_label(), self.suggest_rows)),
+                    busy: self.suggest_busy,
+                    ai: self.agent_available(),
+                    two_rows: self.composer_two_rows(),
+                    pr: self.s.pr.is_some(),
+                }),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),
@@ -1247,6 +1338,7 @@ impl AppView {
             note_keys: diffview::NoteKeys {
                 hide: self.kl(KeyAction::NoteDismiss),
                 expand: self.kl(KeyAction::ToggleNoteText),
+                resolve: self.kl(KeyAction::ResolveThread),
             },
             row_keys: diffview::RowKeys {
                 approve: self.kl(KeyAction::Approve),
@@ -1767,23 +1859,41 @@ impl AppView {
                             )
                         },
                     )
-                    .when_some(self.bottom_pill(now), |d, pill| {
+                    .when_some(self.bottom_pill(now), |d, (pill, left)| {
                         d.child(
                             div()
                                 .absolute()
                                 .bottom(px(16.))
                                 .left_0()
                                 .w_full()
+                                // The pill stays inside the column, however
+                                // narrow the window (an error ran out of it).
+                                .px(px(16.))
                                 .flex()
-                                .justify_center()
+                                // The search bar sits left, where the key
+                                // bar is, clear of the Ask pill.
+                                .when(left, |d| d.justify_start())
+                                .when(!left, |d| d.justify_center())
                                 .child(pill),
                         )
                     }),
             )
     }
 
+    /// The pill and whether it sits on the left (the search bar).
+    pub(super) fn bottom_pill(&self, now: Instant) -> Option<(gpui::Div, bool)> {
+        if self.search().is_some_and(|s| s.typing) {
+            return self.search_bar().map(|b| (b, true));
+        }
+        let pill = self.center_pill(now);
+        match pill {
+            Some(p) => Some((p, false)),
+            None => self.search_bar().map(|b| (b, true)),
+        }
+    }
+
     /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
-    pub(super) fn bottom_pill(&self, now: Instant) -> Option<gpui::Div> {
+    fn center_pill(&self, now: Instant) -> Option<gpui::Div> {
         let t = &self.theme;
         let bar = || {
             components::glass_bar(t)
@@ -1831,30 +1941,81 @@ impl AppView {
             (left.as_secs_f32() / 0.15).min(1.)
         };
         (since < up).then(|| {
-            let toast = bar()
-                .relative()
-                .top(px(6. * (1. - enter)))
-                .opacity(enter * exit)
-                .max_w(px(720.))
-                .child(components::icon(icon, 15., color));
-            if !self.toast_error {
-                return toast.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(text.clone()),
-                );
-            }
-            // An error is shown whole: it wraps, scrolls past a few lines
-            // and can be copied (user, 2026-12-07).
-            toast.items_start().child(
-                div()
+            let shown = |d: gpui::Div| {
+                d.relative()
+                    .top(px(6. * (1. - enter)))
+                    .opacity(enter * exit)
+                    .max_w(px(720.))
+                    // It may shrink below its text's width: the text wraps.
                     .min_w_0()
-                    .flex_1()
-                    .child(self.error_details("toast-error", text)),
-            )
+            };
+            if !self.toast_error {
+                return shown(bar())
+                    .child(components::icon(icon, 15., color))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(text.clone()),
+                    );
+            }
+            // An error is a small card like the AI notes (user, 2026-12-13):
+            // what failed in a few words, the reason under it, and Copy. A
+            // long reason scrolls.
+            let (title, reason) = error_parts(text);
+            let copy = text.clone();
+            shown(components::glass_bar(t))
+                .max_w(px(560.))
+                .flex_col()
+                .items_start()
+                .gap(px(6.))
+                .px(px(14.))
+                .pt(px(10.))
+                .pb(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
+                .text_size(crate::components::fs(14.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .child(components::icon(icon, 14., color))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(t.colors.ink))
+                                .child(title.to_string()),
+                        ),
+                )
+                .when_some(reason, |card, reason| {
+                    card.child(
+                        div()
+                            .id("toast-error-text")
+                            .max_h(px(110.))
+                            .overflow_y_scroll()
+                            .min_w_0()
+                            .text_color(rgb(t.colors.muted))
+                            .child(reason.to_string()),
+                    )
+                })
+                .child(
+                    components::button(
+                        t,
+                        "toast-error-copy",
+                        components::ButtonKind::Card,
+                        None,
+                        "Copy error",
+                        None,
+                    )
+                    .h(px(24.))
+                    .on_click(move |_, w, cx| {
+                        crate::chrome::send(w, Box::new(super::CopyText(copy.clone())), cx)
+                    }),
+                )
         })
     }
 
@@ -1879,9 +2040,34 @@ impl AppView {
     }
 }
 
+/// An error toast's title and reason: "Could not comment: HTTP 422 …" is
+/// "Could not comment" over "HTTP 422 …".
+fn error_parts(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(": ") {
+        Some((title, reason)) if !reason.trim().is_empty() => (title.trim(), Some(reason.trim())),
+        _ => (text.trim(), None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::note_headline;
+    use super::{error_parts, note_headline};
+
+    #[test]
+    fn an_error_splits_into_what_failed_and_why() {
+        assert_eq!(
+            error_parts("Could not comment: HTTP 422: line must be part of the diff"),
+            (
+                "Could not comment",
+                Some("HTTP 422: line must be part of the diff")
+            )
+        );
+        assert_eq!(error_parts("Could not delete"), ("Could not delete", None));
+        assert_eq!(
+            error_parts("Could not delete: "),
+            ("Could not delete:", None)
+        );
+    }
 
     fn note(title: &str, text: &str) -> agent::Note {
         agent::Note {

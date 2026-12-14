@@ -588,11 +588,17 @@ pub fn is_network_error(err: &str) -> bool {
     .any(|p| e.contains(p))
 }
 
+/// Whether `err` means the GitHub CLI is not installed (or not found).
+pub fn gh_missing(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    (e.contains("no such file") || e.contains("not found")) && e.contains("gh")
+}
+
 /// Whether `err` means GitHub is not set up here (no `gh`, or not signed
 /// in): the Setup checklist fixes it, retrying does not.
 pub fn needs_setup(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
-    ((e.contains("no such file") || e.contains("not found")) && e.contains("gh"))
+    gh_missing(err)
         || e.contains("gh auth login")
         || e.contains("not logged")
         || e.contains("authentication")
@@ -603,7 +609,7 @@ pub fn needs_setup(err: &str) -> bool {
 /// not logged in, offline; anything else is its first line.
 pub fn friendly_error(err: &str) -> String {
     let e = err.to_ascii_lowercase();
-    if (e.contains("no such file") || e.contains("not found")) && e.contains("gh") {
+    if gh_missing(err) {
         format!(
             "The GitHub CLI (gh) is not installed: {}, then gh auth login",
             shell::platform::INSTALL_GH

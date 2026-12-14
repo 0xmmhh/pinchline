@@ -85,7 +85,7 @@ impl AppView {
             self.conversation_error = None;
             return;
         }
-        if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
+        if let Some(n) = std::env::var("PINCHLINE_MOCK_COMMENTS")
             .ok()
             .and_then(|n| n.parse().ok())
         {
@@ -100,10 +100,17 @@ impl AppView {
         }
         self.conversation_error = None;
         let fetch_pr = pr.clone();
+        let asked = Instant::now();
         let fetch = cx.background_executor().spawn(async move {
             let gh = GithubRest::new(SystemRunner);
             let me = if announce { my_login(&gh) } else { None };
-            gh.conversation(&fetch_pr).map(|e| (e, me))
+            // Resolved or not comes from GraphQL; without it the comments
+            // still show (T-225).
+            let threads = gh.review_threads(&fetch_pr).ok();
+            // A review you started on github.com and left unsent goes out
+            // with Finish review: say so there (user, 2026-12-13).
+            let unsent = gh.pending_review(&fetch_pr).ok().flatten();
+            gh.conversation(&fetch_pr).map(|e| (e, me, threads, unsent))
         });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
@@ -112,9 +119,35 @@ impl AppView {
                     return;
                 }
                 match result {
-                    Ok((entries, me)) => {
+                    Ok((mut entries, me, threads, unsent)) => {
+                        // GitHub's list leaves your unsent comments out:
+                        // the diff shows them, marked Pending (not cached).
+                        let unsent_entries = unsent
+                            .as_ref()
+                            .map(|u| u.entries.clone())
+                            .unwrap_or_default();
+                        view.unsent = unsent.map(|u| (pr.clone(), u.comments));
+                        if let Some(mut threads) = threads {
+                            if let Some((p, old)) = &view.threads
+                                && *p == pr
+                            {
+                                for (id, at) in &view.threads_changed {
+                                    if *at > asked
+                                        && let Some(t) = old.get(id)
+                                    {
+                                        threads.insert(*id, t.clone());
+                                    }
+                                }
+                            }
+                            view.threads = Some((pr.clone(), threads));
+                            view.frame_cards.borrow_mut().clear();
+                        }
                         let _ = JsonCache::new(JsonCache::default_dir())
                             .save(&git::conversation_key(&pr), &entries);
+                        if !unsent_entries.is_empty() {
+                            entries.extend(unsent_entries);
+                            entries.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                        }
                         let before = view
                             .conversation
                             .as_ref()
@@ -133,6 +166,126 @@ impl AppView {
             });
         })
         .detach();
+    }
+
+    /// The review thread that comment `id` starts, for the open PR.
+    pub(super) fn thread_of(&self, id: u64) -> Option<&git::ReviewThread> {
+        let (pr, threads) = self.threads.as_ref()?;
+        (self.s.pr.as_ref().map(|d| &d.pr) == Some(pr))
+            .then(|| threads.get(&id))
+            .flatten()
+    }
+
+    /// `⇧X`: the thread on the cursor line (Code) or the one picked with
+    /// `]t` (Conversation).
+    pub(super) fn resolve_key(&mut self, cx: &mut Context<Self>) {
+        let id = match self.nav.screen {
+            Screen::Workspace {
+                tab: Tab::Conversation,
+                ..
+            } => {
+                let places = self.thread_places();
+                // Nothing picked: the first thread in view, picked now so
+                // you see which one changed (user, 2026-12-13).
+                let pick = self.thread_sel.or_else(|| {
+                    let offset = usize::from(self.conversation_error.is_some());
+                    let top = self.conv_scroll.top_item().saturating_sub(offset);
+                    places
+                        .iter()
+                        .position(|(item, ..)| *item >= top)
+                        .or_else(|| places.len().checked_sub(1))
+                });
+                let Some(i) = pick else {
+                    return self.show_toast("No comment threads on this pull request".into(), cx);
+                };
+                self.thread_sel = Some(i);
+                places.get(i).and_then(|(_, id, _)| *id)
+            }
+            _ => match self.comment_at_cursor() {
+                Some((key, _)) if key.starts_with("draft") => {
+                    return self.show_toast(
+                        "A held comment is not on GitHub yet: it has no thread to resolve".into(),
+                        cx,
+                    );
+                }
+                Some((key, _)) => key.strip_prefix("gh").and_then(|id| id.parse().ok()),
+                None => {
+                    return self.show_toast("No comment thread on this line".into(), cx);
+                }
+            },
+        };
+        match id {
+            Some(id) => self.toggle_thread(id, cx),
+            None => self.show_toast("This thread is not on GitHub yet".into(), cx),
+        }
+    }
+
+    /// `⇧X` / "Resolve": resolve the thread that comment `id` starts, or
+    /// open it again (T-225). Shown at once; put back if GitHub says no.
+    pub(super) fn toggle_thread(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(t) = self.thread_of(id).cloned() else {
+            return self.show_toast("This comment's thread is not loaded yet".into(), cx);
+        };
+        let resolve = !t.resolved;
+        if !(if resolve {
+            t.can_resolve
+        } else {
+            t.can_unresolve
+        }) {
+            return self.show_toast(
+                "Only the author and people who can write to the repository resolve threads".into(),
+                cx,
+            );
+        }
+        let me = self.viewer.clone();
+        let set = move |view: &mut Self, resolved: bool, by: Option<String>| {
+            if let Some((_, threads)) = view.threads.as_mut()
+                && let Some(t) = threads.get_mut(&id)
+            {
+                t.resolved = resolved;
+                t.resolved_by = by;
+                t.can_resolve = !resolved;
+                t.can_unresolve = resolved;
+            }
+            view.frame_cards.borrow_mut().clear();
+        };
+        set(self, resolve, if resolve { me } else { None });
+        self.threads_changed.insert(id, Instant::now());
+        let node = t.id.clone();
+        // Dev: `PINCHLINE_THREADS_DRY=1` changes it here only, GitHub is not
+        // asked (to try the key on a real PR without resolving anything).
+        let dry = std::env::var_os("PINCHLINE_THREADS_DRY").is_some();
+        let job = cx.background_executor().spawn(async move {
+            if dry {
+                return Ok(resolve);
+            }
+            GithubRest::new(SystemRunner).set_thread_resolved(&node, resolve)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(now) => {
+                        if now != resolve {
+                            set(view, t.resolved, t.resolved_by.clone());
+                        }
+                        let msg = if now {
+                            "Resolved on GitHub"
+                        } else {
+                            "Reopened on GitHub"
+                        };
+                        view.show_toast(msg.into(), cx);
+                    }
+                    Err(e) => {
+                        set(view, t.resolved, t.resolved_by.clone());
+                        view.show_toast(format!("Could not change the thread: {e}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Post the composer's text as a PR comment (the user pressed ⌘↵), then
@@ -285,9 +438,60 @@ impl AppView {
             f.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if self.comment_field.is_none() {
-            self.comment_field = Some(cx.new(|cx| {
+            let field = cx.new(|cx| {
                 TextareaState::new(window, cx).placeholder("Leave a comment on this line")
-            }));
+            });
+            // The composer grows with its text, for a suggestion's code (T-224).
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let rows = this.composer_rows(f.read(cx).value().as_ref());
+                    if rows != this.composer_lines.max(3) {
+                        this.composer_lines = rows;
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            self.comment_field = Some(field);
+        }
+        if self.suggest_field.is_none() {
+            let field =
+                cx.new(|cx| TextareaState::new(window, cx).placeholder("The code you suggest"));
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let rows = this.code_rows(f.read(cx).value().as_ref());
+                    if rows != this.suggest_rows {
+                        this.suggest_rows = rows;
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            self.suggest_field = Some(field);
+        }
+        // With a suggestion the comment is the optional reason for it.
+        if let Some(c) = self.comment_field.clone()
+            && self.comment_hint_suggest != self.suggesting
+        {
+            self.comment_hint_suggest = self.suggesting;
+            let hint = if self.suggesting {
+                "Why this change? (optional)"
+            } else {
+                "Leave a comment on this line"
+            };
+            c.update(cx, |r, cx| r.set_placeholder(hint, window, cx));
+        }
+        if let Some(f) = self.suggest_field.clone()
+            && let Some(code) = self.fill_suggest.take()
+        {
+            f.update(cx, |r, cx| r.set_value(code, window, cx));
+        }
+        if let Some(c) = self.comment_field.clone()
+            && let Some(text) = self.fill_comment.take()
+        {
+            // The text replaces the field's: a clear asked for with it is done.
+            self.clear_comment = false;
+            c.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if let Some(reply) = self.reply.clone()
             && std::mem::take(&mut self.clear_reply)
@@ -303,6 +507,16 @@ impl AppView {
             && std::mem::take(&mut self.clear_verdict)
         {
             v.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        // Typed by a PINCHLINE_SCRIPT step (dev); `set_value` sends no Change
+        // event, so the queue filter is applied here.
+        if let Some(text) = self.script_type.take()
+            && let Some(f) = self.composing.and_then(|f| self.field(f).cloned())
+        {
+            if self.composing == Some(Field::Filter) {
+                self.queue.set_filter(&text);
+            }
+            f.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         match self.focus_field.take() {
             Some(Some(f)) => {
@@ -564,6 +778,15 @@ impl AppView {
                 } else {
                     t.colors.note_fg
                 };
+                // Its state on GitHub (T-225), by the id of its first comment.
+                let root = entries.first().and_then(|e| match &e.kind {
+                    git::EntryKind::Inline { id, .. } => *id,
+                    _ => None,
+                });
+                let thread = root.and_then(|id| self.thread_of(id));
+                // A resolved thread folds to its head, unless picked with `]t`.
+                let resolved = thread.is_some_and(|t| t.resolved);
+                let folded = resolved && !selected;
                 row().child(marker(dot(Icon::MessageSquare, color))).child(
                     bubble()
                         .border_l_2()
@@ -588,7 +811,35 @@ impl AppView {
                                 .when(line.is_none(), |d| {
                                     d.child(components::badge(t, "Outdated"))
                                 })
+                                .when(resolved, |d| {
+                                    d.child(
+                                        components::badge(t, "Resolved")
+                                            .bg(rgba(components::with_alpha(
+                                                t.colors.success,
+                                                0x26,
+                                            )))
+                                            .text_color(rgb(t.colors.success)),
+                                    )
+                                })
                                 .child(div().flex_1())
+                                .children(
+                                    root.zip(thread)
+                                        .filter(|(_, th)| {
+                                            if th.resolved {
+                                                th.can_unresolve
+                                            } else {
+                                                th.can_resolve
+                                            }
+                                        })
+                                        .map(|(id, th)| {
+                                            self.act_btn(
+                                                ("thread-resolve", id as usize),
+                                                &self.kl(KeyAction::ResolveThread),
+                                                if th.resolved { "Reopen" } else { "Resolve" },
+                                                move || Box::new(ToggleThread(id)),
+                                            )
+                                        }),
+                                )
                                 .child(
                                     div()
                                         .text_size(crate::components::fs(13.))
@@ -603,44 +854,70 @@ impl AppView {
                         // diff is (as GitHub shows it); without it (an older
                         // cache) the lines from the PR's head, the commented
                         // one marked (T-116).
+                        .when(folded, |d| {
+                            d.child(
+                                div()
+                                    .px(px(14.))
+                                    .py(px(8.))
+                                    .text_size(crate::components::fs(13.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child({
+                                        let open = self.kl(KeyAction::NextThread);
+                                        match thread.and_then(|t| t.resolved_by.as_deref()) {
+                                            Some(by) => {
+                                                format!("Resolved by {by}. {open} opens it")
+                                            }
+                                            None => format!("Resolved. {open} opens it"),
+                                        }
+                                    }),
+                            )
+                        })
                         .children(
-                            entries
-                                .first()
+                            (!folded)
+                                .then_some(())
+                                .and_then(|()| entries.first())
                                 .and_then(|e| match &e.kind {
                                     git::EntryKind::Inline {
                                         diff_hunk: Some(h), ..
                                     } => self.thread_hunk(path, h),
                                     _ => None,
                                 })
-                                .or_else(|| line.and_then(|l| self.thread_snippet(path, l))),
+                                .or_else(|| line.and_then(|l| self.thread_snippet(path, l)))
+                                .filter(|_| !folded),
                         )
-                        .children(entries.iter().enumerate().map(|(i, e)| {
-                            div()
-                                .px(px(14.))
-                                .py(px(10.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .when(i > 0, |d| {
-                                    d.pl(px(24.))
-                                        .bg(rgba(components::with_alpha(color, 0x0d)))
-                                        .border_t_1()
-                                        .border_color(rgba(t.colors.hairline_strong))
-                                })
-                                .child(
+                        .children(
+                            entries
+                                .iter()
+                                .filter(|_| !folded)
+                                .enumerate()
+                                .map(|(i, e)| {
                                     div()
+                                        .px(px(14.))
+                                        .py(px(10.))
                                         .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .text_size(crate::components::fs(14.))
-                                        .child(self.user_avatar(&e.author, 20.))
-                                        .child(name(&e.author))
-                                        .child(when(e))
-                                        .child(div().flex_1())
-                                        .children(self.delete_control(e)),
-                                )
-                                .child(body(e))
-                        })),
+                                        .flex_col()
+                                        .gap(px(6.))
+                                        .when(i > 0, |d| {
+                                            d.pl(px(24.))
+                                                .bg(rgba(components::with_alpha(color, 0x0d)))
+                                                .border_t_1()
+                                                .border_color(rgba(t.colors.hairline_strong))
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .text_size(crate::components::fs(14.))
+                                                .child(self.user_avatar(&e.author, 20.))
+                                                .child(name(&e.author))
+                                                .child(when(e))
+                                                .child(div().flex_1())
+                                                .children(self.delete_control(e)),
+                                        )
+                                        .child(body(e))
+                                }),
+                        ),
                 )
             }
         }
@@ -705,16 +982,17 @@ impl AppView {
                     } else {
                         syntax(i, l)
                     };
-                    let highlights: Vec<_> = rows::runs(&text, &spans, &[], None)
-                        .into_iter()
-                        .map(|r| {
-                            let style = gpui::HighlightStyle {
-                                color: r.role.map(|role| rgb(t.syntax(role)).into()),
-                                ..Default::default()
-                            };
-                            (r.range, style)
-                        })
-                        .collect();
+                    let highlights: Vec<_> =
+                        rows::runs(&text, &spans, &[], None, &rows::Found::default())
+                            .into_iter()
+                            .map(|r| {
+                                let style = gpui::HighlightStyle {
+                                    color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                                    ..Default::default()
+                                };
+                                (r.range, style)
+                            })
+                            .collect();
                     let (bg, rail) = match l.sign {
                         '+' => (Some(t.diff.add_bg), t.diff.add_rail),
                         '-' => (Some(t.diff.del_bg), t.diff.del_rail),

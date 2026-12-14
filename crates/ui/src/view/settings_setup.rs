@@ -173,7 +173,7 @@ impl AppView {
             let _ = this.update(cx, |view, cx| match res {
                 Ok(_) => crate::setup::mark_agent_tested(),
                 Err(e) => {
-                    eprintln!("review: the agent did not start: {e}");
+                    eprintln!("pinchline: the agent did not start: {e}");
                     let st = view.setup.get_or_insert_with(Default::default);
                     st.check = Some(check);
                     st.test = crate::setup::Test::Failed(e);
@@ -206,10 +206,10 @@ impl AppView {
                 }
                 // Everything is installed: on the first launch with this
                 // agent, also check that it starts (T-189). A dev override
-                // (`REVIEW_AGENT_CMD`, e.g. `false` in shot.sh) skips it.
+                // (`PINCHLINE_AGENT_CMD`, e.g. `false` in shot.sh) skips it.
                 if auto
                     && check.all_good()
-                    && std::env::var_os("REVIEW_AGENT_CMD").is_none()
+                    && std::env::var_os("PINCHLINE_AGENT_CMD").is_none()
                     && !crate::setup::agent_tested()
                 {
                     view.launch_agent_test(check.clone(), cx);
@@ -324,6 +324,7 @@ impl AppView {
             Field::Reply => self.reply.as_ref(),
             Field::Verdict => self.verdict_text.as_ref(),
             Field::Comment => self.comment_field.as_ref(),
+            Field::Suggest => self.suggest_field.as_ref(),
             Field::Ask => self.ask_field.as_ref(),
             Field::Agent => self.agent_field.as_ref(),
             Field::Description => self.desc_field.as_ref(),

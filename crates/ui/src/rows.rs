@@ -11,10 +11,40 @@ use std::ops::Range;
 pub const HEADER_H: f32 = 40.;
 pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
-/// The inline comment composer under a line (C.5, v1-05).
+/// The inline comment composer under a line (C.5, v1-05), with three rows
+/// of text.
 pub const COMPOSER_H: f32 = 150.;
-/// An agent note card under its line (C.4, v1-06).
-pub const NOTE_H: f32 = 140.;
+
+/// A suggested change in a comment: its label row and each code line.
+pub const SUGGESTION_HEAD_H: f32 = 28.;
+pub const SUGGESTION_LINE_H: f32 = 20.;
+
+/// The composer with `rows` rows of comment text (fewer than three count
+/// as three).
+pub fn composer_h(rows: u8) -> f32 {
+    COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
+}
+
+/// The composer's suggested-change box with `code` rows of code: its label
+/// row, the field (padding 16) and the hint under it, with their gaps and
+/// the gap above; less the comment row it saves (the comment, only a reason
+/// then, gets two rows instead of three).
+pub fn suggest_box_h(code: u8) -> f32 {
+    SUGGEST_LABEL_H + 6. + suggest_code_h(code) + 6. + SUGGEST_HINT_H + 8. - LINE_H
+}
+pub const SUGGEST_HINT_H: f32 = 18.;
+pub const SUGGEST_LABEL_H: f32 = 24.;
+pub fn suggest_code_h(code: u8) -> f32 {
+    f32::from(code.max(1)) * LINE_H + 16.
+}
+/// A second row for the composer's buttons when one row is too narrow.
+pub const COMPOSER_BUTTONS_H: f32 = 28. + 8.;
+/// A note or comment card without its text: the space around it (10 px a
+/// side), its padding (11 above, 14 below), header and button rows (24 px
+/// each), the gaps between the rows (6 px each) and the border.
+const CARD_CHROME: f32 = 20. + 11. + 14. + 24. + 24. + 6. + 6. + 2.;
+/// An agent note card under its line (C.4, v1-06), two lines of text.
+pub const NOTE_H: f32 = CARD_CHROME + 2. * NOTE_LINE_H;
 /// Width of a character of a note's 15 px text, px, ×100. Measured from the
 /// real font by the view (`set_body_em`); until then the monospace guess.
 static BODY_EM_X100: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(850);
@@ -40,12 +70,15 @@ const BODY_SLACK: f32 = 1.04;
 /// One text line of a note card.
 pub const NOTE_LINE_H: f32 = 21.;
 
-/// A comment card: its header row (name, when, Hide, Show more) and the
-/// `lines` lines of text it shows, nothing else (user, 2026-12-07: the note
-/// layout left empty space between the text and its buttons).
+/// A comment card: drawn like a note, but a one-line comment keeps one
+/// line (user, 2026-12-07: no empty line between the text and its buttons).
 pub fn comment_height(lines: u8) -> f32 {
-    // Outer 12 + inner 16 padding, the 24 px header, a 4 px gap, borders.
-    12. + 16. + 24. + 4. + 2. + NOTE_LINE_H * f32::from(lines.max(1))
+    card_height(lines.max(1))
+}
+
+/// A note or comment card showing exactly `lines` lines of text.
+pub fn card_height(lines: u8) -> f32 {
+    CARD_CHROME + NOTE_LINE_H * f32::from(lines)
 }
 
 /// A note card showing `lines` lines of its text (`NOTE_H` holds two).
@@ -106,6 +139,9 @@ fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
                 _ => wrap(&plain(runs), room, 9.5) * 21. + 6.,
             },
             Block::Code(code) => wrap(code.trim_end(), room - 30., 8.5) * 20. + 22.,
+            Block::Suggestion { old, new } => {
+                SUGGESTION_HEAD_H + (old.len() + new.len()) as f32 * SUGGESTION_LINE_H + 2.
+            }
             Block::Rule => 9.,
             Block::Table { rows, .. } => (rows.len() + 1) as f32 * 36. + 2.,
         };
@@ -183,8 +219,8 @@ pub enum Row {
         /// Text rows the longer side wraps to (T-117; 1 = one line).
         wrap: u8,
     },
-    /// The open comment composer, under hunk line `body`.
-    Composer { hunk: usize, body: usize },
+    /// The open comment composer, under hunk line `body`, `h` px tall.
+    Composer { hunk: usize, body: usize, h: f32 },
     /// The agent's note `idx` (into `Session::notes`), under its line.
     Note {
         hunk: usize,
@@ -233,6 +269,16 @@ pub struct CommentCard {
     /// The comment, then its replies, as markdown.
     pub text: String,
     pub replies: usize,
+    /// The review thread's state on GitHub, when known (T-225).
+    pub thread: Option<ThreadMark>,
+}
+
+/// Whether a comment's thread is resolved, and whether you may change that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadMark {
+    pub resolved: bool,
+    pub by: Option<String>,
+    pub can_toggle: bool,
 }
 
 /// A revealed context line above or below its hunk, ranked from the outer
@@ -273,7 +319,7 @@ impl Row {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
             Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
-            Row::Composer { .. } => COMPOSER_H,
+            Row::Composer { h, .. } => *h,
             Row::Note { lines, .. } => note_height(*lines),
             Row::Comment { lines, .. } => comment_height(*lines),
         }
@@ -756,13 +802,23 @@ pub fn visible_lines(
 }
 
 /// One styled run of a line: syntax role, whether it is a changed token,
-/// and whether the block cursor sits on it.
+/// whether the block cursor sits on it and whether it matches the search
+/// (and is the match the cursor is on).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub range: Range<usize>,
     pub role: Option<SyntaxRole>,
     pub changed: bool,
     pub cursor: bool,
+    pub found: bool,
+    pub current: bool,
+}
+
+/// Search matches to mark in a line: all of them and the current one.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    pub all: Vec<Range<usize>>,
+    pub current: Option<Range<usize>>,
 }
 
 /// Split `text` into runs at every syntax, changed-token and cursor
@@ -772,6 +828,7 @@ pub fn runs(
     syntax: &[(Range<usize>, SyntaxRole)],
     changed: &[Range<usize>],
     block: Option<Range<usize>>,
+    found: &Found,
 ) -> Vec<Run> {
     let ok = |r: &Range<usize>| {
         r.start < r.end
@@ -792,6 +849,11 @@ pub fn runs(
     if let Some(r) = &block {
         cuts.extend([r.start, r.end]);
     }
+    let all: Vec<_> = found.all.iter().filter(|r| ok(r)).collect();
+    for r in &all {
+        cuts.extend([r.start, r.end]);
+    }
+    let current = found.current.clone().filter(|r| ok(r));
     cuts.sort_unstable();
     cuts.dedup();
     cuts.windows(2)
@@ -805,9 +867,11 @@ pub fn runs(
                     .map(|(_, role)| *role),
                 changed: changed.iter().any(|r| r.contains(&at)),
                 cursor: block.as_ref().is_some_and(|r| r.contains(&at)),
+                found: all.iter().any(|r| r.contains(&at)),
+                current: current.as_ref().is_some_and(|r| r.contains(&at)),
             }
         })
-        .filter(|r| r.role.is_some() || r.changed || r.cursor)
+        .filter(|r| r.role.is_some() || r.changed || r.cursor || r.found)
         .collect()
 }
 
@@ -1010,12 +1074,15 @@ mod tests {
             role,
             changed,
             cursor,
+            found: false,
+            current: false,
         };
         let r = runs(
             "let x = 1;",
             &[(0..3, SyntaxRole::Keyword), (8..9, SyntaxRole::Number)],
             std::slice::from_ref(&(4..9)),
             Some(0..1),
+            &Found::default(),
         );
         assert_eq!(
             r,
@@ -1028,7 +1095,30 @@ mod tests {
         );
         // Out of range and mid-character ranges are ignored.
         let none: &[(Range<usize>, SyntaxRole)] = &[(0..1, SyntaxRole::Keyword)];
-        assert_eq!(runs("é", none, std::slice::from_ref(&(0..9)), None), vec![]);
+        assert_eq!(
+            runs(
+                "é",
+                none,
+                std::slice::from_ref(&(0..9)),
+                None,
+                &Found::default()
+            ),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn search_matches_split_runs_and_mark_the_current_one() {
+        let found = Found {
+            all: vec![0..2, 6..8],
+            current: Some(6..8),
+        };
+        let r = runs("ab cd ab", &[], &[], None, &found);
+        let marks: Vec<_> = r
+            .iter()
+            .map(|r| (r.range.clone(), r.found, r.current))
+            .collect();
+        assert_eq!(marks, vec![(0..2, true, false), (6..8, true, true)]);
     }
 
     #[test]
@@ -1094,6 +1184,7 @@ mod tests {
                 when: String::new(),
                 text: "nit".into(),
                 replies: 0,
+                thread: None,
             },
             lines: 2,
             long: false,
@@ -1101,7 +1192,16 @@ mod tests {
             expanded: false,
         };
         insert_under(&mut cards, 0, 1, draft(1));
-        insert_under(&mut cards, 0, 1, Row::Composer { hunk: 0, body: 1 });
+        insert_under(
+            &mut cards,
+            0,
+            1,
+            Row::Composer {
+                hunk: 0,
+                body: 1,
+                h: COMPOSER_H,
+            },
+        );
         insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
         assert_eq!(kinds(&cards[0]), ["10", "11", "draft1", "composer", "12"]);
         // The cursor below them moves down by their heights.
@@ -1154,7 +1254,14 @@ mod tests {
     #[test]
     fn window_with_mixed_heights() {
         let mut rows = plain_rows(3);
-        rows.insert(1, Row::Composer { hunk: 0, body: 0 });
+        rows.insert(
+            1,
+            Row::Composer {
+                hunk: 0,
+                body: 0,
+                h: COMPOSER_H,
+            },
+        );
         // 0..20 line, 20..170 composer, 170..190, 190..210.
         assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
     }
@@ -1197,6 +1304,7 @@ mod tests {
                 when: String::new(),
                 text: String::new(),
                 replies: 0,
+                thread: None,
             },
             lines: 2,
             long: false,

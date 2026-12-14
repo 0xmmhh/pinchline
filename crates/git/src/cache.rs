@@ -2,7 +2,7 @@
 //! fresh" refresh contract (DECISIONS: shown instantly on the next start,
 //! refreshed in the background).
 //!
-//! Files live in `~/Library/Application Support/review/cache/` by default.
+//! Files live in `~/Library/Application Support/pinchline/cache/` by default.
 //! Each is an envelope `{ "v": CACHE_VERSION, "saved_at": unix_secs, "value": … }`;
 //! a missing, corrupt or old-version file reads as "no cache".
 
@@ -42,13 +42,13 @@ impl JsonCache {
         Self { dir: dir.into() }
     }
 
-    /// `$REVIEW_CACHE_DIR`, else the app folder's `cache` (`$REVIEW_HOME`,
+    /// `$PINCHLINE_CACHE_DIR`, else the app folder's `cache` (`$PINCHLINE_HOME`,
     /// else `shell::platform::data_dir`), like every other file the app keeps.
     pub fn default_dir() -> PathBuf {
-        if let Ok(dir) = std::env::var("REVIEW_CACHE_DIR") {
+        if let Ok(dir) = std::env::var("PINCHLINE_CACHE_DIR") {
             return PathBuf::from(dir);
         }
-        std::env::var_os("REVIEW_HOME")
+        std::env::var_os("PINCHLINE_HOME")
             .map(PathBuf::from)
             .or_else(shell::platform::data_dir)
             .unwrap_or_else(|| PathBuf::from("."))

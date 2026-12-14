@@ -198,6 +198,16 @@ impl AppView {
                     ));
                     runs.extend(r.iter().cloned());
                 }
+                Block::Suggestion { new, .. } => {
+                    runs.push(plain("Suggested change: ".into()));
+                    runs.push(Run {
+                        text: new.first().map_or("delete the lines", |l| l.trim()).into(),
+                        style: Style {
+                            code: true,
+                            ..Style::default()
+                        },
+                    });
+                }
                 Block::Code(code) => runs.push(Run {
                     text: code.split_whitespace().collect::<Vec<_>>().join(" "),
                     style: Style {
@@ -221,6 +231,72 @@ impl AppView {
         }
         self.render_markdown_with(&[Block::Paragraph(runs)], ink, |_| 1.)
             .into_any_element()
+    }
+
+    /// A suggested change (T-224): the lines it replaces in the diff's red,
+    /// the lines it puts there in green, under a small label.
+    pub(super) fn suggestion_block(&self, old: &[String], new: &[String]) -> gpui::Div {
+        let t = &self.theme;
+        let row = |marker: &'static str, text: &str, bg: u32, rail: u32| {
+            div()
+                .flex()
+                .h(px(rows::SUGGESTION_LINE_H))
+                .items_center()
+                .bg(rgb(bg))
+                .child(div().w(px(3.)).h_full().flex_none().bg(rgb(rail)))
+                .child(
+                    div()
+                        .w(px(22.))
+                        .flex_none()
+                        .text_center()
+                        .text_color(rgb(t.diff.faint))
+                        .child(marker),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(text.to_string()),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(crate::settings::rr(10.)))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgba(t.colors.hairline_strong))
+            .child(
+                div()
+                    .h(px(rows::SUGGESTION_HEAD_H))
+                    .flex()
+                    .items_center()
+                    .px(px(12.))
+                    .bg(rgba(t.colors.glass_subtle))
+                    .text_size(crate::components::fs(13.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(if new.is_empty() {
+                        "Suggested change: delete these lines"
+                    } else {
+                        "Suggested change"
+                    }),
+            )
+            .child(
+                div()
+                    .font_family(diffview::mono())
+                    .text_size(diffview::code_px())
+                    .text_color(rgb(t.diff.text))
+                    .children(
+                        old.iter()
+                            .map(|l| row("−", l, t.diff.del_bg, t.diff.del_rail)),
+                    )
+                    .children(
+                        new.iter()
+                            .map(|l| row("+", l, t.diff.add_bg, t.diff.add_rail)),
+                    ),
+            )
     }
 
     pub(super) fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
@@ -356,6 +432,7 @@ impl AppView {
                                 .child(styled(&runs, body.0, body.1)),
                         )
                 }
+                Block::Suggestion { old, new } => self.suggestion_block(old, new),
                 Block::Code(code) => div()
                     .rounded(px(crate::settings::rr(10.)))
                     .bg(rgba(t.colors.glass_subtle))

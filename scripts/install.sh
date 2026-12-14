@@ -1,34 +1,34 @@
 #!/bin/sh
-# Review installer for macOS (T-170, T-184).
-#   curl -fsSL https://github.com/0xmmhh/review-tool/releases/latest/download/install.sh | sh
+# Pinchline installer for macOS (T-170, T-184).
+#   curl -fsSL https://github.com/0xmmhh/pinchline/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --yes        (no questions)
 #
 # Checks for git and the GitHub CLI (gh) first. If one is missing it finds a
 # package manager, shows the exact command it would run and asks before running
-# it. Then it downloads Review, checks it against SHA256SUMS and puts
-# Review.app in ~/Applications and a `review` command in ~/.local/bin.
+# it. Then it downloads Pinchline, checks it against SHA256SUMS and puts
+# Pinchline.app in ~/Applications and a `pinchline` command in ~/.local/bin.
 # Nothing on your computer changes before you answer "y".
 #
 # Flags:  -y, --yes   answer yes to every question
 #         --no-deps   skip the git / gh check
 #         -h, --help  this text
-# Environment, for tests and forks: REVIEW_YES=1, REVIEW_REPO, REVIEW_VERSION,
-# REVIEW_BASE_URL, REVIEW_APPS_DIR, REVIEW_BIN_DIR, NO_COLOR.
+# Environment, for tests and forks: PINCHLINE_YES=1, PINCHLINE_REPO, PINCHLINE_VERSION,
+# PINCHLINE_BASE_URL, PINCHLINE_APPS_DIR, PINCHLINE_BIN_DIR, NO_COLOR.
 # scripts/install-demo.sh plays this very script against a pretend system.
 set -eu
 
-REPO=${REVIEW_REPO:-0xmmhh/review-tool}
+REPO=${PINCHLINE_REPO:-0xmmhh/pinchline}
 # The release workflow writes the tag here, since /latest skips prereleases.
-VERSION=${REVIEW_VERSION:-latest}
+VERSION=${PINCHLINE_VERSION:-latest}
 case "$VERSION" in
     latest) RELEASE=latest/download ;;
     *) RELEASE=download/$VERSION ;;
 esac
-BASE=${REVIEW_BASE_URL:-https://github.com/$REPO/releases/$RELEASE}
-APPS=${REVIEW_APPS_DIR:-$HOME/Applications}
-BIN=${REVIEW_BIN_DIR:-$HOME/.local/bin}
+BASE=${PINCHLINE_BASE_URL:-https://github.com/$REPO/releases/$RELEASE}
+APPS=${PINCHLINE_APPS_DIR:-$HOME/Applications}
+BIN=${PINCHLINE_BIN_DIR:-$HOME/.local/bin}
 
-ASSUME_YES=${REVIEW_YES:-0}
+ASSUME_YES=${PINCHLINE_YES:-0}
 SKIP_DEPS=0
 INTERACTIVE=0
 CHOICE=""
@@ -67,11 +67,13 @@ sys_sha256() { shasum -a 256 "$1" | awk '{ print $1 }'; }
 sys_unzip() { ditto -x -k "$1" "$2"; }
 # sys_install_app EXTRACTED_DIR
 sys_install_app() {
-    xattr -dr com.apple.quarantine "$1/Review.app" 2>/dev/null || true
+    xattr -dr com.apple.quarantine "$1/Pinchline.app" 2>/dev/null || true
     mkdir -p "$APPS" "$BIN"
+    rm -rf "$APPS/Pinchline.app"
+    mv "$1/Pinchline.app" "$APPS/Pinchline.app"
+    # The app was called Review before: take the old copy away.
     rm -rf "$APPS/Review.app"
-    mv "$1/Review.app" "$APPS/Review.app"
-    ln -sf "$APPS/Review.app/Contents/MacOS/review" "$BIN/review"
+    ln -sf "$APPS/Pinchline.app/Contents/MacOS/pinchline" "$BIN/pinchline"
 }
 sys_sleep() { sleep "$1"; }
 # Is there a terminal to ask on? (also when the script itself is piped in)
@@ -118,7 +120,7 @@ banner() {
     while [ "$i" -lt 50 ]; do line="$line$BOX_H"; i=$((i + 1)); done
     blank
     printf '  %s%s%s%s%s\n' "$DIM" "$BOX_TL" "$line" "$BOX_TR" "$RST"
-    boxrow "Review" "$BOLD"
+    boxrow "Pinchline" "$BOLD"
     boxrow "Review GitHub pull requests with the keyboard"
     printf '  %s%s%s%s%s\n' "$DIM" "$BOX_BL" "$line" "$BOX_BR" "$RST"
 }
@@ -211,7 +213,7 @@ pause() {
 
 usage() {
     cat <<'EOF'
-Review installer for macOS.
+Pinchline installer for macOS.
 
   curl -fsSL <release>/install.sh | sh
   curl -fsSL <release>/install.sh | sh -s -- --yes
@@ -240,7 +242,7 @@ report_deps() {
     if sys_has gh; then
         ok "gh   $(sys_ver gh)"
     else
-        bad "gh   not found   ${DIM}the GitHub CLI: Review reads GitHub through it${RST}"
+        bad "gh   not found   ${DIM}the GitHub CLI: Pinchline reads GitHub through it${RST}"
     fi
 }
 
@@ -288,7 +290,7 @@ wait_for_clt() {
 }
 
 step_deps() {
-    section "Checking what Review needs"
+    section "Checking what Pinchline needs"
     need_git=0
     need_gh=0
     git_ready || need_git=1
@@ -390,7 +392,7 @@ finish_deps() {
     fi
     if ! git_ready || ! sys_has gh; then
         blank
-        warn "Without gh, Review works for local repositories but not for GitHub"
+        warn "Without gh, Pinchline works for local repositories but not for GitHub"
         say "  pull requests (https://cli.github.com). Everything needs git."
     fi
 }
@@ -428,9 +430,9 @@ step_login() {
     fi
     section "GitHub sign-in"
     warn "gh is not signed in to github.com."
-    say "Review reads your pull requests through gh, so it needs you signed in."
+    say "Pinchline reads your pull requests through gh, so it needs you signed in."
     show_cmd "gh auth login"
-    note "It asks a few questions and opens your browser. Review never sees the token."
+    note "It asks a few questions and opens your browser. Pinchline never sees the token."
     if ask "Sign in now?" y; then
         if sys_run_tty "gh auth login"; then
             ok "Signed in"
@@ -438,16 +440,16 @@ step_login() {
             warn "Sign-in did not finish. Run  gh auth login  when you are ready."
         fi
     else
-        say "Later: run  gh auth login  (Review also reminds you on its first start)."
+        say "Later: run  gh auth login  (Pinchline also reminds you on its first start)."
     fi
 }
 
 step_install() {
-    ZIP="Review-$ARCH.zip"
+    ZIP="Pinchline-$ARCH.zip"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
 
-    section "Installing Review $VERSION"
+    section "Installing Pinchline $VERSION"
     note "From $BASE"
     sys_fetch "$BASE/$ZIP" "$tmp/$ZIP" ||
         fail "Could not download $ZIP." \
@@ -466,20 +468,20 @@ step_install() {
     ok "Checksum matches SHA256SUMS ${DIM}($(printf '%s' "$have" | cut -c1-12)...)${RST}"
 
     sys_unzip "$tmp/$ZIP" "$tmp/out"
-    [ -d "$tmp/out/Review.app" ] || fail "The archive has no Review.app." "Nothing was installed."
+    [ -d "$tmp/out/Pinchline.app" ] || fail "The archive has no Pinchline.app." "Nothing was installed."
     sys_install_app "$tmp/out"
-    ok "Installed $APPS/Review.app"
-    ok "Linked   $BIN/review"
+    ok "Installed $APPS/Pinchline.app"
+    ok "Linked   $BIN/pinchline"
 }
 
 finish() {
     section "Done"
-    say "Open Review:   ${BOLD}open \"$APPS/Review.app\"${RST}"
+    say "Open Pinchline:   ${BOLD}open \"$APPS/Pinchline.app\"${RST}"
     case ":$PATH:" in
-        *":$BIN:"*) say "Or in a terminal: ${BOLD}review${RST}" ;;
-        *) say "To use the  review  command, add $BIN to your PATH." ;;
+        *":$BIN:"*) say "Or in a terminal: ${BOLD}pinchline${RST}" ;;
+        *) say "To use the  pinchline  command, add $BIN to your PATH." ;;
     esac
-    say "On its first start Review checks GitHub sign-in and your AI agent (optional)."
+    say "On its first start Pinchline checks GitHub sign-in and your AI agent (optional)."
     blank
 }
 
@@ -523,4 +525,4 @@ main() {
     finish
 }
 
-[ "${REVIEW_LIB:-}" = 1 ] || main "$@"
+[ "${PINCHLINE_LIB:-}" = 1 ] || main "$@"

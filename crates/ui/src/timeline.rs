@@ -1,7 +1,7 @@
 //! The Comments tab as a timeline (T-115): PR comments and reviews in
 //! order, a review's inline comments gathered into one thread per line, and
 //! a generated conversation for trying the tab with many comments
-//! (`REVIEW_MOCK_COMMENTS=N`, never sent anywhere).
+//! (`PINCHLINE_MOCK_COMMENTS=N`, never sent anywhere).
 
 use git::{Entry, EntryKind};
 
@@ -23,8 +23,16 @@ pub enum Item<'a> {
 /// `entries` (oldest first) as timeline items: inline comments on the
 /// same `path:line` join the thread their first comment opened.
 pub fn timeline(entries: &[Entry]) -> Vec<Item<'_>> {
+    timeline_where(entries, false)
+}
+
+/// [`timeline`], with your unsent comments too when `unsent` (the diff
+/// shows them, held for your review like drafts).
+pub fn timeline_where(entries: &[Entry], unsent: bool) -> Vec<Item<'_>> {
     let mut items: Vec<Item> = Vec::new();
-    for e in entries {
+    // The conversation is what others see: your unsent comments only
+    // show in the diff.
+    for e in entries.iter().filter(|e| unsent || !e.unsent) {
         match &e.kind {
             EntryKind::Comment => items.push(Item::Comment(e)),
             EntryKind::Review { .. } => items.push(Item::Review(e)),
@@ -157,6 +165,7 @@ pub fn mock(n: usize) -> Vec<Entry> {
                     id: None,
                     reply_to: None,
                     side: Some("RIGHT".into()),
+                    start_line: None,
                     diff_hunk: Some(
                         "@@ -8,4 +8,5 @@ impl Cache\n     fn evict(&mut self) {\n-        self.map.clear();\n+        self.map.retain(|_, v| v.fresh());\n+        self.len = self.map.len();\n     }"
                             .into(),
@@ -169,6 +178,7 @@ pub fn mock(n: usize) -> Vec<Entry> {
                 (_, b) => b,
             };
             Entry {
+                unsent: false,
                 id: Some(9000 + i as u64),
                 // `hubot` plays a bot, so bot threads show up in the mock.
                 bot: PEOPLE[i % PEOPLE.len()] == "hubot",
@@ -192,6 +202,7 @@ mod tests {
 
     fn e(kind: EntryKind, body: &str) -> Entry {
         Entry {
+            unsent: false,
             id: None,
             bot: false,
             author: "a".into(),
@@ -210,6 +221,7 @@ mod tests {
                 reply_to: None,
                 diff_hunk: None,
                 side: None,
+                start_line: None,
             },
             body,
         )
@@ -224,6 +236,7 @@ mod tests {
                 reply_to,
                 diff_hunk: None,
                 side: None,
+                start_line: None,
             },
             "x",
         )

@@ -1,0 +1,30 @@
+until workspace 60
+wait 800
+mark keep
+wait 1200
+keys ⌘i
+wait 900
+type Does the retry loop respect the Retry-After header on a 429?
+wait 500
+submit
+until answer 200
+wait 3500
+keys ⌘i
+wait 1200
+keys j
+wait 250
+keys j
+wait 250
+keys j
+wait 250
+keys j
+wait 900
+keys m
+wait 800
+type Please read Retry-After before falling back to the backoff.
+wait 600
+submit
+wait 1800
+keys v
+wait 3200
+mark end

@@ -169,6 +169,7 @@ fn review_round_trip_as_the_test_account() {
         side: Side::New,
         line,
         body: format!("{mark} {what}"),
+        start: None,
     };
 
     // "Comment now" on a changed line.

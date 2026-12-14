@@ -1,0 +1,21 @@
+wait 1500
+keys /
+type playground
+wait 300
+submit
+wait 600
+mark keep
+wait 1600
+keys j
+wait 1400
+keys \n
+until description 60
+wait 3200
+keys \n
+until workspace 30
+wait 3200
+keys ⌘j
+wait 3000
+keys ⌘k
+wait 1800
+mark end

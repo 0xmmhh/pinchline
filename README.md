@@ -1,167 +1,174 @@
-# Review
+<div align="center">
 
-**Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, mark each change as reviewed with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
+<img src="docs/img/logo.svg" width="150" alt="Pinchline logo: Ferris the crab holding a diff and a comment">
 
-[![CI](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
-![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+# Pinchline
 
-![The Code tab: steps on the left, the changes of one step on the right](docs/img/code.png)
+**A native app built in Rust for reviewing GitHub pull requests from the keyboard.**<br>
+An AI agent reads the pull request with you, plans the review and points at the risky lines.
 
-> **Status: early (0.1).** macOS; Windows is in testing, Linux is planned.
+[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org) [![GPUI](https://img.shields.io/badge/UI-GPUI-4b5563?style=flat-square)](https://www.gpui.rs) [![Release](https://img.shields.io/github/v/release/0xmmhh/pinchline?include_prereleases&style=flat-square&label=release)](https://github.com/0xmmhh/pinchline/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE) ![Platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey?style=flat-square)
 
-## Why
+[Features](#review-in-steps) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Privacy](#privacy) &nbsp;·&nbsp; [Contributing](#contributing)
 
-A pull request page shows every file at once and leaves you to find the order, the risky parts and the context yourself. Review does three things differently:
+</div>
 
-1. **Structural diff.** Changes are parsed with tree-sitter. Changed words are marked inside a line, and you never see `@@ -12,7 +12,9 @@` headers; each change shows the function it belongs to.
-2. **Function context.** Lines between changes open in place, and one key loads the whole enclosing function.
-3. **Instant file loads.** The PR is checked out locally and both versions of every file are held in memory, so expanding context never waits for the network.
+<br>
 
-## How a review goes
+## Review in steps
 
-1. **Queue.** Your pull requests, the ones waiting for your review, and the ones where you commented or were mentioned. It renders from a cache at once and refreshes in the background.
-2. **Description.** Read the PR text, then start the review.
-3. **Steps.** The agent groups related changes and suggests concrete checks. The expanded **AI summary** includes a compact list of risks, questions and observations with links to the diff. Without an agent you get one step per file.
-4. **Code.** Move with `j` / `k`, jump between files with `[f` / `]f`, mark a change as reviewed with `Shift+L`, comment with `m`, and ask the agent with `a`.
-5. **Conversation.** The PR conversation from GitHub, with replies.
-6. **Finish review.** Use `v` in Code to open the review form. Approve, request changes or comment to send one review to GitHub. CI checks are in Description. Local reviews do not submit anything.
+**The agent reads the pull request while you read its description.**<br>
+It writes a summary, lists the risks and open questions, and plans the review as steps. You go through the steps and mark each change as reviewed.
 
-Approvals are saved per change and survive when the PR is updated, so the second round starts with what changed since your review.
+<table>
+  <tr>
+    <th width="50%">Before: the pull request's own description</th>
+    <th width="50%">A few seconds later: the agent's summary and steps</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/img/steps-before.png" alt="A pull request with only its description while the agent plans the review"></td>
+    <td valign="top"><img src="docs/img/steps-after.png" alt="The same pull request with the AI summary, risks, questions and five review steps"></td>
+  </tr>
+</table>
 
-![Settings](docs/img/settings.png)
+<br>
 
-## Keys
+## AI notes on risky lines
 
-Everything can be done from the keyboard. Press `?` in the app for the full list; it is also where you change a key.
+**A note under each line that needs a closer look, marked as a risk or a question.**<br>
+Only you see the notes. Nothing is posted.
 
-| Key | Does |
-|---|---|
-| `j` / `k` | line down / up, across changes |
-| `^D` / `^U` | half a page down / up |
-| `gg` / `G` | first / last line |
-| `]c` / `[c` | next / previous change |
-| `]f` / `[f` | next / previous file |
-| `⌘J` / `⌘K` | next / previous step |
-| `Shift+L` / `u` | mark a change as reviewed / undo |
-| `space` | fold a change to one row, or expand it again |
-| `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
-| `m` | comment on the line (`⌘↵` adds it to the review) |
-| `V` then `y` | select lines, copy |
-| `⌘I` | open or close Ask, about the cursor line (`⌘.` stops its answer) |
-| `⌥⌘←` / `⌥⌘→` | keys to the diff / to the Ask field, the panel stays open |
-| `]n` / `[n` | next / previous agent note (`x` hides it or shows it again, `e` shows more or less of it, `N` hides all) |
-| `]t` / `[t` | next / previous comment thread |
-| `s` | unified or split (also the Unified / Split switch above the diff) |
-| `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |
-| `d` | show or hide the sidebar with the AI summary or the description |
-| `v` | open Finish review for a GitHub PR |
-| `gd` | have the agent draft the description of your own PR |
-| `Y` | copy the review as a prompt for an AI agent |
-| `⌘,` | settings |
-| `?` | all keys |
-| `q` | one level back: Conversation or Finish review → code → description → queue; quit from the queue |
+<p align="center"><img src="docs/img/ai-note.png" width="800" alt="An AI note marked Risk under a line of code"></p>
 
-In the queue: `j` / `k` move, `↵` opens, `p` starts with the first PR waiting for you, `/` filters, `r` refreshes, `o` opens the PR on GitHub.
+<br>
 
-## Look
+## Ask about a line
 
-Solid, like an editor. Four themes ported one to one from VS Code (Fili.VSCode2026 Dark, Omarchy, Cursor Dark, Cute Cupcake) and twenty more with their own fonts. Each theme brings colours, syntax colours and a font; you can change the fonts and the code size afterwards. Animations are smooth for the mouse; key presses act instantly unless you turn on **Animate key presses** in Settings.
+**Put the cursor on a line and press <kbd>⌘</kbd> <kbd>I</kbd>.**<br>
+The agent answers with links to the code it read.
 
-| | |
-|---|---|
-| ![Omarchy](docs/img/code-nord.png) | ![Cute Cupcake](docs/img/code-light.png) |
+<p align="center"><img src="docs/media/ask.gif" width="900" alt="Moving to a line, pressing Command I and asking the agent whether it is safe"></p>
+
+<br>
+
+## Review local changes too
+
+**Not only pull requests: review your own branch before you push, uncommitted changes included.**<br>
+Open a local repository and the agent plans the steps and writes notes the same way.
+
+<p align="center"><img src="docs/img/local-queue.png" width="760" alt="A local branch under Local changes in the review queue, compared from main to the working tree"></p>
+<p align="center"><sub>Your branch in the queue, above the pull requests waiting for you.</sub></p>
+<br>
+<p align="center"><img src="docs/img/local-review.png" width="900" alt="Reviewing a local branch: an AI note marked Risk under a lock that is not committed yet"></p>
+<p align="center"><sub>The agent's note on a lock that is not committed yet.</sub></p>
+
+<br>
+
+## Suggested changes
+
+**Press <kbd>⇧</kbd> <kbd>M</kbd> on a line, or on lines selected with <kbd>⇧</kbd> <kbd>V</kbd>, and edit the code.**<br>
+It goes to GitHub as a suggestion the author applies in one click.
+
+<p align="center"><img src="docs/img/suggestion.png" width="800" alt="A suggested change under its line, the old code in red and the new in green"></p>
+
+<br>
+
+## Command palette
+
+**<kbd>⌘</kbd> <kbd>P</kbd> searches everything in one list: steps, files, commands and themes.**<br>
+Pick a step or a file to jump to it, or run a command such as split view, wrapping long lines or opening the pull request on GitHub.
+
+<p align="center"><img src="docs/media/palette.gif" width="900" alt="Opening a file and switching to split view from the command palette"></p>
+
+<br>
+
+## Themes
+
+**24 themes, each with its own colours and font.**
+
+<p align="center"><img src="docs/media/themes.gif" width="900" alt="Switching themes"></p>
+
+<br>
 
 ## Install
 
-### Beta builds (no Rust needed)
+### macOS
 
-Prebuilt builds are on the [releases page](https://github.com/0xmmhh/review-tool/releases). Replace `TAG` with the release tag, e.g. `v0.1.0-beta.1`. Each script checks the download against `SHA256SUMS`.
-
-macOS (Apple silicon or Intel) installs `~/Applications/Review.app`:
+Apple silicon or Intel, macOS 13 or newer.
 
 ```sh
-curl -fsSL https://github.com/0xmmhh/review-tool/releases/download/TAG/install.sh | sh
+curl -fsSL https://github.com/0xmmhh/pinchline/releases/latest/download/install.sh | sh
 ```
 
-Windows 10 or 11 (x64) puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, with no shortcut and no PATH change:
+### Windows
+
+Windows 10 or 11, x64.
 
 ```powershell
-irm https://github.com/0xmmhh/review-tool/releases/download/TAG/install.ps1 | iex
+irm https://github.com/0xmmhh/pinchline/releases/latest/download/install.ps1 | iex
 ```
 
-The installer first checks for Git and the [GitHub CLI](https://cli.github.com) without a sound. If one is missing it finds your package manager (Homebrew or MacPorts on macOS; winget, Scoop or Chocolatey on Windows), **shows the exact command it would run and asks before running it**, then offers `gh auth login`. Nothing changes before you answer `y`. To skip the questions pass `--yes` (macOS: `... | sh -s -- --yes`) or set `$env:REVIEW_YES = '1'` (Windows). To see every screen, error and choice without installing anything: `sh scripts/install-demo.sh` or `.\scripts\install-demo.ps1`.
+> [!NOTE]
+> The builds are not code-signed yet. On Windows, SmartScreen may warn on first start: choose **More info**, then **Run anyway**. Windows support is still in testing.
 
-Every release file carries a build attestation: `gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool` proves it was built by this repository's workflow from the tagged commit. The builds are not code-signed yet:
+### What Pinchline needs
 
-- **macOS:** the script needs no extra step. A zip opened from the browser says the app "is damaged"; run `xattr -dr com.apple.quarantine Review.app` once.
-- **Windows:** SmartScreen may warn on first start; choose **More info**, then **Run anyway**.
+| | What for | |
+| --- | --- | --- |
+| **Git** | your checkouts and local changes | the installer offers to install it |
+| **[GitHub CLI](https://cli.github.com)** | signing in and talking to GitHub | the installer offers to install it |
+| **An AI agent** (optional) | summaries, steps, notes and answers | any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com): Claude Code, Codex, Gemini CLI, OpenCode |
 
-### From source
+> [!TIP]
+> No agent? Everything else works, and you review file by file.
 
-You need macOS 13 or newer, the [GitHub CLI](https://cli.github.com) and, for the AI parts, an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (omp, Claude Code, Gemini CLI, Codex or OpenCode). The agent is optional; without it you review file by file.
+<details>
+<summary><b>Build from source</b></summary>
+<br>
+
+macOS 13 or newer, Rust (stable) and the Xcode command line tools:
 
 ```sh
-brew install gh && gh auth login        # once
-
-git clone https://github.com/0xmmhh/review-tool.git && cd review-tool
-./scripts/bundle.sh --install            # builds Review.app into ~/Applications
-open ~/Applications/Review.app
+git clone https://github.com/0xmmhh/pinchline.git && cd pinchline
+./scripts/bundle.sh --install            # builds Pinchline.app into ~/Applications
 ```
 
-Building needs Rust (stable) and the Xcode command line tools; full Xcode is not needed. On first start a checklist checks GitHub sign-in and the agent for you.
-
-Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (local steps, no GitHub submission). Local steps cover the net changes in tracked files: branch commits relative to `main` or `master`, plus staged and unstaged edits. Pass `-- /path/to/repo BASE` to review only committed changes against a specific base.
-
-
-### Windows (in testing)
-
-Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. Shortcuts written with ⌘ on a Mac use Ctrl. Build from source with Rust stable and the MSVC build tools:
+Windows, with Rust (stable) and the MSVC build tools:
 
 ```powershell
-git clone https://github.com/0xmmhh/review-tool.git; cd review-tool
+git clone https://github.com/0xmmhh/pinchline.git; cd pinchline
 cargo build --release -p ui
-.\target\release\review.exe
+.\target\release\pinchline.exe
 ```
 
-Data lives in `%APPDATA%\review\`.
+</details>
 
-## Privacy and security
+<br>
 
-- **GitHub:** Review does not store a token. It calls the `gh` CLI, which keeps your credentials in the macOS Keychain. Nothing is sent to GitHub that you did not ask for: comments and reviews are posted only when you submit them.
-- **The agent:** when you use one, the code you ask about and the diff it plans from are sent to that agent's provider, exactly as if you used the agent in a terminal. Without an agent nothing leaves your machine except the GitHub calls.
-- **On disk:** PR checkouts, a response cache, your approvals and drafts live in `~/Library/Application Support/review/`. Settings are in `settings.json` there.
-- No analytics and no telemetry.
+## Privacy
 
-## Settings
+- **No token stored.** Pinchline reaches GitHub through the `gh` CLI.
+- **Nothing is posted until you send it.** Notes, drafts and progress stay on your machine.
+- **Your code goes only to the agent you choose.** No analytics, no telemetry.
 
-`⌘,` opens them; they are saved in `settings.json`. Agent and model, review strictness, answer length, your own instructions to the agent, how PR descriptions are drafted, the diff view (unified or split), wrapping, agent notes, theme, fonts, code size, window style (solid, glass, aurora), and motion.
+<br>
 
-## Built with
+## Contributing
 
-Rust and [GPUI](https://www.gpui.rs) (the UI framework of Zed), tree-sitter, SQLite, and the `gh` CLI. The pure-logic crates never touch the UI, so they are tested without a window.
-
-| Crate | Role |
-|---|---|
-| `shell` | themes, keymap engine, navigation |
-| `diff` | diff parsing, stable change ids, tree-sitter highlighting, scopes, context |
-| `git` | local checkouts, GitHub through `gh`, file and response cache |
-| `agent` | review plan types, fallback plan, the ACP client |
-| `store` | SQLite: approvals, seen lines, drafts, plan cache |
-| `ui` | the `review` app |
-
-## Development
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a change.
 
 ```sh
-./scripts/check.sh                       # the merge gate: fmt, clippy -D warnings, tests
-./scripts/bundle.sh                      # release build into target/Review.app
-./scripts/shot.sh out.png [theme] [repo] # screenshot of the app's own window
+./scripts/check.sh      # fmt, clippy and tests: must pass before a merge
+./scripts/bundle.sh     # release build into target/Pinchline.app
 ```
 
-Work lands on `main` as one squashed commit per task, only when `check.sh` passes.
+> [!IMPORTANT]
+> Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
-**UI and shortcuts:** When changing a button, label, or keyboard action, update its on-screen hint, the in-app `?` sheet ([keymap](crates/shell/src/keymap.rs)), and the relevant Keys/workflow entries in this README and [the public release README](release/README.public.md) in the same change.
+<br>
 
-## License
+---
 
-MIT, see [LICENSE](LICENSE).
+<div align="center">
+<sub>MIT licensed, see <a href="LICENSE">LICENSE</a>. The logo adapts Ferris the crab by Karen Rustad Tölva (<a href="https://rustacean.net">rustacean.net</a>), in the public domain.</sub>
+</div>

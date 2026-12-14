@@ -1,0 +1,18 @@
+{
+  "start": ["mark keep", 0, 0],
+  "end": ["mark end", 0, 0.4],
+  "cams": [
+    {"at": ["keys ⌘i", 0, 0.25], "to": [1215, 690, 1.7], "dur": 0.8},
+    {"at": ["submit", 0, 0.3], "to": [1215, 280, 1.65], "dur": 0.9},
+    {"at": ["keys ⌘i", 1, -0.2], "to": "full", "dur": 0.7},
+    {"at": ["keys m", 0, 0.2], "to": [915, 380, 1.5], "dur": 0.8},
+    {"at": ["keys v", 0, -0.3], "to": "full", "dur": 0.6},
+    {"at": ["keys v", 0, 0.5], "to": [915, 220, 1.45], "dur": 0.8}
+  ],
+  "fast": [[["submit", 0, 1.2], ["reached answer", 0, -0.4], 3]],
+  "keys": {"⌘i": ["Ask the agent", "Close Ask"], "j": "Move", "m": "Comment on this line", "v": "Finish review"},
+  "extra": [
+    {"at": ["submit", 0, 0], "keys": "↵", "label": "Ask"},
+    {"at": ["submit", 1, 0], "keys": "⌘↵", "label": "Add to review"}
+  ]
+}

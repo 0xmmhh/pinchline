@@ -5,19 +5,19 @@
 #
 #   .\scripts\install-demo.ps1            pick a situation from a list
 #   .\scripts\install-demo.ps1 5          play situation 5
-#   .\scripts\install-demo.ps1 5 -Yes     the same, with REVIEW_YES (no questions)
+#   .\scripts\install-demo.ps1 5 -Yes     the same, with PINCHLINE_YES (no questions)
 param(
     [string]$Situation = '',
     [switch]$Yes
 )
 
-$env:REVIEW_LIB = '1'
+$env:PINCHLINE_LIB = '1'
 . (Join-Path $PSScriptRoot 'install.ps1')
-Remove-Item Env:\REVIEW_LIB -ErrorAction SilentlyContinue
+Remove-Item Env:\PINCHLINE_LIB -ErrorAction SilentlyContinue
 
-$env:REVIEW_VERSION = 'v0.1.0-beta.1'
-$env:REVIEW_BASE_URL = 'https://github.com/0xmmhh/review-tool/releases/download/v0.1.0-beta.1'
-$env:REVIEW_INSTALL_DIR = Join-Path $env:LOCALAPPDATA 'Programs\Review'
+$env:PINCHLINE_VERSION = 'v0.1.0-beta.1'
+$env:PINCHLINE_BASE_URL = 'https://github.com/0xmmhh/pinchline/releases/download/v0.1.0-beta.1'
+$env:PINCHLINE_INSTALL_DIR = Join-Path $env:LOCALAPPDATA 'Programs\Review'
 
 # --- the pretend system -----------------------------------------------------
 $script:S = @{}
@@ -177,7 +177,7 @@ function Demo-Scenario([string]$N) {
             $script:S.SumOk = $false
         }
         '10' {
-            Demo-Describe '10. No terminal to ask on (piped, no REVIEW_YES)' 'It does not install git or gh and prints the commands to run yourself.'
+            Demo-Describe '10. No terminal to ask on (piped, no PINCHLINE_YES)' 'It does not install git or gh and prints the commands to run yourself.'
             $script:S.Gh = $false; $script:S.Tty = $false
         }
         '11' {
@@ -203,7 +203,7 @@ function Demo-Menu {
     Write-Host '      7   The login is cancelled'
     Write-Host '      8   The download fails (no network)'
     Write-Host '      9   The checksum does not match'
-    Write-Host '      10  No terminal to ask on (piped, no REVIEW_YES)'
+    Write-Host '      10  No terminal to ask on (piped, no PINCHLINE_YES)'
     Write-Host '      11  Only Scoop is installed, gh is missing'
     Write-Host '      q   Quit'
     Write-Host ''
@@ -216,11 +216,11 @@ if (-not (Demo-Scenario $Situation)) {
     Write-Host ('demo: no situation "' + $Situation + '" (1-11)')
     return
 }
-if ($Yes) { $env:REVIEW_YES = '1' }
+if ($Yes) { $env:PINCHLINE_YES = '1' }
 
 Write-Host ''
 Write-Host '  ----- DEMO: a pretend Windows PC, nothing is installed or changed -----' -ForegroundColor Yellow
 Rv-Main
 Write-Host '  ----- DEMO ends here -----' -ForegroundColor Yellow
 Write-Host ''
-Remove-Item Env:\REVIEW_VERSION, Env:\REVIEW_BASE_URL, Env:\REVIEW_INSTALL_DIR, Env:\REVIEW_YES -ErrorAction SilentlyContinue
+Remove-Item Env:\PINCHLINE_VERSION, Env:\PINCHLINE_BASE_URL, Env:\PINCHLINE_INSTALL_DIR, Env:\PINCHLINE_YES -ErrorAction SilentlyContinue
