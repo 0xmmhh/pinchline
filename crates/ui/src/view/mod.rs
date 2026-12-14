@@ -461,12 +461,17 @@ pub struct AppView {
     toast_error: bool,
     /// A newer release on offer (`view/update.rs`).
     update: Option<update::UpdateOffer>,
-    /// "What's new" is open over the screen.
-    update_notes: bool,
+    /// The release notes open over the screen.
+    update_notes: Option<update::Notes>,
+    /// "What's new in vX" after an update, until opened or closed.
+    whats_new: Option<update::Notes>,
+    /// Puts a ready update in place when the app quits.
+    update_quit: Option<gpui::Subscription>,
     /// A check for a new release is running.
     update_checking: bool,
-    /// The version "Later" hid until the next start.
-    update_dismissed: Option<git::update::Version>,
+    /// The version whose failure card was closed: not offered again until
+    /// the next start (a manual check still offers it).
+    update_closed: Option<git::update::Version>,
     /// The answer of a manual check ("newest version", an error), shown in
     /// the corner for a few seconds; toasts only show inside a review.
     update_note: Option<(String, bool)>,
@@ -1004,9 +1009,11 @@ impl AppView {
             toast: None,
             toast_error: false,
             update: None,
-            update_notes: false,
+            update_notes: None,
+            whats_new: None,
+            update_quit: None,
             update_checking: false,
-            update_dismissed: None,
+            update_closed: None,
             update_note: None,
             steps_scroll: ScrollHandle::new(),
             summary_scroll: ScrollHandle::new(),

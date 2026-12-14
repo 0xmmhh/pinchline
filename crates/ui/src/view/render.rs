@@ -66,8 +66,10 @@ impl AppView {
         }
         // T-127: an overlay opening fades and rises in; closing stays instant
         // (a close should get out of the way).
-        let overlay =
-            self.help || self.setup.is_some() || self.settings.is_some() || self.update_notes;
+        let overlay = self.help
+            || self.setup.is_some()
+            || self.settings.is_some()
+            || self.update_notes.is_some();
         if overlay && !self.last_overlay {
             self.fx.overlay_in = Some(now);
             window.request_animation_frame();
@@ -313,18 +315,24 @@ impl AppView {
             .child(chrome::chrome(t, body.into_any_element()))
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
-            // The top-right corner: work in the background, then a new release.
+            // The top-right corner, in the title bar as in Zed: the agent's
+            // questions, work in the background, then updates. It is not a
+            // drag area, and stays left of the Windows caption buttons.
             .child(
-                div()
+                chrome::no_drag(div())
                     .absolute()
-                    .top(px(40.))
-                    .right(px(16.))
+                    .top(px(5.))
+                    .right(px(if chrome::pc_chrome() {
+                        3. * chrome::CAPTION_BUTTON_W + 8.
+                    } else {
+                        12.
+                    }))
                     .flex()
                     .flex_col()
                     .items_end()
                     .gap(px(8.))
                     .children(self.render_background_ai())
-                    .children(self.render_update_card(cx)),
+                    .children(self.render_update_corner(cx)),
             )
             .when(self.help, |d| {
                 d.child(self.overlay_in(self.render_help(cx)))

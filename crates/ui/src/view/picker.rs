@@ -237,17 +237,35 @@ impl AppView {
         });
         if let Some(o) = self.update.as_ref() {
             let v = o.release.version.to_string();
-            rows.push(PickRow {
-                pick: Pick::UpdateNow,
-                kind: "Command",
-                text: format!("Update to v{v}"),
-                detail: "restarts".into(),
-                key: None,
-            });
+            let text = match &o.stage {
+                update::UpdateStage::Ready { .. } | update::UpdateStage::Fake => {
+                    Some(format!("Restart to update to v{v}"))
+                }
+                update::UpdateStage::Manual(_) => Some(format!("Download v{v}")),
+                update::UpdateStage::Failed(_) => Some(format!("Download v{v} again")),
+                _ => None,
+            };
+            if let Some(text) = text {
+                rows.push(PickRow {
+                    pick: Pick::UpdateNow,
+                    kind: "Command",
+                    text,
+                    detail: String::new(),
+                    key: None,
+                });
+            }
             rows.push(PickRow {
                 pick: Pick::WhatsNew,
                 kind: "Command",
                 text: format!("What's new in v{v}"),
+                detail: String::new(),
+                key: None,
+            });
+        } else if let Some(n) = self.whats_new.as_ref() {
+            rows.push(PickRow {
+                pick: Pick::WhatsNew,
+                kind: "Command",
+                text: format!("What's new in v{}", n.version),
                 detail: String::new(),
                 key: None,
             });
@@ -422,11 +440,12 @@ impl AppView {
             }
             Pick::UpdateNow => {
                 self.close_picker();
-                self.update_now(cx);
+                self.restart_to_update(cx);
             }
             Pick::WhatsNew => {
                 self.close_picker();
-                self.update_notes = true;
+                self.open_update_notes();
+                self.whats_new = None;
             }
         }
         cx.notify();

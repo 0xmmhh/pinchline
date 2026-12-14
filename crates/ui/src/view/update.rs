@@ -1,15 +1,26 @@
-//! A newer release, offered in a card in the top-right corner (user,
-//! 2026-12-14). "Update now" downloads this computer's zip, checks it
-//! against the release's SHA256SUMS and, when gh can, its attestation,
-//! puts it in place of the running copy and restarts. "What's new" shows
-//! the release notes; "Later" hides the card until the next start; "Skip
-//! this version" never offers that version again.
+//! Updates the way Zed and VS Code do them (user, 2026-12-14: "Download
+//! and check the update in the background is the best. Instead of that
+//! popup, there can be restart to update, then after opening the app there
+//! can be a indicator of whats new").
 //!
-//! The app looks once a day (`git::update::due`), never in tests, never
-//! when Settings → Updates is off or `PINCHLINE_NO_UPDATES` is set.
-//! `PINCHLINE_UPDATE_API` points the check at another release list (tests,
-//! forks); `PINCHLINE_UPDATE_FAKE=0.9.0` shows the card for a made-up
-//! release without asking GitHub (screenshots).
+//! Once a day (`git::update::due`) the app asks GitHub for a newer release.
+//! When there is one, it downloads this computer's zip, checks it against
+//! the release's SHA256SUMS and, when gh can, its attestation, and unpacks
+//! it, all in the background and silently. Then a small "Restart to update"
+//! button shows in the top-right corner. Pressing it puts the new copy in
+//! place and restarts; quitting puts it in place without restarting. After
+//! the restart a "What's new in vX" button opens the release notes.
+//!
+//! A copy that cannot replace itself (a build folder, a disk image) shows
+//! "vX is available" instead, which opens the download page.
+//!
+//! Never in tests, never when Settings → Update automatically is off or
+//! `PINCHLINE_NO_UPDATES` is set (the palette's "Check for updates" still
+//! works). `PINCHLINE_UPDATE_API` points the check at another release list
+//! (tests, forks); `PINCHLINE_UPDATE_FAKE=0.9.0` shows the button for a
+//! made-up release without asking GitHub (screenshots).
+
+use std::path::PathBuf;
 
 use super::*;
 use git::update::{self, Install, Release, Version};
@@ -19,31 +30,62 @@ pub(super) fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate version is a version")
 }
 
-/// What the card is doing.
+/// Where a newer release is.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum UpdateStage {
-    Offered,
-    Working(String),
+    /// Downloading and checking in the background; nothing shows.
+    Downloading,
+    /// Checked and unpacked: "Restart to update" shows.
+    Ready {
+        install: Install,
+        work: PathBuf,
+        unpacked: PathBuf,
+    },
+    /// Being put in place.
+    Installing,
+    /// Putting it in place failed after "Restart to update".
     Failed(String),
+    /// This copy cannot replace itself (the reason): "vX is available"
+    /// opens the download page.
+    Manual(String),
+    /// A made-up release (`PINCHLINE_UPDATE_FAKE`).
+    Fake,
 }
 
-/// A newer release on offer.
+/// A newer release.
 pub(super) struct UpdateOffer {
     pub release: Release,
     pub stage: UpdateStage,
-    /// Where this copy can be replaced, or why it cannot (then the card
-    /// offers the download page instead).
-    pub install: Result<Install, String>,
 }
 
-/// `update.json` in the app folder: the last check and a skipped version.
+/// Release notes for the "What's new" sheet.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Notes {
+    pub version: String,
+    pub notes: String,
+    pub page: String,
+}
+
+impl Notes {
+    fn of(r: &Release) -> Self {
+        Self {
+            version: r.version.to_string(),
+            notes: r.notes.clone(),
+            page: r.page.clone(),
+        }
+    }
+}
+
+/// `update.json` in the app folder.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Saved {
+    /// The last check that found nothing new, or got a release ready.
     checked_at: Option<u64>,
-    skipped: Option<String>,
+    /// The release just put in place: its notes wait for the next start.
+    installed: Option<Notes>,
 }
 
-fn saved_path() -> Option<std::path::PathBuf> {
+fn saved_path() -> Option<PathBuf> {
     crate::session::app_support_dir().map(|d| d.join("update.json"))
 }
 
@@ -80,10 +122,32 @@ fn auto_checks_on() -> bool {
         && crate::settings::get().check_updates != Some(false)
 }
 
+/// Put the unpacked release in place, noting its notes for the next start
+/// first. Blocks (renames, and removing the old copy).
+fn put_in_place(
+    release: &Release,
+    install: &Install,
+    work: &std::path::Path,
+    unpacked: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let mut saved = load_saved();
+    saved.installed = Some(Notes::of(release));
+    store_saved(&saved);
+    let result = update::swap(install, unpacked);
+    let _ = std::fs::remove_dir_all(work);
+    if result.is_err() {
+        let mut saved = load_saved();
+        saved.installed = None;
+        store_saved(&saved);
+    }
+    result
+}
+
 impl AppView {
-    /// At start: clear what an earlier update left behind, then look for a
-    /// release now and then (the first look a few seconds in, so start-up
-    /// stays quick).
+    /// At start: clear what an earlier update left behind, show "What's
+    /// new" after an update, put a ready update in place on quit, and look
+    /// for a release now and then (the first look a few seconds in, so
+    /// start-up stays quick).
     pub(super) fn start_update_checks(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
@@ -93,6 +157,18 @@ impl AppView {
                 .spawn(async move { update::clean_leftovers(&install) })
                 .detach();
         }
+        let mut saved = load_saved();
+        if let Some(n) = saved.installed.take() {
+            if Version::parse(&n.version).as_ref() == Some(&current_version()) {
+                self.whats_new = Some(n);
+            } else {
+                store_saved(&saved);
+            }
+        }
+        self.update_quit = Some(cx.on_app_quit(|view, _cx| {
+            view.install_on_quit();
+            async {}
+        }));
         if let Ok(v) = std::env::var("PINCHLINE_UPDATE_FAKE") {
             self.offer_fake_update(&v);
             return;
@@ -117,6 +193,26 @@ impl AppView {
         .detach();
     }
 
+    /// Quitting with an update ready: put it in place, without restarting.
+    fn install_on_quit(&mut self) {
+        let Some(offer) = self.update.as_mut() else {
+            return;
+        };
+        let UpdateStage::Ready {
+            install,
+            work,
+            unpacked,
+        } = offer.stage.clone()
+        else {
+            return;
+        };
+        offer.stage = UpdateStage::Installing;
+        match put_in_place(&offer.release, &install, &work, &unpacked) {
+            Ok(_) => eprintln!("pinchline: v{} put in place on quit", offer.release.version),
+            Err(e) => eprintln!("pinchline: update on quit failed: {e}"),
+        }
+    }
+
     /// A made-up release for screenshots (`PINCHLINE_UPDATE_FAKE=0.9.0`).
     fn offer_fake_update(&mut self, version: &str) {
         let Some(v) = Version::parse(version) else {
@@ -130,24 +226,30 @@ impl AppView {
                 page: format!("https://github.com/{}/releases", update::REPO),
                 assets: Vec::new(),
             },
-            stage: UpdateStage::Offered,
-            install: this_install(),
+            stage: UpdateStage::Fake,
         });
     }
 
-    /// Ask GitHub for the newest release. `manual` (the palette's "Check
-    /// for updates") also says when there is none or the check failed, and
-    /// shows a skipped version again.
+    /// Ask GitHub for the newest release, and get a newer one ready.
+    /// `manual` (the palette's "Check for updates") also says what it found.
     pub(super) fn check_for_update(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.update_checking {
             return;
         }
-        if self
-            .update
-            .as_ref()
-            .is_some_and(|o| matches!(o.stage, UpdateStage::Working(_)))
-        {
-            return;
+        if let Some(o) = &self.update {
+            match &o.stage {
+                UpdateStage::Downloading | UpdateStage::Installing => return,
+                UpdateStage::Ready { .. } | UpdateStage::Fake if manual => {
+                    let v = o.release.version.clone();
+                    return self.show_update_note(
+                        format!("v{v} is ready: restart to update"),
+                        false,
+                        cx,
+                    );
+                }
+                UpdateStage::Ready { .. } | UpdateStage::Fake => return,
+                UpdateStage::Failed(_) | UpdateStage::Manual(_) => {}
+            }
         }
         self.update_checking = true;
         let current = current_version();
@@ -172,33 +274,41 @@ impl AppView {
         manual: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut saved = load_saved();
         match result {
-            Ok(found) => {
+            Ok(Some(r)) => {
+                if !manual && self.update_closed.as_ref() == Some(&r.version) {
+                    return;
+                }
+                eprintln!("pinchline: v{} is out", r.version);
+                match this_install() {
+                    Ok(install) => {
+                        if manual {
+                            self.show_update_note(
+                                format!("Downloading v{}…", r.version),
+                                false,
+                                cx,
+                            );
+                        }
+                        self.get_ready(r, install, manual, cx);
+                    }
+                    Err(why) => {
+                        self.update = Some(UpdateOffer {
+                            release: r,
+                            stage: UpdateStage::Manual(why),
+                        });
+                    }
+                }
+            }
+            Ok(None) => {
+                let mut saved = load_saved();
                 saved.checked_at = Some(now_secs());
                 store_saved(&saved);
-                match found {
-                    Some(r) => {
-                        let tag = r.version.to_string();
-                        let skipped = saved.skipped.as_deref() == Some(tag.as_str());
-                        let dismissed = self.update_dismissed.as_ref() == Some(&r.version);
-                        if manual || !(skipped || dismissed) {
-                            eprintln!("pinchline: Pinchline {tag} is available");
-                            self.update = Some(UpdateOffer {
-                                release: r,
-                                stage: UpdateStage::Offered,
-                                install: this_install(),
-                            });
-                        }
-                    }
-                    None if manual => {
-                        self.show_update_note(
-                            format!("v{} is the newest version", current_version()),
-                            false,
-                            cx,
-                        );
-                    }
-                    None => {}
+                if manual {
+                    self.show_update_note(
+                        format!("v{} is the newest version", current_version()),
+                        false,
+                        cx,
+                    );
                 }
             }
             Err(e) => {
@@ -208,6 +318,77 @@ impl AppView {
                 }
             }
         }
+    }
+
+    /// Download, check and unpack `release` in the background. A failure
+    /// is only logged (a manual check says it); the next hourly look tries
+    /// again, since the day's check is not counted.
+    fn get_ready(
+        &mut self,
+        release: Release,
+        install: Install,
+        manual: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.update = Some(UpdateOffer {
+            release: release.clone(),
+            stage: UpdateStage::Downloading,
+        });
+        let work = update::work_dir(&install);
+        cx.spawn(async move |this, cx| {
+            let w = work.clone();
+            let r = release.clone();
+            let ready = cx
+                .background_executor()
+                .spawn(async move {
+                    let checked = update::download(&SystemRunner, &r, &w)?;
+                    let unpacked = w.join("unpacked");
+                    update::unpack(&SystemRunner, &checked.zip, &unpacked)?;
+                    let _ = std::fs::remove_file(&checked.zip);
+                    Ok::<_, String>((unpacked, checked.attested))
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                match ready {
+                    Ok((unpacked, attested)) => {
+                        eprintln!(
+                            "pinchline: v{} ready ({})",
+                            release.version,
+                            if attested.is_some() {
+                                "checksum and attestation"
+                            } else {
+                                "checksum"
+                            }
+                        );
+                        let mut saved = load_saved();
+                        saved.checked_at = Some(now_secs());
+                        store_saved(&saved);
+                        v.update = Some(UpdateOffer {
+                            release,
+                            stage: UpdateStage::Ready {
+                                install,
+                                work,
+                                unpacked,
+                            },
+                        });
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&work);
+                        eprintln!("pinchline: could not get v{} ready: {e}", release.version);
+                        v.update = None;
+                        if manual {
+                            v.show_update_note(
+                                format!("Could not download v{}: {e}", release.version),
+                                true,
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A short answer in the corner, gone after a few seconds.
@@ -228,25 +409,6 @@ impl AppView {
         .detach();
     }
 
-    /// "Later": hidden until the next start.
-    pub(super) fn update_later(&mut self) {
-        if let Some(o) = self.update.take() {
-            self.update_dismissed = Some(o.release.version);
-        }
-        self.update_notes = false;
-    }
-
-    /// "Skip this version": never offered again (a manual check still
-    /// shows it).
-    pub(super) fn update_skip(&mut self) {
-        if let Some(o) = self.update.take() {
-            let mut saved = load_saved();
-            saved.skipped = Some(o.release.version.to_string());
-            store_saved(&saved);
-        }
-        self.update_notes = false;
-    }
-
     pub(super) fn open_release_page(&mut self, cx: &mut Context<Self>) {
         let url = self
             .update
@@ -257,261 +419,273 @@ impl AppView {
         cx.open_url(&url);
     }
 
-    /// "Update now": download, check, unpack, swap, restart. Each step
-    /// shows in the card; a failure leaves the old copy as it was.
-    pub(super) fn update_now(&mut self, cx: &mut Context<Self>) {
+    /// "Restart to update": put the ready copy in place and restart. A copy
+    /// that cannot replace itself opens the download page instead.
+    pub(super) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
         let Some(offer) = self.update.as_mut() else {
             return;
         };
-        if matches!(offer.stage, UpdateStage::Working(_)) {
-            return;
-        }
-        let install = match &offer.install {
-            Ok(i) => i.clone(),
-            Err(_) => return self.open_release_page(cx),
+        let (install, work, unpacked) = match &offer.stage {
+            UpdateStage::Ready {
+                install,
+                work,
+                unpacked,
+            } => (install.clone(), work.clone(), unpacked.clone()),
+            UpdateStage::Manual(_) => return self.open_release_page(cx),
+            UpdateStage::Fake => {
+                offer.stage = UpdateStage::Failed(format!(
+                    "v{} is made up (PINCHLINE_UPDATE_FAKE): there is nothing to install.",
+                    offer.release.version
+                ));
+                return cx.notify();
+            }
+            // A failed one is downloaded again.
+            UpdateStage::Failed(_) => {
+                let release = offer.release.clone();
+                if let Ok(install) = this_install() {
+                    self.show_update_note(format!("Downloading v{}…", release.version), false, cx);
+                    self.get_ready(release, install, true, cx);
+                }
+                return;
+            }
+            UpdateStage::Downloading | UpdateStage::Installing => return,
         };
-        if self.composing.is_some() {
-            self.show_toast(
-                "Send or cancel what you are writing first, then update".into(),
+        if !matches!(self.composing, None | Some(Field::Filter)) {
+            self.show_update_note(
+                "Send or cancel what you are writing first, then restart".into(),
+                true,
                 cx,
             );
             return;
         }
         let release = offer.release.clone();
-        let version = release.version.to_string();
-        offer.stage = UpdateStage::Working(format!("Downloading v{version}…"));
-        self.update_notes = false;
+        offer.stage = UpdateStage::Installing;
+        self.update_notes = None;
         cx.notify();
-        let work = update::work_dir(&install);
         cx.spawn(async move |this, cx| {
-            let set =
-                |this: &gpui::WeakEntity<AppView>, cx: &mut gpui::AsyncApp, stage: UpdateStage| {
-                    let _ = this.update(cx, |v, cx| {
-                        if let Some(o) = v.update.as_mut() {
-                            o.stage = stage;
-                        }
-                        cx.notify();
-                    });
-                };
+            let r = release.clone();
+            let placed = cx
+                .background_executor()
+                .spawn(async move { put_in_place(&r, &install, &work, &unpacked) })
+                .await;
             let fail = |this: &gpui::WeakEntity<AppView>, cx: &mut gpui::AsyncApp, msg: String| {
                 eprintln!("pinchline: update failed: {msg}");
-                set(this, cx, UpdateStage::Failed(msg));
+                let _ = this.update(cx, |v, cx| {
+                    if let Some(o) = v.update.as_mut() {
+                        o.stage = UpdateStage::Failed(msg);
+                    }
+                    cx.notify();
+                });
             };
-            let (w, r) = (work.clone(), release.clone());
-            let checked = cx
-                .background_executor()
-                .spawn(async move { update::download(&SystemRunner, &r, &w) })
-                .await;
-            let checked = match checked {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&work);
-                    return fail(&this, cx, e);
-                }
-            };
-            set(
-                &this,
-                cx,
-                UpdateStage::Working(match checked.attested {
-                    Some(_) => "Checked and attested. Installing…".into(),
-                    None => "Checksum matches. Installing…".into(),
-                }),
-            );
-            let (w, i) = (work.clone(), install.clone());
-            let swapped = cx
-                .background_executor()
-                .spawn(async move {
-                    let unpacked = w.join("unpacked");
-                    update::unpack(&SystemRunner, &checked.zip, &unpacked)?;
-                    let target = update::swap(&i, &unpacked)?;
-                    let _ = std::fs::remove_dir_all(&w);
-                    Ok::<_, String>(target)
-                })
-                .await;
-            let target = match swapped {
+            let target = match placed {
                 Ok(t) => t,
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&work);
-                    return fail(&this, cx, e);
-                }
+                Err(e) => return fail(&this, cx, e),
             };
-            eprintln!("pinchline: updated to {version}, restarting");
+            eprintln!("pinchline: updated to v{}, restarting", release.version);
             if let Err(e) = update::relaunch_after_exit(&target, std::process::id()) {
                 return fail(
                     &this,
                     cx,
-                    format!("v{version} is installed; open Pinchline again yourself ({e})"),
+                    format!(
+                        "v{} is installed; open Pinchline again yourself ({e})",
+                        release.version
+                    ),
                 );
             }
-            set(&this, cx, UpdateStage::Working("Restarting…".into()));
             cx.update(|cx| cx.quit());
         })
         .detach();
     }
 
-    /// The card, under whatever else sits in the top-right corner.
-    pub(super) fn render_update_card(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    /// Open the notes: of the release ready to install, or of the one just
+    /// installed.
+    pub(super) fn open_update_notes(&mut self) {
+        self.update_notes = self
+            .update
+            .as_ref()
+            .map(|o| Notes::of(&o.release))
+            .or_else(|| self.whats_new.clone());
+        if self.update_notes.is_some() && self.whats_new.is_some() {
+            self.whats_new_seen();
+        }
+    }
+
+    /// The "What's new" button after an update goes away for good.
+    fn whats_new_seen(&mut self) {
+        if self.whats_new.is_some() {
+            let mut saved = load_saved();
+            saved.installed = None;
+            store_saved(&saved);
+        }
+    }
+
+    /// The top-right corner: a manual check's answer, "What's new" after
+    /// an update, and "Restart to update".
+    pub(super) fn render_update_corner(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let t = &self.theme;
-        let Some(offer) = self.update.as_ref() else {
-            let (text, error) = self.update_note.as_ref()?;
-            let (icon, color) = if *error {
-                (Icon::X, t.colors.deletion)
-            } else {
-                (Icon::Check, t.colors.success)
-            };
-            return Some(
-                div().child(
-                    self.card()
-                        .max_w(px(340.))
-                        .px(px(12.))
-                        .py(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(components::fs(13.))
-                        .child(components::icon(icon, 14., color))
-                        .child(div().text_color(rgb(t.colors.ink)).child(text.clone())),
-                ),
-            );
-        };
         let c = &t.colors;
-        let version = offer.release.version.to_string();
-        let btn = |id: &'static str, kind: ButtonKind, label: &str| {
-            components::button(t, id, kind, None, label, None)
-        };
-        let body = match &offer.stage {
-            UpdateStage::Working(what) => div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(self.ai_activity(what.clone())),
-            UpdateStage::Failed(msg) => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_color(rgb(c.ink))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(format!("Version v{version} was not installed")),
-                )
-                .child(self.error_details("update-error", msg))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .child(
-                            btn("update-retry", ButtonKind::Primary, "Try again").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_now(cx);
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                        .child(
-                            btn("update-page", ButtonKind::Secondary, "Download page")
-                                .on_click(cx.listener(|this, _, _, cx| this.open_release_page(cx))),
-                        )
-                        .child(btn("update-close", ButtonKind::Ghost, "Close").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.update_later();
-                                cx.notify();
-                            }),
-                        )),
-                ),
-            UpdateStage::Offered => {
-                let main = match &offer.install {
-                    Ok(_) => btn("update-now", ButtonKind::Primary, "Update now").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.update_now(cx);
-                            cx.notify();
-                        }),
-                    ),
-                    Err(_) => btn("update-page", ButtonKind::Primary, "Download")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_release_page(cx))),
-                };
+        let mut out = Vec::new();
+        if let Some((text, error)) = self.update_note.as_ref() {
+            let (icon, color) = if *error {
+                (Icon::X, c.deletion)
+            } else {
+                (Icon::Check, c.success)
+            };
+            out.push(
+                self.card()
+                    .max_w(px(340.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(components::fs(13.))
+                    .child(components::icon(icon, 14., color))
+                    .child(div().text_color(rgb(c.ink)).child(text.clone()))
+                    .into_any_element(),
+            );
+        }
+        if let Some(n) = &self.whats_new {
+            out.push(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(8.))
+                    .items_center()
+                    .gap(px(2.))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(components::icon(Icon::Sparkles, 16., c.brand))
-                            .child(
-                                div()
-                                    .text_color(rgb(c.ink))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("Version v{version} is available")),
-                            ),
+                        components::button(
+                            t,
+                            "whats-new",
+                            ButtonKind::Secondary,
+                            Some(Icon::Sparkles),
+                            &format!("What's new in v{}", n.version),
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_notes();
+                            this.whats_new = None;
+                            cx.notify();
+                        })),
                     )
-                    .child(div().text_color(rgb(c.muted)).child(match &offer.install {
-                        Ok(_) => {
-                            "Updating restarts Pinchline; your reviews and drafts stay.".to_string()
-                        }
-                        Err(why) => why.clone(),
-                    }))
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .child(main)
-                            .child(
-                                btn("update-notes", ButtonKind::Secondary, "What's new").on_click(
+                        components::button(
+                            t,
+                            "whats-new-close",
+                            ButtonKind::Ghost,
+                            Some(Icon::X),
+                            "",
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.whats_new_seen();
+                            this.whats_new = None;
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let Some(offer) = self.update.as_ref() else {
+            return out;
+        };
+        let version = offer.release.version.to_string();
+        let restart = |label: String| {
+            components::button(
+                t,
+                "restart-to-update",
+                ButtonKind::Secondary,
+                Some(Icon::Sparkles),
+                &label,
+                None,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.restart_to_update(cx);
+                cx.notify();
+            }))
+            .into_any_element()
+        };
+        match &offer.stage {
+            UpdateStage::Downloading => {}
+            UpdateStage::Ready { .. } | UpdateStage::Fake => {
+                out.push(restart("Restart to update".into()))
+            }
+            UpdateStage::Manual(_) => out.push(restart(format!("v{version} is available"))),
+            UpdateStage::Installing => out.push(
+                self.card()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(components::fs(13.))
+                    .child(self.ai_activity("Restarting…"))
+                    .into_any_element(),
+            ),
+            UpdateStage::Failed(msg) => {
+                let btn = |id: &'static str, kind: ButtonKind, label: &str| {
+                    components::button(t, id, kind, None, label, None)
+                };
+                out.push(
+                    self.card()
+                        .id("update-card")
+                        .occlude()
+                        .w(px(340.))
+                        .p(px(14.))
+                        .shadow_lg()
+                        .text_size(components::fs(13.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_color(rgb(c.ink))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(format!("Version v{version} was not installed")),
+                        )
+                        .child(self.error_details("update-error", msg))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(
+                                    btn("update-retry", ButtonKind::Primary, "Try again").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.restart_to_update(cx);
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    btn("update-page", ButtonKind::Secondary, "Download page")
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.open_release_page(cx)
+                                            }),
+                                        ),
+                                )
+                                .child(btn("update-close", ButtonKind::Ghost, "Close").on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.update_notes = true;
+                                        if let Some(o) = this.update.take() {
+                                            this.update_closed = Some(o.release.version);
+                                        }
                                         cx.notify();
                                     }),
-                                ),
-                            )
-                            .child(btn("update-later", ButtonKind::Ghost, "Later").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_later();
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("update-skip")
-                            .cursor_pointer()
-                            .text_color(rgb(c.faint))
-                            .hover(|d| d.text_color(rgb(c.muted)))
-                            .child("Skip this version")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.update_skip();
-                                cx.notify();
-                            })),
-                    )
+                                )),
+                        )
+                        .into_any_element(),
+                );
             }
-        };
-        Some(
-            div().child(
-                self.card()
-                    .id("update-card")
-                    .occlude()
-                    .w(px(340.))
-                    .p(px(14.))
-                    .shadow_lg()
-                    .text_size(components::fs(13.))
-                    .child(body),
-            ),
-        )
+        }
+        out
     }
 
     /// "What's new": the release notes over the screen.
     pub(super) fn render_update_notes(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if !self.update_notes {
-            return None;
-        }
-        let offer = self.update.as_ref()?;
+        let n = self.update_notes.as_ref()?;
         let t = &self.theme;
-        let notes = notes_body(&offer.release.notes);
+        let notes = notes_body(&n.notes);
         let blocks = markdown::parse(&notes);
-        let can_update = offer.install.is_ok() && offer.stage == UpdateStage::Offered;
+        let can_restart = self.update.as_ref().is_some_and(|o| {
+            o.release.version.to_string() == n.version
+                && matches!(o.stage, UpdateStage::Ready { .. } | UpdateStage::Fake)
+        });
+        let page = n.page.clone();
         Some(
             div()
                 .absolute()
@@ -546,7 +720,7 @@ impl AppView {
                                     div()
                                         .text_size(components::fs(22.))
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .child(format!("What's new in v{}", offer.release.version)),
+                                        .child(format!("What's new in v{}", n.version)),
                                 )
                                 .child(
                                     div()
@@ -556,7 +730,7 @@ impl AppView {
                                         .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                                         .child(components::hint(t, "esc", "close"))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.update_notes = false;
+                                            this.update_notes = None;
                                             cx.notify();
                                         })),
                                 ),
@@ -573,47 +747,47 @@ impl AppView {
                             div()
                                 .flex()
                                 .gap(px(6.))
-                                .when(can_update, |d| {
+                                .when(can_restart, |d| {
                                     d.child(
                                         components::button(
                                             t,
                                             "notes-update",
                                             ButtonKind::Primary,
                                             None,
-                                            "Update now",
+                                            "Restart to update",
                                             Some("↵"),
                                         )
                                         .on_click(
                                             cx.listener(|this, _, _, cx| {
-                                                this.update_now(cx);
+                                                this.restart_to_update(cx);
                                                 cx.notify();
                                             }),
                                         ),
                                     )
                                 })
-                                .child(
-                                    components::button(
-                                        t,
-                                        "notes-page",
-                                        ButtonKind::Secondary,
-                                        None,
-                                        "Open on GitHub",
-                                        None,
+                                .when(!page.is_empty(), |d| {
+                                    d.child(
+                                        components::button(
+                                            t,
+                                            "notes-page",
+                                            ButtonKind::Secondary,
+                                            None,
+                                            "Open on GitHub",
+                                            None,
+                                        )
+                                        .on_click(move |_, _, cx| cx.open_url(&page)),
                                     )
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.open_release_page(cx)),
-                                    ),
-                                ),
+                                }),
                         ),
                 ),
         )
     }
 
-    /// Keys while "What's new" is open: esc closes, ↵ updates.
+    /// Keys while "What's new" is open: esc closes, ↵ restarts to update.
     pub(super) fn update_notes_key(&mut self, action: KeyAction, cx: &mut Context<Self>) {
         match action {
-            KeyAction::Cancel => self.update_notes = false,
-            KeyAction::Confirm => self.update_now(cx),
+            KeyAction::Cancel => self.update_notes = None,
+            KeyAction::Confirm => self.restart_to_update(cx),
             _ => {}
         }
         cx.notify();
