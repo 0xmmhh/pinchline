@@ -177,6 +177,42 @@ impl AppView {
         self.nav.open_pr(number);
     }
 
+    /// From the queue, ↵ goes to the code (user, 2026-12-15: the preview
+    /// already showed the description). A PR still checking out shows the
+    /// description page while it waits, then starts by itself.
+    pub(super) fn open_and_start(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.open_target(target, cx);
+        self.start_when_ready = true;
+        self.start_if_ready(cx);
+    }
+
+    /// Start the review `open_and_start` waits for, once it can.
+    pub(super) fn start_if_ready(&mut self, cx: &mut Context<Self>) {
+        if !self.start_when_ready || !matches!(self.nav.screen, Screen::Description { .. }) {
+            return;
+        }
+        let ready = match (&self.prepare, &self.open) {
+            (Prepare::Ready(p, _), Some(Target::Pr(open))) => p == open,
+            (Prepare::Failed(p, _), Some(Target::Pr(open))) if p == open => {
+                // The page says what went wrong.
+                self.start_when_ready = false;
+                return;
+            }
+            (_, Some(Target::Local)) => true,
+            _ => self.can_resume(),
+        };
+        if !ready {
+            return;
+        }
+        self.start_when_ready = false;
+        self.confirm_description();
+        if std::mem::take(&mut self.conv_refresh) {
+            self.load_conversation(cx);
+        }
+        self.after_start_hooks(cx);
+        cx.notify();
+    }
+
     pub(super) fn pick_local_repository(&mut self, cx: &mut Context<Self>) {
         let selected = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
@@ -471,6 +507,11 @@ impl AppView {
                 if let Some(job) = job {
                     view.spawn_planning(job, cx);
                 }
+                // A cached plan was saved for the queue's preview just now
+                // (user, 2026-12-15: the queue said "Generating" while the
+                // review already had its summary).
+                view.preview_plan_changed();
+                view.start_if_ready(cx);
                 // T-117: the review on screen is of an older head (the cached
                 // detail opened it): switch to the new one, same tab.
                 if let Screen::Workspace { tab, .. } = view.nav.screen

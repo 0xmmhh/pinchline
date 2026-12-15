@@ -268,7 +268,7 @@ impl AppView {
                 }
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
-                        self.open_target(target, cx);
+                        self.open_and_start(target, cx);
                     } else if self.queue_needs_setup() {
                         // The empty queue's "Sign in with GitHub" (↵).
                         self.open_setup(cx);
@@ -276,7 +276,7 @@ impl AppView {
                 }
                 KeyAction::ReviewFirst => {
                     if let Some(target) = self.queue.select_first_waiting() {
-                        self.open_target(target, cx);
+                        self.open_and_start(target, cx);
                     }
                 }
                 KeyAction::Refresh => self.refresh_queue(cx),
@@ -319,7 +319,11 @@ impl AppView {
                 | KeyAction::HalfPageUp
                 | KeyAction::GoTop
                 | KeyAction::GoBottom => scroll_by(&self.desc_scroll, action),
-                KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
+                KeyAction::BackToQueue | KeyAction::Cancel => {
+                    // Leaving while it checks out: don't start it later.
+                    self.start_when_ready = false;
+                    self.nav.back();
+                }
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {

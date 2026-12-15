@@ -385,6 +385,8 @@ pub struct AppView {
     ask_open: bool,
     /// D1: the AI summary pane beside the code, whether it has the keys,
     /// its Description tab, the note under its cursor, its scroll.
+    /// ↵ in the queue: start the review as soon as the PR is checked out.
+    start_when_ready: bool,
     summary_open: bool,
     summary_keys: bool,
     summary_desc: bool,
@@ -1095,6 +1097,7 @@ impl AppView {
             comment_handler: None,
             row_handler: None,
             ask_open: false,
+            start_when_ready: false,
             summary_open: false,
             summary_keys: false,
             summary_desc: false,

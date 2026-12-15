@@ -247,10 +247,6 @@ impl AppView {
         match &self.prepare {
             Prepare::Running(p) if p == pr => return Ai::CheckingOut,
             Prepare::Ready(p, session) if p == pr => {
-                if session.planned_by_agent {
-                    // Cached a moment ago; the file is read on the next plan.
-                    return Ai::CheckingOut;
-                }
                 if let Some(since) = self.planning_since(session) {
                     return Ai::Planning(since);
                 }
@@ -280,13 +276,8 @@ impl AppView {
         let pane = div()
             .id("queue-preview")
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
             .overflow_y_scroll()
-            .rounded(px(card_radius()))
-            .bg(rgba(t.colors.glass_surface))
-            .border_1()
-            .border_color(rgba(t.colors.hairline_strong))
             .px(px(26.))
             .py(px(20.))
             .flex()
@@ -294,20 +285,28 @@ impl AppView {
             .gap(px(16.));
         let body = match self.queue.target() {
             Some(Target::Pr(pr)) => self.preview_pr(&pr, cx),
-            Some(Target::Local) => self.preview_local(cx),
+            Some(Target::Local) => self.preview_local(),
             None => div()
                 .text_color(rgb(t.colors.muted))
                 .child("Nothing selected"),
         };
+        let start = self.queue.target().is_some();
         div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(card_radius()))
+            .bg(rgba(t.colors.glass_surface))
+            .border_1()
+            .border_color(rgba(t.colors.hairline_strong))
             .child(pane.child(body))
+            .when(start, |d| d.child(self.preview_start(cx)))
     }
 
-    fn preview_local(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn preview_local(&self) -> gpui::Div {
         let t = &self.theme;
         let l = self.local_session();
         div()
@@ -335,7 +334,6 @@ impl AppView {
                         format!("{} changes in {} files", l.hunks.len(), l.steps.len())
                     }),
             )
-            .child(self.preview_actions(None, cx))
     }
 
     fn preview_pr(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
@@ -474,7 +472,6 @@ impl AppView {
                     .child(queue::plain_title(&title)),
             )
             .child(chips)
-            .child(self.preview_actions(Some(pr), cx))
             .child(self.preview_ai_box(pr, cx))
             .child(
                 div()
@@ -486,38 +483,34 @@ impl AppView {
             )
     }
 
-    fn preview_actions(&self, pr: Option<&PrRef>, cx: &mut Context<Self>) -> gpui::Div {
+    /// "Start the review", larger and centred at the foot of the preview
+    /// as on the description page (user, 2026-12-15); "Open on GitHub" is in
+    /// the top bar.
+    fn preview_start(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
+        // Its own strip under the text, so it never covers a line.
         div()
+            .flex_none()
+            .py(px(14.))
+            .border_t_1()
+            .border_color(rgba(t.colors.hairline))
             .flex()
-            .flex_wrap()
-            .gap(px(8.))
+            .justify_center()
             .child(
                 components::button(
                     t,
                     "preview-start",
                     ButtonKind::Primary,
-                    None,
+                    Some(Icon::ArrowRight),
                     "Start the review",
                     Some(&self.kl(KeyAction::Confirm)),
                 )
+                .h(px(40.))
+                .px(px(18.))
+                .rounded(px(crate::settings::pill()))
+                .text_size(crate::components::fs(16.))
                 .on_click(cx.listener(|this, _, _, cx| this.dispatch(KeyAction::Confirm, cx))),
             )
-            .when(pr.is_some(), |d| {
-                d.child(
-                    components::button(
-                        t,
-                        "preview-github",
-                        ButtonKind::Secondary,
-                        None,
-                        "Open on GitHub",
-                        Some(&self.kl(KeyAction::OpenOnGithub)),
-                    )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(KeyAction::OpenOnGithub, cx)),
-                    ),
-                )
-            })
     }
 
     /// The agent's part: its summary, steps and notes; else one row that
