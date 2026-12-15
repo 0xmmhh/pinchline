@@ -147,6 +147,12 @@ impl AppView {
             }
             return cx.notify();
         }
+        // esc puts an error away first; it stays up until then.
+        if action == KeyAction::Cancel && self.toast_error && self.toast.is_some() {
+            self.toast = None;
+            self.toast_error = false;
+            return cx.notify();
+        }
         if self.overlay_open() && matches!(action, KeyAction::NextTab | KeyAction::PrevTab) {
             return;
         }

@@ -389,6 +389,8 @@ pub struct AppView {
     /// its Description tab, the note under its cursor, its scroll.
     /// ↵ in the queue: start the review as soon as the PR is checked out.
     start_when_ready: bool,
+    /// The error page's "Details" are open.
+    error_details_open: bool,
     summary_open: bool,
     summary_keys: bool,
     summary_desc: bool,
@@ -747,8 +749,9 @@ struct CopyText(String);
 /// Opacity of an approved, folded row that is not selected (T-130).
 const APPROVED_DIM: f32 = 0.6;
 
-/// How long an error toast stays up.
-const TOAST_ERROR: Duration = Duration::from_millis(9000);
+/// How long an error toast stays up: until esc or the next toast (user,
+/// 2026-12-15: so it is not missed).
+const TOAST_ERROR: Duration = Duration::from_secs(60 * 60);
 
 /// How long a toast stays up.
 const TOAST: Duration = Duration::from_millis(1600);
@@ -1101,6 +1104,7 @@ impl AppView {
             row_handler: None,
             ask_open: false,
             start_when_ready: false,
+            error_details_open: false,
             summary_open: false,
             summary_keys: false,
             summary_desc: false,
