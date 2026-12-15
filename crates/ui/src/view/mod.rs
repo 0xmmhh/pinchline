@@ -11,6 +11,7 @@ mod permits;
 mod picker;
 mod search;
 pub(crate) use search::find_all;
+mod queue_preview;
 mod queue_screen;
 mod render;
 mod script;
@@ -391,6 +392,15 @@ pub struct AppView {
     narrow: bool,
     /// The window's width (last frame).
     win_w: f32,
+    /// The queue's preview: what is known per PR (by key), the PR it shows,
+    /// the latest selection (older settle timers see it changed), a PR to
+    /// prepare once GitHub has told its head, and whether the top waiting
+    /// PR was prepared this run.
+    previews: HashMap<String, queue_preview::Preview>,
+    preview_for: Option<PrRef>,
+    preview_gen: u64,
+    prepare_when_fetched: Option<PrRef>,
+    auto_prepared: bool,
     win_h: f32,
     /// Time spent on each review (session key), counted between keys and
     /// clicks less than [`IDLE`] apart (T-116).
@@ -486,6 +496,8 @@ struct PlanJob {
     key: String,
     cwd: std::path::PathBuf,
     req: agent::PlanRequest,
+    /// The PR, to cache the plan even if its review is gone by then.
+    pr: Option<git::PrDetail>,
 }
 
 /// Use the cached plan of `s` if there is one; otherwise the job to ask the
@@ -496,12 +508,14 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
     }
     if let Some(plan) = s.cached_plan() {
         s.apply_plan(&plan, true);
+        s.remember_ready(&plan);
         return None;
     }
     Some(PlanJob {
         key: s.key.clone(),
         cwd: s.repo.clone(),
         req: s.plan_request(),
+        pr: s.pr.clone(),
     })
 }
 
@@ -1081,6 +1095,11 @@ impl AppView {
             desc_draft: None,
             narrow: false,
             win_w: 1280.,
+            previews: HashMap::new(),
+            preview_for: None,
+            preview_gen: 0,
+            prepare_when_fetched: None,
+            auto_prepared: false,
             win_h: 800.,
             active: HashMap::new(),
             last_input: None,

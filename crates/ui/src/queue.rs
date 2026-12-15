@@ -121,7 +121,7 @@ impl QueueModel {
             .unwrap_or(0);
     }
 
-    /// Open PR count (the "58 open pull requests" subtitle and `Queue · N`).
+    /// Open PR count (the "58 open pull requests" subtitle and `Queue N`).
     pub fn count(&self) -> usize {
         self.items.len()
     }

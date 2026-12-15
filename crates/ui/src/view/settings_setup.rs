@@ -355,6 +355,7 @@ impl AppView {
                             KeyAction::ReviewFirst,
                             "Start with the first PR waiting for you",
                         ),
+                        row(KeyAction::Prepare, "Have the agent prepare the selected PR"),
                         row(KeyAction::Filter, "Filter the queue"),
                         row(KeyAction::Refresh, "Refresh from GitHub"),
                         row(KeyAction::OpenLocal, "Open a local repository"),

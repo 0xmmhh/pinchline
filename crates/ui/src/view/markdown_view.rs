@@ -446,9 +446,8 @@ impl AppView {
                     .text_color(rgb(t.diff.text))
                     .children(code.lines().map(|l| div().child(l.to_string()))),
                 Block::Quote(runs) => div()
-                    .pl(px(14.))
-                    .border_l_2()
-                    .border_color(rgba(t.colors.hairline_strong))
+                    .pl(px(16.))
+                    .italic()
                     .text_color(rgb(t.colors.muted))
                     .child(styled(runs, body.0, body.1)),
                 Block::Rule => div()

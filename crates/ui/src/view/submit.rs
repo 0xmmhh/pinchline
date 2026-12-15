@@ -597,8 +597,6 @@ impl AppView {
                                 .px(px(12.))
                                 .py(px(7.))
                                 .rounded(px(crate::settings::rr(6.)))
-                                .border_l(px(2.))
-                                .border_color(rgb(t.colors.brand))
                                 .bg(rgba(t.colors.glass_subtle))
                                 .text_size(crate::components::fs(14.))
                                 .child(

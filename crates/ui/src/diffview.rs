@@ -922,7 +922,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(rgb(t.colors.muted))
-                            .child(format!("· {place}")),
+                            .child(place.clone()),
                     )
                     .when(ui.ai, |d| d.child(ai("Rewrite with AI").h(px(24.))))
                     .child(
@@ -987,7 +987,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
 }
 
 /// A note or comment under its line (UI review 2026-12-15, A): an
-/// annotation, not a card. A 2 px bar in `accent` on its left, one header
+/// annotation, not a card. No bar on its side (the user: never); one header
 /// row (who, tag, when; its buttons on the right while the cursor is on its
 /// line or the pointer over it), then the text at 13 px, a step above the
 /// code. `lines` lines of text (`rows::card_height`); 0 shows the header
@@ -997,7 +997,6 @@ fn card(
     t: &Theme,
     cx: &Ctx,
     group: gpui::SharedString,
-    accent: u32,
     focused: bool,
     header: gpui::Div,
     text: &str,
@@ -1021,8 +1020,6 @@ fn card(
                 .group(group.clone())
                 .size_full()
                 .rounded(px(crate::settings::rr(6.)))
-                .border_l(px(2.))
-                .border_color(rgb(accent))
                 .bg(rgba(if focused {
                     t.colors.glass_hover
                 } else {
@@ -1205,7 +1202,6 @@ fn note_row(
         t,
         cx,
         format!("note-card-{idx}").into(),
-        tag_color,
         focused,
         header,
         text,
@@ -1273,16 +1269,17 @@ fn comment_row(
         .when(!card_model.pending && !card_model.when.is_empty(), |d| {
             d.child(card_aside(t, card_model.when.clone()))
         })
-        .when_some(card_model.thread.as_ref().filter(|m| m.resolved), |d, m| {
-            d.child(card_tag("Resolved".into(), t.colors.success))
-                .children(m.by.clone().map(|by| card_aside(t, format!("by {by}"))))
-        })
+        // Who resolved it is not worth the room (user, 2026-12-15).
+        .when(
+            card_model.thread.as_ref().is_some_and(|m| m.resolved),
+            |d| d.child(card_tag("Resolved".into(), t.colors.success)),
+        )
         .when(card_model.replies > 0, |d| {
             d.child(card_aside(
                 t,
                 match card_model.replies {
-                    1 => "· 1 reply".to_string(),
-                    n => format!("· {n} replies"),
+                    1 => "1 reply".to_string(),
+                    n => format!("{n} replies"),
                 },
             ))
         });
@@ -1318,18 +1315,10 @@ fn comment_row(
                 NoteAct::Expand,
             ))
         });
-    let accent = if card_model.pending {
-        t.colors.brand
-    } else if resolved {
-        t.colors.success
-    } else {
-        t.colors.faint
-    };
     card(
         t,
         cx,
         format!("comment-card-{}", card_model.key).into(),
-        accent,
         focused,
         header,
         &card_model.text,

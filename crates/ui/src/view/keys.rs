@@ -280,6 +280,7 @@ impl AppView {
                     }
                 }
                 KeyAction::Refresh => self.refresh_queue(cx),
+                KeyAction::Prepare => self.prepare_selected(cx),
                 // `/` filters the queue; esc drops the filter (T-117).
                 KeyAction::Filter => {
                     self.composing = Some(Field::Filter);
@@ -1050,13 +1051,11 @@ impl AppView {
                     -step
                 });
             }
+            // Tab and ⇧Tab go round all three tabs; "Finish review" was
+            // only reachable by `v` or a click (user, 2026-12-15).
             KeyAction::NextTab | KeyAction::PrevTab if self.s.pr.is_some() => {
                 if let Screen::Workspace { tab, .. } = self.nav.screen {
-                    self.select_tab(if tab == Tab::Conversation {
-                        Tab::Changes
-                    } else {
-                        Tab::Conversation
-                    });
+                    self.select_tab(next_tab(tab, a == KeyAction::NextTab));
                 }
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
@@ -1172,5 +1171,25 @@ impl AppView {
             self.composing = None;
             self.focus_field = Some(None);
         }
+    }
+}
+
+/// The tab after `tab` (or before it), round the three a PR has.
+fn next_tab(tab: Tab, forward: bool) -> Tab {
+    const ORDER: [Tab; 3] = [Tab::Changes, Tab::Conversation, Tab::Verdict];
+    let i = ORDER.iter().position(|x| *x == tab).unwrap_or(0);
+    ORDER[if forward { (i + 1) % 3 } else { (i + 2) % 3 }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_goes_round_all_three_tabs() {
+        assert_eq!(next_tab(Tab::Changes, true), Tab::Conversation);
+        assert_eq!(next_tab(Tab::Conversation, true), Tab::Verdict);
+        assert_eq!(next_tab(Tab::Verdict, true), Tab::Changes);
+        assert_eq!(next_tab(Tab::Changes, false), Tab::Verdict);
     }
 }

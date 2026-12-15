@@ -401,6 +401,14 @@ impl Session {
         if let (Some(st), Ok(json)) = (&self.store, serde_json::to_string(plan)) {
             let _ = st.plan_cache_put(&self.key, &key, &json);
         }
+        self.remember_ready(plan);
+    }
+
+    /// Tell the queue's preview this PR's plan is made, for its head.
+    pub fn remember_ready(&self, plan: &agent::Plan) {
+        if let Some(d) = &self.pr {
+            save_ready(d, plan);
+        }
     }
 
     /// Lines of `path` in the working tree (cached). Empty when unreadable/demo.
@@ -779,6 +787,53 @@ fn read_inside(repo: &Path, path: &str) -> Option<String> {
         return None;
     }
     std::fs::read_to_string(full).ok()
+}
+
+/// A PR's plan as the queue's preview needs it: the head it was made for,
+/// so a push since shows "not prepared" again (2026-12-15).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ReadyPlan {
+    pub head_sha: String,
+    pub plan: agent::Plan,
+}
+
+fn ready_key(pr: &git::PrRef) -> String {
+    format!("ready-{}-{}-{}", pr.owner, pr.repo, pr.number)
+}
+
+/// The plan last made for `pr`, whatever its head.
+pub fn load_ready(pr: &git::PrRef) -> Option<ReadyPlan> {
+    git::JsonCache::new(git::JsonCache::default_dir())
+        .load::<ReadyPlan>(&ready_key(pr))
+        .map(|c| c.value)
+}
+
+fn save_ready(detail: &git::PrDetail, plan: &agent::Plan) {
+    if crate::worst::enabled() {
+        return;
+    }
+    let ready = ReadyPlan {
+        head_sha: detail.head_sha.clone(),
+        plan: plan.clone(),
+    };
+    let _ = git::JsonCache::new(git::JsonCache::default_dir()).save(&ready_key(&detail.pr), &ready);
+}
+
+/// A plan that came back after its review was closed (the queue prepared
+/// it, then you opened another PR): cached all the same, so the agent's
+/// work is not lost.
+pub fn cache_orphan_plan(
+    session_key: &str,
+    plan_key: &str,
+    pr: Option<&git::PrDetail>,
+    plan: &agent::Plan,
+) {
+    if let (Some(st), Ok(json)) = (app_store(), serde_json::to_string(plan)) {
+        let _ = st.plan_cache_put(session_key, plan_key, &json);
+    }
+    if let Some(d) = pr {
+        save_ready(d, plan);
+    }
 }
 
 /// The app's database of review progress (`pinchline.db` in the app folder).
