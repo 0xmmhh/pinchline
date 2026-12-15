@@ -410,7 +410,9 @@ impl AppView {
     /// Keys of the Verdict tab: `j/k` scroll, `↵` writes the verdict,
     /// `Y` copies the review for an agent.
     pub(super) fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
-        if let Some(sent) = self.sent_view() {
+        // Held comments show the form over the sent card (`render_verdict`),
+        // so the keys are the form's then too: ↵ writes, not "review again".
+        if let Some(sent) = self.sent_view().filter(|_| self.s.drafts().is_empty()) {
             match action {
                 // One level back: the code, not the queue (user, 2026-12-07).
                 KeyAction::BackToQueue => {
