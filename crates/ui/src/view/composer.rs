@@ -68,6 +68,9 @@ impl AppView {
     }
 
     pub(super) fn close_composer(&mut self) {
+        // An answer "Ask omp" is still writing goes nowhere now.
+        self.suggest_gen += 1;
+        self.suggest_busy = false;
         self.fx.composer_out = None;
         self.suggesting = false;
         self.suggest_rows = 0;
@@ -291,6 +294,7 @@ impl AppView {
         let (key, cwd) = (self.s.key.clone(), self.s.repo.clone());
         let agent_slot = self.ask_agent.clone();
         self.suggest_busy = true;
+        let turn = self.suggest_gen;
         let job = cx.background_executor().spawn(async move {
             let client = {
                 let mut slot = agent_slot.lock().map_err(|_| "agent lock".to_string())?;
@@ -327,6 +331,10 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
+                // Stopped with esc, or the comment was closed.
+                if view.suggest_gen != turn || view.composer_at.is_none() {
+                    return;
+                }
                 view.suggest_busy = false;
                 match result.map(|a| extract_code(&a)) {
                     Ok(Some(code)) if view.suggesting => {
@@ -413,8 +421,7 @@ impl AppView {
         rows.clamp(1, 12) as u8
     }
 
-    /// The composer's height: the comment, the suggestion box when open and
-    /// a second button row when the window is narrow.
+    /// The composer's height: the comment and the suggestion box when open.
     pub(super) fn composer_height(&self) -> f32 {
         rows::composer_h(self.composer_lines)
             + if self.suggesting {
@@ -422,36 +429,6 @@ impl AppView {
             } else {
                 0.
             }
-            + if self.composer_two_rows() {
-                rows::COMPOSER_BUTTONS_H
-            } else {
-                0.
-            }
-    }
-
-    /// The composer's buttons do not fit on one row in the diff's width
-    /// (user, 2026-12-13: they ran out of the card).
-    pub(super) fn composer_two_rows(&self) -> bool {
-        let width = f32::from(self.scroll.bounds().size.width);
-        // Card margins and padding; then each button at about 9 px a
-        // character of label and key, its padding and the gaps.
-        let room = width - 28. - 22.;
-        let button = |label: &str, key: &str| {
-            (label.chars().count() + key.chars().count()) as f32 * 9. + 2. * 10. + 18. + 10.
-        };
-        let mut need = button("Cancel", "esc") + button("Add to review", "⌘↵");
-        if self.s.pr.is_some() {
-            need += button("Comment now", "⌥⌘↵");
-        }
-        need += if self.suggesting {
-            0.
-        } else {
-            button("Suggest a change", "^G")
-        };
-        if self.agent_available() && !self.suggesting {
-            need += button("Suggest with AI", "^⇧G");
-        }
-        width > 0. && need > room
     }
 
     /// [`text_rows`] for the comment field as wide as the diff is now.

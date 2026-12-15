@@ -37,8 +37,6 @@ pub const SUGGEST_LABEL_H: f32 = 24.;
 pub fn suggest_code_h(code: u8) -> f32 {
     f32::from(code.max(1)) * LINE_H + 16.
 }
-/// A second row for the composer's buttons when one row is too narrow.
-pub const COMPOSER_BUTTONS_H: f32 = 28. + 8.;
 /// A note or comment card without its text: 4 px above and below it, its
 /// padding (6 above, 7 below), the header row (20 px) and the 3 px gap under
 /// it (UI review 2026-12-15, A: an annotation, not a card; it was 107 px).

@@ -327,7 +327,11 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel && self.in_composer() {
+                if action == KeyAction::Cancel && self.in_composer() && self.suggest_busy {
+                    // esc while the agent writes stops it, the comment stays.
+                    self.suggest_busy = false;
+                    self.suggest_gen += 1;
+                } else if action == KeyAction::Cancel && self.in_composer() {
                     self.cancel_composer();
                 } else if action == KeyAction::Cancel && self.ask_open {
                     // esc in the Ask field closes the panel at once.
