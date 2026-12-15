@@ -2156,18 +2156,28 @@ impl AppView {
                     )
                 })
                 .child(
-                    components::button(
-                        t,
-                        "toast-error-copy",
-                        components::ButtonKind::Card,
-                        None,
-                        "Copy error",
-                        None,
-                    )
-                    .h(px(24.))
-                    .on_click(move |_, w, cx| {
-                        crate::chrome::send(w, Box::new(super::CopyText(copy.clone())), cx)
-                    }),
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            components::button(
+                                t,
+                                "toast-error-copy",
+                                components::ButtonKind::Card,
+                                None,
+                                "Copy error",
+                                None,
+                            )
+                            .h(px(24.))
+                            .on_click(move |_, w, cx| {
+                                crate::chrome::send(w, Box::new(super::CopyText(copy.clone())), cx)
+                            }),
+                        )
+                        .child(div().flex_1())
+                        .child(components::keycap(t, "esc"))
+                        .child(div().text_color(rgb(t.colors.muted)).child("close")),
                 )
         })
     }

@@ -663,10 +663,125 @@ impl AppView {
         )
     }
 
+    /// The PR could not be loaded (user, 2026-12-15, the error page in
+    /// `popups-mock.html`): what happened in plain words, a key for each
+    /// way out, and gh's own words under "Details". The half-built page it
+    /// replaces showed "Open", an empty avatar and "Checking out…" forever.
+    fn render_open_error(&self, pr: &PrRef, err: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let t = &self.theme;
+        let e = err.to_ascii_lowercase();
+        let missing = e.contains("could not resolve to a pullrequest")
+            || e.contains("not found")
+            || e.contains("404");
+        // "Could not resolve to a PullRequest" is no DNS failure.
+        let offline = !missing && queue::is_network_error(err);
+        let title = if offline {
+            "GitHub can't be reached".to_string()
+        } else {
+            format!("Can't open {} #{}", pr.repo, pr.number)
+        };
+        let text = if offline {
+            "Pinchline couldn't reach github.com. Check the connection and try again.".to_string()
+        } else if missing {
+            format!(
+                "GitHub has no pull request #{} in {}/{}. It may be in another repository, \
+                 or you may not have access to it.",
+                pr.number, pr.owner, pr.repo
+            )
+        } else {
+            "GitHub answered with an error. The details say what it was.".to_string()
+        };
+        let open = self.error_details_open;
+        let act = |id: &'static str, kind, label: &str, key: String, a: KeyAction| {
+            components::button(t, id, kind, None, label, Some(&key))
+                .on_click(cx.listener(move |this, _, _, cx| this.dispatch(a, cx)))
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(540.))
+                    .max_w_full()
+                    .px(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .size(px(36.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(components::with_alpha(t.colors.deletion, 0x22)))
+                            .text_color(rgb(t.colors.deletion))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("!"),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::components::fs(20.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(div().text_color(rgb(t.colors.muted)).child(text))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(act(
+                                "error-back",
+                                ButtonKind::Primary,
+                                "Back to the queue",
+                                "esc".into(),
+                                KeyAction::Cancel,
+                            ))
+                            .child(act(
+                                "error-retry",
+                                ButtonKind::Secondary,
+                                "Try again",
+                                self.kl(KeyAction::Refresh),
+                                KeyAction::Refresh,
+                            ))
+                            .when(!offline, |d| {
+                                d.child(act(
+                                    "error-github",
+                                    ButtonKind::Ghost,
+                                    "Open on GitHub",
+                                    self.kl(KeyAction::OpenOnGithub),
+                                    KeyAction::OpenOnGithub,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("error-details-toggle")
+                            .cursor_pointer()
+                            .mt(px(4.))
+                            .text_size(crate::components::fs(13.))
+                            .text_color(rgb(t.colors.faint))
+                            .hover(|d| d.text_color(rgb(t.colors.muted)))
+                            .child(if open { "⌄ Details" } else { "› Details" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.error_details_open = !this.error_details_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(open, |d| d.child(self.error_details("open-error", err))),
+            )
+    }
+
     pub(super) fn render_pr_description(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let item = self.queue.item(pr);
         let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
+        if let (None, Some(err)) = (detail, &self.detail_error) {
+            return self.render_open_error(pr, err, cx);
+        }
         let title = queue::plain_title(
             &detail
                 .map(|d| d.title.clone())
