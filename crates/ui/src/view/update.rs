@@ -551,70 +551,21 @@ impl AppView {
                     .into_any_element(),
             );
         }
-        if let Some(n) = &self.whats_new {
-            out.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        components::button(
-                            t,
-                            "whats-new",
-                            ButtonKind::Secondary,
-                            Some(Icon::Sparkles),
-                            &format!("What's new in v{}", n.version),
-                            None,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_update_notes();
-                            this.whats_new = None;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        components::button(
-                            t,
-                            "whats-new-close",
-                            ButtonKind::Ghost,
-                            Some(Icon::X),
-                            "",
-                            None,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.whats_new_seen();
-                            this.whats_new = None;
-                            cx.notify();
-                        })),
-                    )
-                    .into_any_element(),
-            );
+        // On the queue they sit with its other buttons (user, 2026-12-15:
+        // the corner did not line up with them).
+        let corner = !matches!(self.nav.screen, Screen::Queue);
+        if corner {
+            out.extend(self.update_buttons(cx));
         }
         let Some(offer) = self.update.as_ref() else {
             return out;
         };
         let version = offer.release.version.to_string();
-        let restart = |label: String| {
-            components::button(
-                t,
-                "restart-to-update",
-                ButtonKind::Secondary,
-                Some(Icon::Sparkles),
-                &label,
-                None,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.restart_to_update(cx);
-                cx.notify();
-            }))
-            .into_any_element()
-        };
         match &offer.stage {
-            UpdateStage::Downloading => {}
-            UpdateStage::Ready { .. } | UpdateStage::Fake => {
-                out.push(restart("Restart to update".into()))
-            }
-            UpdateStage::Manual(_) => out.push(restart(format!("v{version} is available"))),
+            UpdateStage::Downloading
+            | UpdateStage::Ready { .. }
+            | UpdateStage::Fake
+            | UpdateStage::Manual(_) => {}
             UpdateStage::Installing => out.push(
                 self.card()
                     .px(px(12.))
@@ -681,17 +632,179 @@ impl AppView {
         out
     }
 
-    /// "What's new": the release notes over the screen.
+    /// "What's new in vX" after an update and "Restart to update" when
+    /// one is ready: in the top-right corner, or with the queue's buttons.
+    pub(super) fn update_buttons(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let t = &self.theme;
+        let mut out = Vec::new();
+        if let Some(n) = &self.whats_new {
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(
+                        components::button(
+                            t,
+                            "whats-new",
+                            ButtonKind::Secondary,
+                            Some(Icon::Sparkles),
+                            &format!("What's new in v{}", n.version),
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_notes();
+                            this.whats_new = None;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        components::button(
+                            t,
+                            "whats-new-close",
+                            ButtonKind::Ghost,
+                            Some(Icon::X),
+                            "",
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.whats_new_seen();
+                            this.whats_new = None;
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let Some(offer) = self.update.as_ref() else {
+            return out;
+        };
+        let version = offer.release.version.to_string();
+        let restart = |label: String| {
+            components::button(
+                t,
+                "restart-to-update",
+                ButtonKind::Secondary,
+                Some(Icon::Sparkles),
+                &label,
+                None,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_update_notes();
+                cx.notify();
+            }))
+            .into_any_element()
+        };
+        match &offer.stage {
+            UpdateStage::Ready { .. } | UpdateStage::Fake => {
+                out.push(restart("Restart to update".into()))
+            }
+            UpdateStage::Manual(_) => out.push(restart(format!("v{version} is available"))),
+            _ => {}
+        }
+        out
+    }
+
+    /// The release notes over the screen (user, 2026-12-15, 4 and 5 in
+    /// `popups-mock.html`). A version ready to install says so, with the one
+    /// you have, "Later" and "Restart now"; after the update it confirms it
+    /// ("✓ Updated") and "Got it" closes. The notes are short lists under
+    /// small labels; an item ending in `[d]` shows `d` as the key that
+    /// tries it.
     pub(super) fn render_update_notes(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let n = self.update_notes.as_ref()?;
         let t = &self.theme;
-        let notes = notes_body(&n.notes);
-        let blocks = markdown::parse(&notes);
-        let can_restart = self.update.as_ref().is_some_and(|o| {
-            o.release.version.to_string() == n.version
-                && matches!(o.stage, UpdateStage::Ready { .. } | UpdateStage::Fake)
-        });
+        let mode = self.notes_mode(n);
+        let mut sections = note_sections(&notes_body(&n.notes));
+        // The first list's heading was "What's new" (dropped): when other
+        // lists follow, it reads "New" beside "Fixes".
+        if sections.len() > 1
+            && let Some(first) = sections.first_mut().filter(|s| s.0.is_none())
+        {
+            first.0 = Some("New".into());
+        }
+        let title: gpui::Div = match mode {
+            NotesMode::Installed => div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .px(px(9.))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(crate::settings::rr(6.)))
+                        .bg(rgba(components::with_alpha(t.colors.success, 0x22)))
+                        .text_color(rgb(t.colors.success))
+                        .text_size(components::fs(12.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("✓ Updated"),
+                )
+                .child(heading(format!("Pinchline {}", n.version))),
+            NotesMode::Ready => div()
+                .flex()
+                .items_baseline()
+                .gap(px(10.))
+                .child(heading(format!("Pinchline {} is ready", n.version)))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(components::fs(12.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(format!("you have {}", current_version())),
+                ),
+            NotesMode::Download => {
+                div().child(heading(format!("Pinchline {} is available", n.version)))
+            }
+        };
+        let sub = match mode {
+            NotesMode::Ready => Some(
+                "Downloaded and checked. A restart takes a second, and your drafts and \
+                 place in the review stay.",
+            ),
+            NotesMode::Download => Some("This copy can't update itself: download it from GitHub."),
+            NotesMode::Installed => None,
+        };
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(sections.into_iter().map(|(label, items)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .when_some(label, |d, label| {
+                        d.child(
+                            div()
+                                .text_size(components::fs(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(t.colors.faint))
+                                .child(label.to_uppercase()),
+                        )
+                    })
+                    .children(items.into_iter().map(|(text, key)| {
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(10.))
+                            .child(div().flex_none().text_color(rgb(t.colors.faint)).child("+"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.render_markdown(&markdown::parse(&text))),
+                            )
+                            .children(key.map(|k| components::keycap(t, k)))
+                    }))
+            }));
         let page = n.page.clone();
+        let (main_label, main_key, later) = match mode {
+            NotesMode::Ready => ("Restart now", "↵", true),
+            NotesMode::Download => ("Download", "↵", true),
+            NotesMode::Installed => ("Got it", "↵", false),
+        };
         Some(
             div()
                 .absolute()
@@ -706,13 +819,13 @@ impl AppView {
                 .child(
                     div()
                         .w(gpui::relative(0.92))
-                        .max_w(px(720.))
+                        .max_w(px(540.))
                         .max_h(gpui::relative(0.84))
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(px(14.))
                         .p(px(20.))
-                        .rounded(px(crate::settings::rr(14.)))
+                        .rounded(px(crate::settings::rr(12.)))
                         .border_1()
                         .border_color(rgba(t.colors.hairline_strong))
                         .bg(rgb(t.colors.surface))
@@ -720,26 +833,15 @@ impl AppView {
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(title)
+                                .children(sub.map(|s| {
                                     div()
-                                        .text_size(components::fs(22.))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .child(format!("What's new in v{}", n.version)),
-                                )
-                                .child(
-                                    div()
-                                        .id("notes-close")
-                                        .cursor_pointer()
-                                        .rounded(px(crate::settings::rr(6.)))
-                                        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                                        .child(components::hint(t, "esc", "close"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.update_notes = None;
-                                            cx.notify();
-                                        })),
-                                ),
+                                        .text_size(components::fs(13.))
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(s)
+                                })),
                         )
                         .child(
                             div()
@@ -747,57 +849,174 @@ impl AppView {
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
-                                .child(self.render_markdown(&blocks)),
+                                .text_size(components::fs(14.))
+                                .child(list),
                         )
                         .child(
                             div()
                                 .flex()
-                                .gap(px(6.))
-                                .when(can_restart, |d| {
+                                .items_center()
+                                .gap(px(8.))
+                                .when(!page.is_empty() && mode != NotesMode::Download, |d| {
+                                    d.child(
+                                        div()
+                                            .id("notes-page")
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .text_size(components::fs(13.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .hover(|d| d.text_color(rgb(t.colors.ink)))
+                                            .child(components::keycap(
+                                                t,
+                                                self.kl(KeyAction::OpenOnGithub),
+                                            ))
+                                            .child(if mode == NotesMode::Installed {
+                                                "all release notes"
+                                            } else {
+                                                "release notes"
+                                            })
+                                            .on_click(move |_, _, cx| cx.open_url(&page)),
+                                    )
+                                })
+                                .child(div().flex_1())
+                                .when(later, |d| {
                                     d.child(
                                         components::button(
                                             t,
-                                            "notes-update",
-                                            ButtonKind::Primary,
+                                            "notes-later",
+                                            ButtonKind::Ghost,
                                             None,
-                                            "Restart to update",
-                                            Some("↵"),
+                                            "Later",
+                                            Some("esc"),
                                         )
                                         .on_click(
                                             cx.listener(|this, _, _, cx| {
-                                                this.restart_to_update(cx);
-                                                cx.notify();
+                                                this.update_notes_key(KeyAction::Cancel, cx)
                                             }),
                                         ),
                                     )
                                 })
-                                .when(!page.is_empty(), |d| {
-                                    d.child(
-                                        components::button(
-                                            t,
-                                            "notes-page",
-                                            ButtonKind::Secondary,
-                                            None,
-                                            "Open on GitHub",
-                                            None,
-                                        )
-                                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                                .child(
+                                    components::button(
+                                        t,
+                                        "notes-main",
+                                        ButtonKind::Primary,
+                                        None,
+                                        main_label,
+                                        Some(main_key),
                                     )
-                                }),
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.update_notes_key(KeyAction::Confirm, cx)
+                                        },
+                                    )),
+                                ),
                         ),
                 ),
         )
     }
 
-    /// Keys while "What's new" is open: esc closes, ↵ restarts to update.
+    /// What the notes open is about: a ready update, one to download, or
+    /// the version just installed.
+    fn notes_mode(&self, n: &Notes) -> NotesMode {
+        match self.update.as_ref() {
+            Some(o) if o.release.version.to_string() == n.version => match o.stage {
+                UpdateStage::Ready { .. } | UpdateStage::Fake => NotesMode::Ready,
+                UpdateStage::Manual(_) => NotesMode::Download,
+                _ => NotesMode::Installed,
+            },
+            _ => NotesMode::Installed,
+        }
+    }
+
+    /// Keys while the notes are open: esc closes (later), ↵ does the main
+    /// thing (restart, download, or close after an update), o the notes on
+    /// GitHub.
     pub(super) fn update_notes_key(&mut self, action: KeyAction, cx: &mut Context<Self>) {
-        match action {
-            KeyAction::Cancel => self.update_notes = None,
-            KeyAction::Confirm => self.restart_to_update(cx),
+        let Some(n) = self.update_notes.clone() else {
+            return;
+        };
+        match (action, self.notes_mode(&n)) {
+            (KeyAction::Cancel, _) | (KeyAction::Confirm, NotesMode::Installed) => {
+                self.update_notes = None
+            }
+            (KeyAction::Confirm, NotesMode::Ready) => self.restart_to_update(cx),
+            (KeyAction::Confirm, NotesMode::Download) | (KeyAction::OpenOnGithub, _)
+                if !n.page.is_empty() =>
+            {
+                cx.open_url(&n.page)
+            }
             _ => {}
         }
         cx.notify();
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotesMode {
+    Ready,
+    Download,
+    Installed,
+}
+
+fn heading(text: String) -> gpui::Div {
+    div()
+        .text_size(components::fs(18.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(text)
+}
+
+/// A list of the notes: its heading, and each item with its key.
+type NoteSection = (Option<String>, Vec<(String, Option<String>)>);
+
+/// The notes as lists under their headings: (heading, [(item, key)]).
+/// "## Fixes" → "Fixes"; "- Tab goes round all tabs. [⇥]" → the item and
+/// its key. Lines that are no list item join the item or paragraph before.
+fn note_sections(notes: &str) -> Vec<NoteSection> {
+    let mut out: Vec<NoteSection> = Vec::new();
+    for line in notes.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if let Some(h) = l.strip_prefix('#') {
+            out.push((
+                Some(h.trim_start_matches('#').trim().to_string()),
+                Vec::new(),
+            ));
+            continue;
+        }
+        if out.is_empty() {
+            out.push((None, Vec::new()));
+        }
+        let items = &mut out.last_mut().expect("pushed above").1;
+        match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
+            Some(item) => items.push(split_key(item.trim())),
+            None => match items.last_mut() {
+                Some((text, _)) => {
+                    text.push(' ');
+                    text.push_str(l);
+                }
+                None => items.push((l.to_string(), None)),
+            },
+        }
+    }
+    out.retain(|(_, items)| !items.is_empty());
+    out
+}
+
+/// "Opens the summary. [d]" → ("Opens the summary.", Some("d")).
+fn split_key(item: &str) -> (String, Option<String>) {
+    if let Some(rest) = item.strip_suffix(']')
+        && let Some((text, key)) = rest.rsplit_once(" [")
+        && !key.is_empty()
+        && key.chars().count() <= 6
+    {
+        return (text.trim_end().to_string(), Some(key.to_string()));
+    }
+    (item.to_string(), None)
 }
 
 /// The notes to show under "What's new in vX": without a first heading
@@ -828,6 +1047,22 @@ fn notes_body(notes: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_are_lists_under_their_headings_with_keys() {
+        let s = note_sections(
+            "## New\n\n- Opens the summary. [d]\n- Two\n  lines\n\n## Fixes\n\n- Tab goes round. [⇥]",
+        );
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].0.as_deref(), Some("New"));
+        assert_eq!(s[0].1[0], ("Opens the summary.".into(), Some("d".into())));
+        assert_eq!(s[0].1[1], ("Two lines".into(), None));
+        assert_eq!(s[1].1[0], ("Tab goes round.".into(), Some("⇥".into())));
+        assert_eq!(
+            split_key("A link [here](x)"),
+            ("A link [here](x)".into(), None)
+        );
+    }
 
     #[test]
     fn notes_do_not_repeat_the_title() {

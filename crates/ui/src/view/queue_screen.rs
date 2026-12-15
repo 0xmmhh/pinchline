@@ -522,6 +522,8 @@ impl AppView {
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
+                // "Restart to update" / "What's new" in line with the rest.
+                .children(self.update_buttons(cx))
                 .child(
                     components::button(
                         t,
