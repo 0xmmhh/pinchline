@@ -152,7 +152,25 @@ impl AppView {
         self.composing = None;
         self.focus_field = Some(None);
         let sent_pr = d.pr.clone();
+        // Dev: `PINCHLINE_SUBMIT_DRY=1` acts as if GitHub took the review and
+        // sends nothing (demo recordings of the whole review on a real PR).
+        let dry = std::env::var_os("PINCHLINE_SUBMIT_DRY").is_some();
         let job = cx.background_executor().spawn(async move {
+            if dry {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                let (effective, notice) = git::resolve_verdict(d.viewer_is_author, verdict);
+                return Ok(git::SubmittedReview {
+                    event: match effective {
+                        git::EffectiveVerdict::Approve => "APPROVE",
+                        git::EffectiveVerdict::RequestChanges => "REQUEST_CHANGES",
+                        git::EffectiveVerdict::Comment => "COMMENT",
+                    }
+                    .to_string(),
+                    notice: notice.map(str::to_string),
+                    comment_count: comments.len(),
+                    joined: 0,
+                });
+            }
             GithubRest::new(SystemRunner).submit_review(
                 &d.pr,
                 &d.head_sha,

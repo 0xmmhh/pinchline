@@ -363,20 +363,24 @@ pub(super) fn ai_suggest_prompt(path: &str, place: &str, code: &str, note: &str)
 }
 
 /// The first fenced code block of `answer`, or all of it when it has none.
+/// The fence can follow a sentence on the same line: agents write
+/// "Checking the store.```csharp" (omp, 2026-12-14).
 pub(super) fn extract_code(answer: &str) -> Option<String> {
-    let mut lines = answer.lines();
-    let mut found = None;
-    while let Some(l) = lines.next() {
-        if l.trim_start().starts_with("```") {
-            let body: Vec<&str> = lines
-                .by_ref()
-                .take_while(|l| !l.trim_start().starts_with("```"))
-                .collect();
-            found = Some(body.join("\n"));
-            break;
+    let code = match answer.find("```") {
+        Some(start) => {
+            // The rest of the fence's line is its language tag.
+            let body = answer[start + 3..].split_once('\n').map_or("", |(_, b)| b);
+            let mut body = &body[..body.find("```").unwrap_or(body.len())];
+            // The closing fence's own indentation is not code.
+            match body.rfind('\n') {
+                Some(i) if body[i + 1..].trim().is_empty() => body = &body[..i],
+                None if body.trim().is_empty() => body = "",
+                _ => {}
+            }
+            body.to_string()
         }
-    }
-    let code = found.unwrap_or_else(|| answer.trim_matches('\n').to_string());
+        None => answer.trim_matches('\n').to_string(),
+    };
     (!code.trim().is_empty()).then_some(code)
 }
 
@@ -483,6 +487,14 @@ mod tests {
             Some("let x = 1;")
         );
         assert_eq!(extract_code("```\n```"), None);
+        // omp puts the fence right after its sentence.
+        let omp = "Checking the store.```csharp\n        var id = ++_nextId;\n```";
+        assert_eq!(
+            extract_code(omp).as_deref(),
+            Some("        var id = ++_nextId;")
+        );
+        let indented = "```\n    a\n    b\n    ```";
+        assert_eq!(extract_code(indented).as_deref(), Some("    a\n    b"));
     }
 
     #[test]
