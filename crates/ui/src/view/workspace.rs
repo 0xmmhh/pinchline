@@ -7,9 +7,6 @@ impl AppView {
     pub(super) fn row_action(&mut self, a: diffview::RowAction, cx: &mut Context<Self>) {
         use diffview::RowAction as R;
         let (h, key) = match a {
-            R::Approve(h) => (h, KeyAction::Approve),
-            R::Undo(h) => (h, KeyAction::UndoApprove),
-            R::Comment(h) => (h, KeyAction::Comment),
             R::Toggle(h) => (h, KeyAction::ToggleFold),
             R::GapAbove(h) => (h, KeyAction::ExpandAbove),
             R::GapBelow(h) => (h, KeyAction::ExpandBelow),
@@ -262,6 +259,38 @@ impl AppView {
             })
             // The Ask panel docks on the right; the diff narrows (D). With
             // no room for both, it lies over the diff instead (T-116).
+            // D1: the AI summary docks where Ask does, on the code's tab.
+            .when(
+                self.summary_open
+                    && tab == Tab::Changes
+                    && !self.ask_open
+                    && self.fx.ask_dock.is_none(),
+                |d| {
+                    if self.ask_overlays() {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .w(px(ASK_W))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(self.ask_top()))
+                                        .bottom(px(12.))
+                                        .left_0()
+                                        .right(px(12.))
+                                        .rounded(px(card_radius()))
+                                        .bg(rgb(self.theme.colors.surface)),
+                                )
+                                .child(self.render_summary_pane(cx)),
+                        )
+                    } else {
+                        d.child(self.render_summary_pane(cx))
+                    }
+                },
+            )
             .map(|d| {
                 let over = self.ask_overlays();
                 match self.ask_morph(Instant::now()) {

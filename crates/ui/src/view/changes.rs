@@ -40,7 +40,7 @@ pub(super) fn note_group(tag: &str) -> usize {
 /// What a note is about in a few words, for the overview: the agent's
 /// title, else the first sentence of its text, cut short. The whole text
 /// stays on the note under its line.
-fn note_headline(note: &agent::Note) -> String {
+pub(super) fn note_headline(note: &agent::Note) -> String {
     const MAX: usize = 60;
     let source = if note.title.trim().is_empty() {
         &note.text
@@ -1394,12 +1394,6 @@ impl AppView {
                 expand: self.kl(KeyAction::ToggleNoteText),
                 resolve: self.kl(KeyAction::ResolveThread),
             },
-            row_keys: diffview::RowKeys {
-                approve: self.kl(KeyAction::Approve),
-                undo: self.kl(KeyAction::UndoApprove),
-                comment: self.kl(KeyAction::Comment),
-                fold: self.kl(KeyAction::ToggleFold),
-            },
             // Closing plays the opening backwards (T-116: `1 - eased`
             // dropped fast first and felt abrupt).
             composer_open: match (self.fx.composer_in, self.fx.composer_out) {
@@ -1560,24 +1554,18 @@ impl AppView {
                 })
                 .child(label)
         };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .p(px(2.))
-                    .gap(px(2.))
-                    .rounded(px(crate::settings::rr(7.)))
-                    .border_1()
-                    .border_color(rgba(t.colors.hairline_strong))
-                    .child(segment("view-unified", "Unified", !split))
-                    .child(segment("view-split", "Split", split)),
-            )
-            .child(components::keycap(t, self.kl(KeyAction::ToggleSplit)))
+        div().flex().flex_none().items_center().gap(px(6.)).child(
+            div()
+                .flex()
+                .items_center()
+                .p(px(2.))
+                .gap(px(2.))
+                .rounded(px(crate::settings::rr(7.)))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .child(segment("view-unified", "Unified", !split))
+                .child(segment("view-split", "Split", split)),
+        )
     }
 
     pub(super) fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
@@ -1919,6 +1907,16 @@ impl AppView {
                 row = row.child(self.hint(cap, label));
             }
         } else if keys {
+            let id = self.current_hunk().map(|h| h.id.clone());
+            let approved = id.as_ref().is_some_and(|i| self.approved.contains(i));
+            // Reviewed changes fold by themselves unless opened again.
+            let folded = id.as_ref().is_some_and(|i| {
+                if approved {
+                    !self.unfolded.contains(i)
+                } else {
+                    self.folded.contains(i)
+                }
+            });
             let help = (k(KeyAction::Help), "all keys");
             room -= cost(&help.0, help.1);
             let mut items: Vec<(String, &'static str, &'static str, Option<KeyAction>)> = vec![
@@ -1928,17 +1926,34 @@ impl AppView {
                     "bar-move",
                     None,
                 ),
-                (
-                    k(KeyAction::Approve),
-                    "reviewed",
-                    "bar-approve",
-                    Some(KeyAction::Approve),
-                ),
+                // The keys of the change under the cursor: the file's header
+                // has no buttons any more (user, 2026-12-15).
+                if approved {
+                    (
+                        k(KeyAction::UndoApprove),
+                        "not reviewed",
+                        "bar-undo",
+                        Some(KeyAction::UndoApprove),
+                    )
+                } else {
+                    (
+                        k(KeyAction::Approve),
+                        "reviewed",
+                        "bar-approve",
+                        Some(KeyAction::Approve),
+                    )
+                },
                 (
                     k(KeyAction::Comment),
                     "comment",
                     "bar-comment",
                     Some(KeyAction::Comment),
+                ),
+                (
+                    k(KeyAction::ToggleFold),
+                    if folded { "expand" } else { "fold" },
+                    "bar-fold",
+                    Some(KeyAction::ToggleFold),
                 ),
                 (
                     k(KeyAction::NextStep),

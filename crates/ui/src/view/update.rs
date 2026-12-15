@@ -171,6 +171,12 @@ impl AppView {
         }));
         if let Ok(v) = std::env::var("PINCHLINE_UPDATE_FAKE") {
             self.offer_fake_update(&v);
+        }
+        // PINCHLINE_SHOW_NOTES=1 opens the notes at launch (screenshots).
+        if std::env::var_os("PINCHLINE_SHOW_NOTES").is_some() {
+            self.open_update_notes();
+        }
+        if std::env::var_os("PINCHLINE_UPDATE_FAKE").is_some() {
             return;
         }
         cx.spawn(async move |this, cx| {

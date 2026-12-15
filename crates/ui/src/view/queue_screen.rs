@@ -752,7 +752,7 @@ impl AppView {
                             d.child(self.key_btn(
                                 "queue-prepare",
                                 &self.kl(KeyAction::Prepare),
-                                "prepare",
+                                "AI summary",
                                 KeyAction::Prepare,
                                 cx,
                             ))

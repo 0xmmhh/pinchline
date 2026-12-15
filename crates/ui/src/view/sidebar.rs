@@ -51,7 +51,7 @@ impl AppView {
 
     /// Room for the full sidebar beside the diff (and the Ask panel).
     pub(super) fn sidebar_room(&self) -> bool {
-        let ask = self.ask_open || self.fx.ask_dock.is_some();
+        let ask = self.ask_open || self.fx.ask_dock.is_some() || self.summary_open;
         !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
     }
 
@@ -543,7 +543,7 @@ impl AppView {
                     "rail-open",
                     Icon::PanelLeft,
                     "Show the sidebar",
-                    Some(self.keymap.label(KeyAction::ReadDescription)),
+                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.sidebar_room() {

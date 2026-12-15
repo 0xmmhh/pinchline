@@ -19,6 +19,7 @@ mod settings_setup;
 mod sidebar;
 mod step_done;
 mod submit;
+mod summary_pane;
 mod update;
 mod widgets;
 mod workspace;
@@ -382,6 +383,13 @@ pub struct AppView {
     /// (started on the first question, kept for follow-ups) and the
     /// running answer's cancel handle.
     ask_open: bool,
+    /// D1: the AI summary pane beside the code, whether it has the keys,
+    /// its Description tab, the note under its cursor, its scroll.
+    summary_open: bool,
+    summary_keys: bool,
+    summary_desc: bool,
+    summary_cur: usize,
+    summary_scroll: ScrollHandle,
     ask_msgs: Vec<ask::Msg>,
     ask_field: Option<gpui::Entity<TextareaState>>,
     clear_ask: bool,
@@ -1087,6 +1095,11 @@ impl AppView {
             comment_handler: None,
             row_handler: None,
             ask_open: false,
+            summary_open: false,
+            summary_keys: false,
+            summary_desc: false,
+            summary_cur: 0,
+            summary_scroll: ScrollHandle::new(),
             ask_msgs: Vec::new(),
             ask_field: None,
             clear_ask: false,
