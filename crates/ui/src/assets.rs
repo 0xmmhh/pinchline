@@ -89,6 +89,8 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         // Agent logos, drawn in their own colours with `img`.
         "logos/claude.svg" => include_bytes!("../assets/logos/claude.svg"),
         "logos/omp.svg" => include_bytes!("../assets/logos/omp.svg"),
+        // For light palettes: the white bar vanished on them (UI review F).
+        "logos/omp-light.svg" => include_bytes!("../assets/logos/omp-light.svg"),
         _ => return None,
     })
 }
@@ -156,7 +158,7 @@ mod tests {
             }
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
-        for logo in ["logos/claude.svg", "logos/omp.svg"] {
+        for logo in ["logos/claude.svg", "logos/omp.svg", "logos/omp-light.svg"] {
             assert!(Assets.load(logo).unwrap().is_some(), "{logo}");
         }
         assert_eq!(Assets.list("icons/").unwrap().len(), ALL_ICONS.len());

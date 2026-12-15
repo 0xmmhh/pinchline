@@ -15,6 +15,21 @@ const NOTE_GROUPS: [(&str, &str, &str); 4] = [
     ("Other", "Other notes", "note"),
 ];
 
+/// `file` and `suffix` (":12") in at most `max` characters: a long name
+/// loses its middle ("CreateOr…Request.cs:12"), never the line number.
+fn file_link(file: &str, suffix: &str, max: usize) -> String {
+    let n = file.chars().count();
+    let room = max.saturating_sub(suffix.chars().count()).max(8);
+    if n <= room {
+        return format!("{file}{suffix}");
+    }
+    let tail = (room - 1) / 2 + (room - 1) % 2;
+    let head = room - 1 - tail;
+    let start: String = file.chars().take(head).collect();
+    let end: String = file.chars().skip(n - tail).collect();
+    format!("{start}…{end}{suffix}")
+}
+
 fn note_group(tag: &str) -> usize {
     NOTE_GROUPS[..3]
         .iter()
@@ -57,11 +72,15 @@ pub(super) struct StepMark {
     pub comment: bool,
 }
 
+/// The diff frame's footer (keys and Ask), px.
+const FOOTER_H: f32 = 38.;
+
 impl AppView {
-    /// Whether the key bar under the diff shows: as Help / `⇧H` left it, or,
-    /// before that, when the window is wide enough for it.
+    /// Whether the key bar under the diff shows: as Help / `⇧H` left it.
+    /// It sits in the frame's footer and drops keys that do not fit, so it
+    /// shows at every width (it floated over the code before).
     pub(super) fn key_bar_shown(&self) -> bool {
-        self.key_bar.unwrap_or(self.win_w >= 1100.)
+        self.key_bar.unwrap_or(true)
     }
 
     /// What a step holds besides code: agent notes by kind, then your held
@@ -104,6 +123,26 @@ impl AppView {
             });
         }
         marks
+    }
+
+    /// The notes of the whole review by kind, as (count, colour), for the
+    /// sidebar's overview row.
+    pub(super) fn note_counts(&self) -> Vec<(usize, u32)> {
+        if !crate::settings::ai_notes() {
+            return Vec::new();
+        }
+        let mut counts = [0; NOTE_GROUPS.len()];
+        for note in &self.s.notes {
+            if self.s.note_pos(note).is_some() {
+                counts[note_group(&note.tag)] += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, n)| n != 0)
+            .map(|(group, n)| (n, self.note_color(group)))
+            .collect()
     }
 
     fn note_color(&self, group: usize) -> u32 {
@@ -208,13 +247,19 @@ impl AppView {
                                         .child(
                                             div()
                                                 .flex_none()
-                                                .max_w(px(160.))
+                                                .max_w(px(180.))
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_ellipsis()
                                                 .text_size(small)
                                                 .text_color(rgb(t.colors.brand))
-                                                .child(format!("{file}:{}{old}", note.line.number)),
+                                                // Cut in the middle: the line
+                                                // number and the extension stay
+                                                // (UI review 2026-12-15, G).
+                                                .child(file_link(
+                                                    file,
+                                                    &format!(":{}{old}", note.line.number),
+                                                    22,
+                                                )),
                                         )
                                 }))
                         }),
@@ -1081,12 +1126,11 @@ impl AppView {
             let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
             let expanded = self.expanded_comments.contains(&card.key)
                 != (card.text.contains("```suggestion") && !resolved);
-            let lines = if expanded {
-                needed.clamp(1, 40) as u8
-            } else if resolved {
-                1
+            // A resolved thread shows its header only (UI review, I).
+            let lines = if resolved && !expanded {
+                0
             } else {
-                needed.clamp(1, 2) as u8
+                rows::shown_lines(needed, expanded)
             };
             rows::insert_under(
                 &mut cards,
@@ -1114,11 +1158,7 @@ impl AppView {
                 && let Some(&i) = local.get(&k)
             {
                 let needed = rows::note_md_lines(&n.text, width);
-                let lines = if self.expanded_notes.contains(&idx) {
-                    needed.clamp(2, 40) as u8
-                } else {
-                    2
-                };
+                let lines = rows::shown_lines(needed, self.expanded_notes.contains(&idx));
                 rows::insert_under(
                     &mut cards,
                     i,
@@ -1153,8 +1193,21 @@ impl AppView {
         }
         // T-106: old and new side by side.
         if crate::settings::split_view() {
-            let cols = diffview::split_cols(f32::from(self.scroll.bounds().size.width));
-            rows::split(&mut cards, cols);
+            let width = f32::from(self.scroll.bounds().size.width);
+            let cols = diffview::split_cols(width);
+            // A new or deleted file has one side only: split, half the
+            // view stayed blank. It stays unified (UI review 2026-12-15, L).
+            for card in &mut cards {
+                let one_side = matches!(
+                    card.status,
+                    diff::FileStatus::Added | diff::FileStatus::Deleted
+                );
+                if !one_side {
+                    rows::split(std::slice::from_mut(card), cols);
+                } else if crate::settings::wrap_lines() {
+                    rows::wrap_lines(std::slice::from_mut(card), diffview::unified_cols(width));
+                }
+            }
         } else if crate::settings::wrap_lines() {
             let cols = diffview::unified_cols(f32::from(self.scroll.bounds().size.width));
             rows::wrap_lines(&mut cards, cols);
@@ -1311,6 +1364,7 @@ impl AppView {
                     pr: self.s.pr.is_some(),
                 }),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
+            code_cols: diffview::unified_cols(f32::from(self.scroll.bounds().size.width)),
             agent: &agent,
             on_note: self.note_handler.clone(),
             on_comment: self.comment_handler.clone(),
@@ -1471,7 +1525,7 @@ impl AppView {
         let ts = cx.text_system();
         let family = crate::settings::ui_font().unwrap_or_else(|| ".SystemUIFont".into());
         let id = ts.resolve_font(&gpui::font(family));
-        let size = crate::components::fs(15.);
+        let size = crate::components::fs(13.);
         let width: f32 = SAMPLE
             .chars()
             .filter_map(|c| ts.advance(id, size, c).ok())
@@ -1582,6 +1636,10 @@ impl AppView {
             components::with_alpha(t.colors.accent_border, 0xff),
             focus,
         );
+        // The keys and the Ask button sit in the frame's own footer, under
+        // the code, not over it (UI review 2026-12-15, B).
+        let footer = self.diff_footer(cx);
+        let has_footer = footer.is_some();
         let root = div().relative().flex().flex_col().size_full().min_w_0();
         root
             // T-120: the step header sits above the diff frame; nothing
@@ -1647,26 +1705,68 @@ impl AppView {
                                     .opacity(header_in)
                                     .child(step_title(&st.title)),
                             )
-                            .child(
-                                // All of it; a long one stops at a third of the
-                                // window and scrolls there. The fallback plan's
-                                // sentence says nothing new: hidden.
+                            .child({
+                                // Two lines, and "more" for the rest: a long
+                                // one took 40 % of a short window before any
+                                // code (UI review 2026-12-15, K). The fallback
+                                // plan's sentence says nothing new: hidden.
+                                let cols = (f32::from(self.scroll.bounds().size.width) - 32.)
+                                    / (f32::from(crate::components::fs(16.)) * 0.6);
+                                let long = st.instruction.chars().count() as f32
+                                    > cols.max(20.) * 2.
+                                    || st.instruction.trim().lines().count() > 2;
+                                let open = self.step_text_open || !long;
                                 div()
-                                    .id("step-instruction")
                                     .when(is_fallback_instruction(&st.instruction), |d| {
                                         d.h_0().overflow_hidden()
                                     })
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(2.))
                                     .pt(px(3.))
-                                    .text_size(crate::components::fs(16.))
-                                    .line_height(crate::components::fs(23.))
-                                    .max_h(px((self.win_h * 0.3).max(23. * 4. + 2.)))
-                                    .overflow_y_scroll()
-                                    .text_color(rgb(t.colors.muted))
                                     .opacity(header_in)
-                                    // The agent writes Markdown: code spans,
-                                    // bold, lists (T-132).
-                                    .child(self.render_markdown(&markdown::parse(&st.instruction))),
-                            ),
+                                    .child(
+                                        div()
+                                            .id("step-instruction")
+                                            .w_full()
+                                            .text_size(crate::components::fs(16.))
+                                            .line_height(crate::components::fs(23.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .when(!open, |d| {
+                                                d.max_h(crate::components::fs(46.))
+                                                    .overflow_hidden()
+                                            })
+                                            .when(open, |d| {
+                                                d.max_h(px((self.win_h * 0.3).max(23. * 4. + 2.)))
+                                                    .overflow_y_scroll()
+                                            })
+                                            // The agent writes Markdown: code
+                                            // spans, bold, lists (T-132).
+                                            .child(self.render_markdown(&markdown::parse(
+                                                &st.instruction,
+                                            ))),
+                                    )
+                                    .when(long, |d| {
+                                        d.child(
+                                            div()
+                                                .id("step-text-more")
+                                                .cursor_pointer()
+                                                .text_size(crate::components::fs(13.))
+                                                .text_color(rgb(t.colors.brand))
+                                                .hover(|d| d.text_color(rgb(t.colors.ink)))
+                                                .child(if self.step_text_open {
+                                                    "less"
+                                                } else {
+                                                    "more"
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.step_text_open = !this.step_text_open;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                            }),
                     ),
             )
             .child(div().h(px(CARD_GAP)).flex_none())
@@ -1691,7 +1791,10 @@ impl AppView {
                             .flex_col()
                             .rounded_t(px(crate::settings::rr(scale::RADIUS_2XL)))
                             .border_1()
-                            .when(!fit, |d| d.border_b_0())
+                            .when(!fit && !has_footer, |d| d.border_b_0())
+                            .when(has_footer, |d| {
+                                d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
+                            })
                             .border_color(rgba(frame_border))
                             .bg(rgba(t.colors.card))
                             .children(head)
@@ -1733,7 +1836,13 @@ impl AppView {
                                             // Room under the last card for the floating bars
                                             // (T-167); a frame that fits its content is
                                             // short and clear of them.
-                                            .when(!fit, |d| d.child(div().h(px(64.)).flex_none())),
+                                            .when(!fit, |d| {
+                                                d.child(
+                                                    div()
+                                                        .h(px(if has_footer { 24. } else { 64. }))
+                                                        .flex_none(),
+                                                )
+                                            }),
                                     )
                                     .when_some(leaving, |d, (prev, alpha)| {
                                         d.child(
@@ -1751,119 +1860,14 @@ impl AppView {
                                                 ),
                                         )
                                     }),
-                            ),
-                    )
-                    // The keys the diff answers to, as they are bound now (T-136).
-                    .when(self.key_bar_shown() && self.visual.is_none(), |d| {
-                        let k = |a: KeyAction| self.keymap.label(a);
-                        d.child(
-                            // Kept inside the diff's column: with the Ask
-                            // panel open the column narrows and the keys wrap
-                            // instead of running under the panel.
-                            div()
-                                .absolute()
-                                .bottom(px(16.))
-                                .left(px(16.))
-                                .right(px(16.))
-                                .flex()
-                                .child(
-                                    components::glass_bar(t)
-                                        .flex_wrap()
-                                        .gap(px(14.))
-                                        .gap_y(px(6.))
-                                        .py(px(6.))
-                                        .text_size(crate::components::fs(14.))
-                                        .child(self.hint(
-                                            &format!(
-                                                "{} {}",
-                                                k(KeyAction::MoveDown),
-                                                k(KeyAction::MoveUp)
-                                            ),
-                                            "move",
-                                        ))
-                                        .child(self.key_btn(
-                                            "bar-approve",
-                                            &k(KeyAction::Approve),
-                                            "reviewed",
-                                            KeyAction::Approve,
-                                            cx,
-                                        ))
-                                        .child(self.key_btn(
-                                            "bar-comment",
-                                            &k(KeyAction::Comment),
-                                            "comment",
-                                            KeyAction::Comment,
-                                            cx,
-                                        ))
-                                        .when(self.step_has_notes(), |d| {
-                                            d.child(self.key_btn(
-                                                "bar-notes",
-                                                &k(KeyAction::ToggleNotes),
-                                                if self.notes_hidden {
-                                                    "show notes"
-                                                } else {
-                                                    "hide notes"
-                                                },
-                                                KeyAction::ToggleNotes,
-                                                cx,
-                                            ))
-                                        })
-                                        .when(self.agent_available(), |d| {
-                                            d.child(self.key_btn(
-                                                "bar-ask",
-                                                &k(KeyAction::AskAgent),
-                                                "ask",
-                                                KeyAction::AskAgent,
-                                                cx,
-                                            ))
-                                        })
-                                        .child(self.key_btn(
-                                            "bar-next-step",
-                                            &k(KeyAction::NextStep),
-                                            "next step",
-                                            KeyAction::NextStep,
-                                            cx,
-                                        ))
-                                        .child(self.key_btn(
-                                            "bar-keys",
-                                            &k(KeyAction::Help),
-                                            "all keys",
-                                            KeyAction::Help,
-                                            cx,
-                                        )),
-                                ),
-                        )
-                    })
-                    .when(
-                        self.agent_available() && !self.ask_open && self.fx.ask_dock.is_none(),
-                        |d| {
-                            d.child(
-                                div().absolute().bottom(px(16.)).right(px(16.)).child(
-                                    components::glass_bar(t)
-                                        .relative()
-                                        .child(crate::transitions::probe(&self.pill_spot))
-                                        .id("ask-pill")
-                                        .cursor_pointer()
-                                        .py(px(6.))
-                                        .text_size(crate::components::fs(15.))
-                                        .child(components::agent_icon(t, &agent_name(), 18.))
-                                        .child(format!("Ask {}", agent_name()))
-                                        .child(components::keycap(
-                                            t,
-                                            self.keymap.label(KeyAction::AskAgent),
-                                        ))
-                                        .on_click(|_, w, cx| {
-                                            crate::chrome::send(w, Box::new(OpenAsk), cx)
-                                        }),
-                                ),
                             )
-                        },
+                            .children(footer),
                     )
                     .when_some(self.bottom_pill(now), |d, (pill, left)| {
                         d.child(
                             div()
                                 .absolute()
-                                .bottom(px(16.))
+                                .bottom(px(if has_footer { FOOTER_H + 10. } else { 16. }))
                                 .left_0()
                                 .w_full()
                                 // The pill stays inside the column, however
@@ -1878,6 +1882,136 @@ impl AppView {
                         )
                     }),
             )
+    }
+
+    /// The diff frame's footer: the keys the diff answers to, as they are
+    /// bound now (T-136), on the left, as many as fit; "Ask" on the right.
+    /// While a comment is being written, the composer's keys instead.
+    fn diff_footer(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let keys = self.key_bar_shown() && self.visual.is_none();
+        let ask = self.agent_available() && !self.ask_open && self.fx.ask_dock.is_none();
+        if !keys && !ask {
+            return None;
+        }
+        let k = |a: KeyAction| self.keymap.label(a);
+        // About 7.5 px a character at 13 px, the keycap's padding and the gap.
+        let cost = |cap: &str, label: &str| {
+            (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 34.
+        };
+        let width = f32::from(self.scroll.bounds().size.width).max(self.win_w * 0.5);
+        let mut room = width - 32. - if ask { 130. } else { 0. };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .min_w_0()
+            .overflow_hidden();
+        if keys && self.in_composer() {
+            for (cap, label) in [
+                ("⌘↵", "add to review"),
+                ("⌥⌘↵", "comment now"),
+                ("^G", "suggest a change"),
+                ("esc", "cancel"),
+            ] {
+                if self.s.pr.is_none() && label == "comment now" {
+                    continue;
+                }
+                room -= cost(cap, label);
+                if room < 0. {
+                    break;
+                }
+                row = row.child(self.hint(cap, label));
+            }
+        } else if keys {
+            let help = (k(KeyAction::Help), "all keys");
+            room -= cost(&help.0, help.1);
+            let mut items: Vec<(String, &'static str, &'static str, Option<KeyAction>)> = vec![
+                (
+                    format!("{} {}", k(KeyAction::MoveDown), k(KeyAction::MoveUp)),
+                    "move",
+                    "bar-move",
+                    None,
+                ),
+                (
+                    k(KeyAction::Approve),
+                    "reviewed",
+                    "bar-approve",
+                    Some(KeyAction::Approve),
+                ),
+                (
+                    k(KeyAction::Comment),
+                    "comment",
+                    "bar-comment",
+                    Some(KeyAction::Comment),
+                ),
+                (
+                    k(KeyAction::NextStep),
+                    "next step",
+                    "bar-next-step",
+                    Some(KeyAction::NextStep),
+                ),
+            ];
+            if self.step_has_notes() {
+                items.push((
+                    k(KeyAction::ToggleNotes),
+                    if self.notes_hidden {
+                        "show notes"
+                    } else {
+                        "hide notes"
+                    },
+                    "bar-notes",
+                    Some(KeyAction::ToggleNotes),
+                ));
+            }
+            for (cap, label, id, action) in items {
+                room -= cost(&cap, label);
+                if room < 0. {
+                    break;
+                }
+                row = match action {
+                    Some(a) => row.child(self.key_btn(id, &cap, label, a, cx)),
+                    None => row.child(self.hint(&cap, label)),
+                };
+            }
+            row = row.child(self.key_btn("bar-keys", &help.0, help.1, KeyAction::Help, cx));
+        }
+        Some(
+            div()
+                .flex_none()
+                .h(px(FOOTER_H))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .border_t_1()
+                .border_color(rgba(t.colors.hairline))
+                .text_size(crate::components::fs(13.))
+                .child(row)
+                .when(ask, |d| {
+                    d.child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(crate::transitions::probe(&self.pill_spot))
+                            .id("ask-pill")
+                            .cursor_pointer()
+                            .h(px(26.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .rounded(px(crate::settings::rr(6.)))
+                            .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                            .text_color(rgb(t.colors.ink))
+                            .child(components::agent_icon(t, &agent_name(), 14.))
+                            .child(format!("Ask {}", agent_name()))
+                            .child(components::keycap(t, k(KeyAction::AskAgent)))
+                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(OpenAsk), cx)),
+                    )
+                }),
+        )
     }
 
     /// The pill and whether it sits on the left (the search bar).
@@ -2051,7 +2185,16 @@ fn error_parts(text: &str) -> (&str, Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_parts, note_headline};
+    use super::{error_parts, file_link, note_headline};
+
+    #[test]
+    fn a_long_file_link_keeps_its_line_number() {
+        assert_eq!(file_link("OrderStore.cs", ":20", 22), "OrderStore.cs:20");
+        let cut = file_link("CreateOrderRequest.cs", ":12", 22);
+        assert!(cut.ends_with("equest.cs:12"), "{cut}");
+        assert!(cut.starts_with("Create"), "{cut}");
+        assert_eq!(cut.chars().count(), 22);
+    }
 
     #[test]
     fn an_error_splits_into_what_failed_and_why() {

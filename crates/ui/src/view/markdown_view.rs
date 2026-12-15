@@ -498,10 +498,18 @@ impl AppView {
         let mut list: Option<gpui::Div> = None;
         for (i, b) in blocks.iter().enumerate() {
             let a = alpha(i);
+            // Prose keeps a readable measure (~80 characters, T-122); code
+            // and a suggested change take the whole width, like the card
+            // they sit in (UI review 2026-12-15, P).
+            let wide = matches!(
+                b,
+                Block::Suggestion { .. } | Block::Code(_) | Block::Table { .. }
+            );
+            let el = block(b).when(!wide, |d| d.max_w(px(720.)));
             let el = if a < 1. {
-                block(b).relative().top(px(6. * (1. - a))).opacity(a)
+                el.relative().top(px(6. * (1. - a))).opacity(a)
             } else {
-                block(b)
+                el
             };
             if matches!(b, Block::Item { .. }) {
                 let l = list
@@ -514,12 +522,10 @@ impl AppView {
             }
         }
         groups.extend(list);
-        // A readable measure (~80 characters) however wide the sheet (T-122).
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .max_w(px(720.))
             .text_color(rgb(t.colors.muted))
             .children(groups)
     }

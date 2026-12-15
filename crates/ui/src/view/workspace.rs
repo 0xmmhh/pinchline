@@ -48,11 +48,14 @@ impl AppView {
             .flex()
             .items_end()
             .children(
-                [Tab::Changes, Tab::Conversation]
+                // Finishing the review is a tab of its own: "Code" stayed
+                // lit over it (UI review 2026-12-15, J).
+                [Tab::Changes, Tab::Conversation, Tab::Verdict]
                     .into_iter()
+                    .filter(|x| *x != Tab::Verdict || self.s.pr.is_some() || tab == Tab::Verdict)
                     .enumerate()
                     .map(|(index, x)| {
-                        let active = x == tab || (x == Tab::Changes && tab == Tab::Verdict);
+                        let active = x == tab;
                         let enabled = x != Tab::Conversation || self.s.pr.is_some();
                         div()
                             .id(("folder-tab", index))
@@ -77,7 +80,11 @@ impl AppView {
                             } else {
                                 t.colors.faint
                             }))
-                            .child(x.label())
+                            .child(if x == Tab::Verdict {
+                                "Finish review"
+                            } else {
+                                x.label()
+                            })
                             .when(enabled, |d| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {

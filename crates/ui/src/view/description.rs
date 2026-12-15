@@ -706,159 +706,191 @@ impl AppView {
             // The bar with Start the review floats in this band under the card (T-173).
             .pb(px(self.desc_bar_room()))
             .child(
+                // The card stays still and its content scrolls inside it,
+                // under a fade at the top edge: it ran under the card's own
+                // border (UI review 2026-12-15, O).
                 self.card()
-                    .id("pr-description")
-                    .track_scroll(&self.desc_scroll)
+                    .relative()
                     .w_full()
                     .max_w(px(840.))
                     // As tall as its text, up to the window: a short or empty
                     // description is not stretched over an empty page.
                     .flex_initial()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(28.))
-                    .py(px(24.))
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
-                    .text_size(crate::components::fs(15.))
-                    .line_height(crate::components::fs(22.))
-                    // Repo and number, with the way out to GitHub.
+                    .overflow_hidden()
                     .child(
                         div()
+                            .id("pr-description")
+                            .track_scroll(&self.desc_scroll)
+                            .flex_initial()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(28.))
+                            .py(px(24.))
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.))
+                            .flex_col()
+                            .gap(px(14.))
+                            .text_size(crate::components::fs(15.))
+                            .line_height(crate::components::fs(22.))
+                            // Repo and number, with the way out to GitHub.
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.))
-                                    .min_w_0()
-                                    .text_size(crate::components::fs(15.))
-                                    .text_color(rgb(t.colors.muted))
-                                    // The repository gives way, never the number.
+                                    .justify_between()
+                                    .gap(px(12.))
                                     .child(
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
                                             .min_w_0()
+                                            .text_size(crate::components::fs(15.))
+                                            .text_color(rgb(t.colors.muted))
+                                            // The repository gives way, never the number.
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .underline()
+                                                    .text_color(rgb(t.colors.ink))
+                                                    .child(pr.repo.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .px(px(7.))
+                                                    .rounded(px(crate::settings::rr(6.)))
+                                                    .bg(rgba(t.colors.glass_subtle))
+                                                    .border_1()
+                                                    .border_color(rgba(t.colors.hairline))
+                                                    .text_size(crate::components::fs(13.))
+                                                    .text_color(rgb(t.colors.muted))
+                                                    .child(format!("#{}", pr.number)),
+                                            ),
+                                    )
+                                    .child(chrome::no_drag(
+                                        components::button(
+                                            t,
+                                            "open-on-github",
+                                            ButtonKind::Secondary,
+                                            Some(Icon::Github),
+                                            "Open on GitHub",
+                                            Some(&self.kl(KeyAction::OpenOnGithub)),
+                                        )
+                                        .on_click({
+                                            let url = pr_url(pr);
+                                            move |_, _, cx| cx.open_url(&url)
+                                        }),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .text_size(crate::components::fs(26.))
+                                    .line_height(crate::components::fs(33.))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(title)
+                                    .child(crate::transitions::probe(&self.desc_title_spot)),
+                            )
+                            // State, author, when it was opened, branches, size.
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_x(px(12.))
+                                    .gap_y(px(6.))
+                                    .text_size(crate::components::fs(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(pill(t, state, state_color))
+                                    .child(self.user_avatar(&author, 20.))
+                                    .child(
+                                        div()
+                                            .max_w(px(260.))
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .underline()
                                             .text_color(rgb(t.colors.ink))
-                                            .child(pr.repo.clone()),
+                                            .child(author.clone()),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .px(px(7.))
-                                            .rounded(px(crate::settings::rr(6.)))
-                                            .bg(rgba(t.colors.glass_subtle))
-                                            .border_1()
-                                            .border_color(rgba(t.colors.hairline))
-                                            .text_size(crate::components::fs(13.))
-                                            .text_color(rgb(t.colors.muted))
-                                            .child(format!("#{}", pr.number)),
-                                    ),
+                                    // No "·" separators: one always ended up hanging at
+                                    // a wrap; groups keep apart by the gap (T-122).
+                                    .when_some(detail, |row, d| {
+                                        row.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .min_w_0()
+                                                .max_w_full()
+                                                .child(branch_chip(t, &d.head_ref))
+                                                .child(components::icon(
+                                                    Icon::ArrowRight,
+                                                    14.,
+                                                    t.colors.faint,
+                                                ))
+                                                .child(branch_chip(t, &d.base_ref)),
+                                        )
+                                    })
+                                    .when_some(detail.filter(|d| d.changed_files > 0), |row, d| {
+                                        row.child(
+                                            // One piece, so a wrap never splits it.
+                                            div()
+                                                .flex()
+                                                .gap(px(6.))
+                                                .whitespace_nowrap()
+                                                .child(
+                                                    div().text_color(rgb(t.colors.success)).child(
+                                                        format!(
+                                                            "+{}",
+                                                            queue::count(d.additions.into())
+                                                        ),
+                                                    ),
+                                                )
+                                                .child(
+                                                    div().text_color(rgb(t.colors.deletion)).child(
+                                                        format!(
+                                                            "−{}",
+                                                            queue::count(d.deletions.into())
+                                                        ),
+                                                    ),
+                                                )
+                                                .child(format!(
+                                                    "in {} file{}",
+                                                    queue::count(d.changed_files.into()),
+                                                    if d.changed_files == 1 { "" } else { "s" }
+                                                )),
+                                        )
+                                    }),
                             )
-                            .child(chrome::no_drag(
-                                components::button(
-                                    t,
-                                    "open-on-github",
-                                    ButtonKind::Secondary,
-                                    Some(Icon::Github),
-                                    "Open on GitHub",
-                                    Some(&self.kl(KeyAction::OpenOnGithub)),
-                                )
-                                .on_click({
-                                    let url = pr_url(pr);
-                                    move |_, _, cx| cx.open_url(&url)
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .text_size(crate::components::fs(26.))
-                            .line_height(crate::components::fs(33.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(title)
-                            .child(crate::transitions::probe(&self.desc_title_spot)),
-                    )
-                    // State, author, when it was opened, branches, size.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_x(px(12.))
-                            .gap_y(px(6.))
-                            .text_size(crate::components::fs(15.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(pill(t, state, state_color))
-                            .child(self.user_avatar(&author, 20.))
-                            .child(
-                                div()
-                                    .max_w(px(260.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_color(rgb(t.colors.ink))
-                                    .child(author.clone()),
-                            )
-                            // No "·" separators: one always ended up hanging at
-                            // a wrap; groups keep apart by the gap (T-122).
-                            .when_some(detail, |row, d| {
-                                row.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .min_w_0()
-                                        .max_w_full()
-                                        .child(branch_chip(t, &d.head_ref))
-                                        .child(components::icon(
-                                            Icon::ArrowRight,
-                                            14.,
-                                            t.colors.faint,
-                                        ))
-                                        .child(branch_chip(t, &d.base_ref)),
-                                )
+                            .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
+                            .children(self.render_checks_card(pr))
+                            .children(self.render_summary(pr, steps))
+                            .child(match self.render_draft(pr) {
+                                Some(draft) => draft,
+                                None => body,
                             })
-                            .when_some(detail.filter(|d| d.changed_files > 0), |row, d| {
-                                row.child(
-                                    // One piece, so a wrap never splits it.
-                                    div()
-                                        .flex()
-                                        .gap(px(6.))
-                                        .whitespace_nowrap()
-                                        .child(div().text_color(rgb(t.colors.success)).child(
-                                            format!("+{}", queue::count(d.additions.into())),
-                                        ))
-                                        .child(div().text_color(rgb(t.colors.deletion)).child(
-                                            format!("−{}", queue::count(d.deletions.into())),
-                                        ))
-                                        .child(format!(
-                                            "in {} file{}",
-                                            queue::count(d.changed_files.into()),
-                                            if d.changed_files == 1 { "" } else { "s" }
-                                        )),
-                                )
-                            }),
+                            .children(
+                                steps
+                                    .filter(|session| session.planned_by_agent)
+                                    .map(|session| self.render_step_overview(session)),
+                            ),
                     )
-                    .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
-                    .children(self.render_checks_card(pr))
-                    .children(self.render_summary(pr, steps))
-                    .child(match self.render_draft(pr) {
-                        Some(draft) => draft,
-                        None => body,
-                    })
-                    .children(
-                        steps
-                            .filter(|session| session.planned_by_agent)
-                            .map(|session| self.render_step_overview(session)),
-                    ),
+                    .when(f32::from(self.desc_scroll.offset().y) < -1., |d| {
+                        let under = t.colors.card | 0xff;
+                        d.child(div().absolute().top_0().left_0().w_full().h(px(28.)).bg(
+                            gpui::linear_gradient(
+                                180.,
+                                gpui::linear_color_stop(rgba(under), 0.),
+                                gpui::linear_color_stop(rgba(under & 0xffff_ff00), 1.),
+                            ),
+                        ))
+                    }),
             )
             .child(
                 div()
