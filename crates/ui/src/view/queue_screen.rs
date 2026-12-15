@@ -52,7 +52,7 @@ impl AppView {
                                 JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
                         }
                         let n = items.len();
-                        view.queue.set_items(items);
+                        view.queue.set_items(crate::queue::for_review(items));
                         view.queue.status = QueueStatus::Fresh;
                         if matches!(view.nav.screen, Screen::Queue)
                             && !std::mem::take(&mut view.quiet_refresh)
@@ -252,6 +252,7 @@ impl AppView {
             .iter()
             .filter(|it| it.section == QueueSection::WaitingForYou)
             .count();
+        let filtering = self.composing == Some(Field::Filter) || !self.queue.filter.is_empty();
         // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
@@ -334,7 +335,8 @@ impl AppView {
                                 .child(format!("{waiting} waiting for you")),
                         )
                     })
-                    .when(waiting == 0 && self.queue_has_rows(), |d| {
+                    // Not while the filter is open: it is right below.
+                    .when(waiting == 0 && self.queue_has_rows() && !filtering, |d| {
                         d.child(self.key_btn(
                             "queue-filter-top",
                             &self.kl(KeyAction::Filter),
@@ -469,7 +471,7 @@ impl AppView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .pb(px(96.))
+                    .pb(px(24.))
                     .child(header)
                     .child(
                         div()
@@ -502,27 +504,39 @@ impl AppView {
                                 )
                             }),
                     )
-                    .when(
-                        self.composing == Some(Field::Filter) || !self.queue.filter.is_empty(),
-                        |d| {
-                            d.child(
-                                div()
-                                    .mt(px(12.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .child(components::icon(Icon::Search, 16., t.colors.muted))
-                                    .child(
-                                        div().flex_1().children(
-                                            self.filter_field.as_ref().map(Textarea::new),
-                                        ),
-                                    )
-                                    .child(self.act_btn("filter-clear", "esc", "clear", || {
-                                        Box::new(CancelAct)
-                                    })),
-                            )
-                        },
-                    )
+                    // One field: the magnifier and "esc clear" inside its
+                    // single border (UI review 2026-12-15, M).
+                    .when(filtering, |d| {
+                        let focused = self.composing == Some(Field::Filter);
+                        d.child(
+                            div()
+                                .mt(px(12.))
+                                .h(px(40.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .rounded(px(crate::settings::rr(10.)))
+                                .bg(rgba(t.colors.glass_surface))
+                                .border_1()
+                                .border_color(rgba(if focused {
+                                    components::with_alpha(t.colors.accent_border, 0xff)
+                                } else {
+                                    t.colors.hairline_strong
+                                }))
+                                .child(components::icon(Icon::Search, 16., t.colors.muted))
+                                .child(
+                                    div().flex_1().min_w_0().children(
+                                        self.filter_field
+                                            .as_ref()
+                                            .map(|f| Textarea::new(f).appearance(false)),
+                                    ),
+                                )
+                                .child(self.act_btn("filter-clear", "esc", "clear", || {
+                                    Box::new(CancelAct)
+                                })),
+                        )
+                    })
                     .when_some(placeholder, |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
                     // header, so they read on any wallpaper.
@@ -560,11 +574,14 @@ impl AppView {
             .child(
                 // Never wider than the window: in a narrow one the hints
                 // wrap onto a second line instead of running off the edge.
+                // In the column's flow, under the list, so no row hides
+                // under it (UI review 2026-12-15, B).
                 div()
-                    .absolute()
-                    .left(px(10.))
-                    .right(px(10.))
-                    .bottom(px(10.))
+                    .flex_none()
+                    .w_full()
+                    .px(px(10.))
+                    .pt(px(6.))
+                    .pb(px(10.))
                     .flex()
                     .child(
                         components::glass_bar(t)

@@ -98,6 +98,13 @@ impl AppView {
                 .load::<Vec<git::Entry>>(&git::conversation_key(&pr))
                 .map(|c| (pr.clone(), c.value));
         }
+        // The threads' states as last seen, so a resolved one does not
+        // first draw open and then fold (UI review 2026-12-15, I).
+        if self.threads.as_ref().is_none_or(|(p, _)| *p != pr) {
+            self.threads = JsonCache::new(JsonCache::default_dir())
+                .load::<HashMap<u64, git::ReviewThread>>(&git::threads::threads_key(&pr))
+                .map(|c| (pr.clone(), c.value));
+        }
         self.conversation_error = None;
         let fetch_pr = pr.clone();
         let asked = Instant::now();
@@ -139,6 +146,8 @@ impl AppView {
                                     }
                                 }
                             }
+                            let _ = JsonCache::new(JsonCache::default_dir())
+                                .save(&git::threads::threads_key(&pr), &threads);
                             view.threads = Some((pr.clone(), threads));
                             view.frame_cards.borrow_mut().clear();
                         }
@@ -355,7 +364,7 @@ impl AppView {
                     // ↵ asks, ⇧↵ is a new line (v1-10). The field's own
                     // binding takes ↵ before the view sees it.
                     .submit_on_enter(true)
-                    .placeholder("Ask about this line, or anything in the repository")
+                    .placeholder("Ask about this line…")
             });
             cx.subscribe(&field, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {
@@ -864,10 +873,12 @@ impl AppView {
                                     .child({
                                         let open = self.kl(KeyAction::NextThread);
                                         match thread.and_then(|t| t.resolved_by.as_deref()) {
+                                            // UI review 2026-12-15, P: "… ]t opens
+                                            // it" read oddly.
                                             Some(by) => {
-                                                format!("Resolved by {by}. {open} opens it")
+                                                format!("Resolved by {by} · {open} to open")
                                             }
-                                            None => format!("Resolved. {open} opens it"),
+                                            None => format!("Resolved · {open} to open"),
                                         }
                                     }),
                             )

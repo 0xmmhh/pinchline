@@ -337,6 +337,33 @@ impl AppView {
         &self,
     ) -> Vec<(&'static str, Vec<(KeyAction, &'static str, String, bool)>)> {
         let mut groups = self.keymap.sheet_rows();
+        // On the queue its own keys come first; the review's follow
+        // (UI review 2026-12-15, N: it opened on "Line down, Next change").
+        if matches!(self.nav.screen, Screen::Queue) {
+            let row = |a: KeyAction, label: &'static str| {
+                (a, label, self.keymap.label(a), self.keymap.is_custom(a))
+            };
+            groups.insert(
+                0,
+                (
+                    "Review queue",
+                    vec![
+                        row(KeyAction::MoveDown, "Next pull request"),
+                        row(KeyAction::MoveUp, "Previous pull request"),
+                        row(KeyAction::Confirm, "Review the selected pull request"),
+                        row(
+                            KeyAction::ReviewFirst,
+                            "Start with the first PR waiting for you",
+                        ),
+                        row(KeyAction::Filter, "Filter the queue"),
+                        row(KeyAction::Refresh, "Refresh from GitHub"),
+                        row(KeyAction::OpenLocal, "Open a local repository"),
+                        row(KeyAction::OpenPrLink, "Open a pull request from a link"),
+                        row(KeyAction::Settings, "Settings"),
+                    ],
+                ),
+            );
+        }
         let query = self.help_query.trim().to_lowercase();
         if !query.is_empty() {
             groups.retain_mut(|(group, rows)| {
@@ -516,6 +543,13 @@ impl AppView {
                                 this.help_searching = true;
                                 this.help_msg = None;
                                 cx.notify();
+                            }))
+                            // The hint in the muted colour: it read as typed
+                            // text (UI review 2026-12-15, M).
+                            .text_color(rgb(if self.help_query.is_empty() {
+                                t.colors.faint
+                            } else {
+                                t.colors.ink
                             }))
                             .child(if self.help_query.is_empty() {
                                 "Search category, description, or key (/)".to_string()

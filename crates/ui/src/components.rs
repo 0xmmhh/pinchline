@@ -12,31 +12,6 @@ use shell::theme::{Theme, scale};
 
 use crate::assets::Icon;
 
-/// A slim scroll indicator for the right edge of a scrolled area (put it in
-/// a `relative` box around the area): a rounded bar as long as the visible
-/// share of the content, at the place the content is scrolled to, in the
-/// theme's muted colour. `None` while everything fits or before the first
-/// layout.
-pub fn scroll_thumb(t: &Theme, handle: &gpui::ScrollHandle) -> Option<Div> {
-    let view = f32::from(handle.bounds().size.height);
-    let max = f32::from(handle.max_offset().y);
-    if view <= 0. || max <= 0.5 {
-        return None;
-    }
-    let bar = (view * view / (view + max)).clamp(18., view);
-    let top = (-f32::from(handle.offset().y)).clamp(0., max) / max * (view - bar);
-    Some(
-        div()
-            .absolute()
-            .top(px(top))
-            .right(px(0.))
-            .w(px(3.))
-            .h(px(bar))
-            .rounded_full()
-            .bg(rgba(with_alpha(t.colors.muted, 0x70))),
-    )
-}
-
 /// An outline icon tinted with `color` (`0xRRGGBB`).
 pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
     svg()
@@ -341,7 +316,12 @@ pub fn agent_icon(t: &Theme, agent: &str, size: f32) -> gpui::AnyElement {
     let logo = if name.contains("claude") {
         Some("logos/claude.svg")
     } else if name == "omp" || name.contains("oh-my-pi") {
-        Some("logos/omp.svg")
+        // Its white bar is drawn dark on a light palette.
+        Some(if t.appearance == shell::theme::Appearance::Light {
+            "logos/omp-light.svg"
+        } else {
+            "logos/omp.svg"
+        })
     } else {
         None
     };

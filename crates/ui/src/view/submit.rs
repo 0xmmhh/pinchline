@@ -541,6 +541,84 @@ impl AppView {
                         )),
                 )
             })
+            // What goes out with it, before you press anything (UI review
+            // 2026-12-15, J): the held comments, each with its line, and
+            // the changes not marked reviewed yet.
+            .when(!p.is_complete(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(crate::settings::rr(8.)))
+                        .bg(rgba(components::with_alpha(t.colors.note_fg, 0x1f)))
+                        .text_size(crate::components::fs(14.))
+                        .text_color(rgb(t.colors.ink))
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(t.colors.note_fg)))
+                        .child(format!("{}: not every change is marked reviewed", p.counter())),
+                )
+            })
+            .when(held > 0, |d| {
+                d.child(label(&match held {
+                    1 => "1 comment goes with it".to_string(),
+                    n => format!("{n} comments go with it"),
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .children(self.s.drafts().into_iter().map(|draft| {
+                            let at = self
+                                .s
+                                .draft_pos(&draft)
+                                .map(|(k, line)| {
+                                    let h = &self.s.hunks[k];
+                                    let file = h.path.rsplit('/').next().unwrap_or(&h.path);
+                                    let no = h.lines.get(line).and_then(|l| l.new_no.or(l.old_no));
+                                    match no {
+                                        Some(n) => format!("{file}:{n}"),
+                                        None => file.to_string(),
+                                    }
+                                })
+                                .unwrap_or_default();
+                            let first = draft
+                                .text
+                                .lines()
+                                .find(|l| !l.trim().is_empty())
+                                .unwrap_or("")
+                                .to_string();
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .px(px(12.))
+                                .py(px(7.))
+                                .rounded(px(crate::settings::rr(6.)))
+                                .border_l(px(2.))
+                                .border_color(rgb(t.colors.brand))
+                                .bg(rgba(t.colors.glass_subtle))
+                                .text_size(crate::components::fs(14.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(t.colors.ink))
+                                        .child(first),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(crate::components::fs(13.))
+                                        .text_color(rgb(t.colors.brand))
+                                        .child(at),
+                                )
+                        })),
+                )
+            })
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {

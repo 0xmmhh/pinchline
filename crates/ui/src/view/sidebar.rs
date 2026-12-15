@@ -402,7 +402,9 @@ impl AppView {
                                     .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .hover(|d| d.text_color(rgb(t.colors.muted)))
-                                    .child("Help")
+                                    // It shows or hides the key bar: "Keys", not
+                                    // "Help" (UI review 2026-12-15, P).
+                                    .child("Keys")
                                     .child(self.keycap(&self.kl(KeyAction::ToggleKeyBar)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dispatch(KeyAction::ToggleKeyBar, cx);
@@ -591,53 +593,55 @@ impl AppView {
             )
     }
 
-    /// The agent's intro in the sidebar card, when it wrote one (T-114).
-    pub(super) fn sidebar_summary(&self) -> Option<gpui::Div> {
+    /// The sidebar's one line about the pull request (UI review
+    /// 2026-12-15: the summary box repeated the description page in a
+    /// small scrolling box and cut its last line). `label` with its icon,
+    /// the notes by kind as coloured counts, and a chevron: a click opens
+    /// the description page, where the summary and the notes are in full.
+    fn overview_row(&self, label: &str, ai: bool) -> gpui::Div {
         let t = &self.theme;
-        if self.s.summary.is_empty() {
-            return None;
-        }
-        Some(
+        let marks = if ai { self.note_counts() } else { Vec::new() };
+        div().child(
             div()
+                .id("read-description")
+                .cursor_pointer()
+                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
+                .h(px(34.))
+                .px(px(10.))
                 .flex()
-                .flex_col()
-                .gap(px(4.))
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(crate::settings::rr(8.)))
+                .bg(rgba(t.colors.glass_subtle))
+                .border_1()
+                .border_color(rgba(t.colors.hairline))
+                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                .text_size(crate::components::fs(13.))
+                .child(if ai {
+                    components::agent_icon(t, &agent_name(), 14.)
+                } else {
+                    components::icon(Icon::MessageSquare, 14., t.colors.muted).into_any_element()
+                })
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(t.colors.ink))
+                        .child(label.to_string()),
+                )
+                .children(marks.into_iter().map(|(count, color)| {
+                    div()
+                        .flex_none()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(crate::components::fs(12.))
-                        .text_color(rgb(t.colors.faint))
-                        .child(components::agent_icon(t, &agent_name(), 12.))
-                        .child("AI summary"),
-                )
-                .child(self.sidebar_text(&self.s.summary, true)),
+                        .gap(px(4.))
+                        .text_color(rgb(color))
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                        .child(count.to_string())
+                }))
+                .child(components::icon(Icon::ChevronRight, 14., t.colors.faint)),
         )
-    }
-
-    /// Markdown in the sidebar card that `d` opens in place (T-114) and
-    /// folds again: the AI summary, or the PR's own description when the
-    /// agent wrote none (T-207). Open, it scrolls with a slim thumb.
-    fn sidebar_text(&self, md: &str, notes: bool) -> gpui::Div {
-        let t = &self.theme;
-        // Always scrolls (T-212: there was a folded state that `d` opened).
-        // The thumb sits over the body's right edge; the body keeps a
-        // little room so text never runs under it.
-        div()
-            .relative()
-            .child(
-                div()
-                    .id("sidebar-summary-body")
-                    .line_height(crate::components::fs(21.))
-                    .max_h(px((self.win_h * 0.22).min(176.)))
-                    .track_scroll(&self.summary_scroll)
-                    .overflow_y_scroll()
-                    .pr(px(8.))
-                    .child(self.render_markdown(&markdown::parse(md)))
-                    .when(notes, |d| d.children(self.render_note_overview(&self.s))),
-            )
-            .children(components::scroll_thumb(t, &self.summary_scroll))
     }
 
     /// Top of the sidebar (v1-03): PR meta, title and description excerpt;
@@ -645,6 +649,9 @@ impl AppView {
     pub(super) fn sidebar_intro(&self) -> [gpui::Div; 3] {
         let t = &self.theme;
         let title = |text: String| {
+            // A path in the title ("POST /api/orders") wraps as one word:
+            // a word joiner after each slash (UI review 2026-12-15, H).
+            let text = text.replace('/', "/\u{2060}");
             div()
                 .px(px(6.))
                 .text_size(crate::components::fs(20.))
@@ -655,43 +662,6 @@ impl AppView {
                 .line_clamp(4)
                 .text_ellipsis()
                 .child(text)
-        };
-        // `read` adds "Read the description": not under the AI summary,
-        // which stands on its own (`d` still opens the description).
-        let card = |summary: gpui::Div, read: bool| {
-            div().child(
-                div()
-                    .rounded(px(crate::settings::rr(10.)))
-                    .bg(rgba(t.colors.glass_subtle))
-                    .border_1()
-                    .border_color(rgba(t.colors.hairline))
-                    .px(px(12.))
-                    .py(px(9.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .text_size(crate::components::fs(15.))
-                    .child(summary.text_color(rgb(t.colors.muted)))
-                    .when(read, |d| {
-                        d.child(
-                            div()
-                                .id("read-description")
-                                .cursor_pointer()
-                                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                                .on_click(|_, w, cx| {
-                                    crate::chrome::send(w, Box::new(ReadDescriptionAct), cx)
-                                })
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_color(rgb(t.colors.brand))
-                                        .child("Read the description"),
-                                ),
-                        )
-                    }),
-            )
         };
         let meta = div()
             .px(px(6.))
@@ -715,17 +685,12 @@ impl AppView {
                         }
                     }),
                     title(queue::plain_title(&d.title)),
-                    match self.sidebar_summary() {
-                        Some(summary) => card(summary, false),
-                        None if excerpt.is_empty() => card(
-                            div()
-                                .text_color(rgb(t.colors.faint))
-                                .child("No description provided."),
-                            true,
-                        ),
-                        // The PR's own description, scrolling in the card
-                        // like the summary (T-207, T-212).
-                        None => card(self.sidebar_text(&d.body, false), true),
+                    if !self.s.summary.is_empty() {
+                        self.overview_row("AI summary", true)
+                    } else if excerpt.is_empty() {
+                        self.overview_row("No description", false)
+                    } else {
+                        self.overview_row("Description", false)
                     },
                 ]
             }
@@ -737,16 +702,13 @@ impl AppView {
                 )
                 .child(pill(t, "Local", t.colors.success)),
                 title(self.s.branch.clone()),
-                match self.sidebar_summary() {
-                    Some(summary) => card(summary, false),
-                    None => card(
-                        div().child(format!(
-                            "{}, {}",
-                            home_relative(&self.s.repo),
-                            self.s.target
-                        )),
-                        true,
-                    ),
+                if self.s.summary.is_empty() {
+                    self.overview_row(
+                        &format!("{}, {}", home_relative(&self.s.repo), self.s.target),
+                        false,
+                    )
+                } else {
+                    self.overview_row("AI summary", true)
                 },
             ],
         }

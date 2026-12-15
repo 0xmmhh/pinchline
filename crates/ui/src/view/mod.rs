@@ -317,7 +317,8 @@ pub struct AppView {
     /// The sidebar's step list, kept on the current step (T-061).
     steps_scroll: ScrollHandle,
     /// The AI summary's body in the sidebar.
-    summary_scroll: ScrollHandle,
+    /// The step's instruction shown whole ("more"); else two lines.
+    step_text_open: bool,
     /// The PR's conversation (T-023/T-062): cached, then fresh.
     conversation: Option<(PrRef, Vec<git::Entry>)>,
     conversation_error: Option<String>,
@@ -1020,7 +1021,7 @@ impl AppView {
             update_note: None,
             permit_version: 0,
             steps_scroll: ScrollHandle::new(),
-            summary_scroll: ScrollHandle::new(),
+            step_text_open: false,
             conversation: None,
             conversation_error: None,
             conv_scroll: ScrollHandle::new(),
@@ -1104,7 +1105,7 @@ impl AppView {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
             let cache = JsonCache::new(JsonCache::default_dir());
             if let Some(c) = cache.load::<Vec<QueueItem>>(QUEUE_KEY) {
-                me.queue.set_items(c.value);
+                me.queue.set_items(crate::queue::for_review(c.value));
                 me.queue.status = QueueStatus::Cached(c.saved_at);
             }
             me.refresh_queue(cx);

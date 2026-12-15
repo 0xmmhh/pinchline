@@ -4,10 +4,18 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{GitError, GithubRest, PrRef, Runner};
 
+/// The cache key of a PR's thread states, kept so a resolved thread is
+/// drawn resolved from the first frame (UI review 2026-12-15, I).
+pub fn threads_key(pr: &PrRef) -> String {
+    format!("threads-{}-{}-{}", pr.owner, pr.repo, pr.number)
+}
+
 /// One review thread: the inline comment that starts it and its state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewThread {
     /// GraphQL node id, for the mutations.
     pub id: String,
