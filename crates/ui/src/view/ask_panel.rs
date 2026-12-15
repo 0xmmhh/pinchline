@@ -11,6 +11,8 @@ impl AppView {
         if !self.ask_open {
             self.fx.ask_dock = Some((true, Instant::now()));
         }
+        // One pane on the right at a time.
+        self.close_summary();
         self.ask_open = true;
         self.composing = Some(Field::Ask);
         self.focus_field = Some(Some(Field::Ask));

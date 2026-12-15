@@ -10,7 +10,7 @@ use diff::{FileStatus, LineKind};
 use gpui::{FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use shell::theme::scale;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 thread_local! {
@@ -99,15 +99,6 @@ pub struct NoteKeys {
     pub resolve: String,
 }
 
-/// The keys a change's header shows on its buttons, as they are bound now
-/// (the header used to print `l` while the key was `⇧L`).
-pub struct RowKeys {
-    pub approve: String,
-    pub undo: String,
-    pub comment: String,
-    pub fold: String,
-}
-
 /// What a note card shows: text lines, whether it can grow, whether the
 /// buttons have room for key hints.
 #[derive(Debug, Clone, Copy)]
@@ -142,9 +133,6 @@ pub type CommentHandler = std::rc::Rc<dyn Fn(&str, NoteAct, &mut gpui::App)>;
 /// shown on it. The numbers are step-local hunk indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowAction {
-    Approve(usize),
-    Undo(usize),
-    Comment(usize),
     /// Fold or expand the change.
     Toggle(usize),
     /// Show more lines of a gap: 20 above the hunk below it, or 20 below the
@@ -242,7 +230,6 @@ pub struct Ctx<'a> {
     /// in full (else folded to two lines of styled text).
     pub note_body: Option<NoteBody<'a>>,
     pub note_keys: NoteKeys,
-    pub row_keys: RowKeys,
     /// A comment card's buttons and the hidden-comment marks.
     pub on_comment: Option<CommentHandler>,
     /// Hidden comments by their line, like `hidden_notes`: → the card's key.
@@ -772,43 +759,6 @@ fn line_cell(
         })
 }
 
-/// A key chip next to its icon; unfocused hunks show the icon only (C.3).
-/// `focus` (0…1) fades the key chip in and out as focus moves (M4). A click
-/// does what the key does (T-156).
-fn action(
-    t: &Theme,
-    icon: Icon,
-    color: u32,
-    key: &str,
-    focus: f32,
-    tint: bool,
-    click: (&'static str, usize, Option<RowAction>, Option<RowHandler>),
-) -> gpui::Stateful<gpui::Div> {
-    let (id, idx, act, on) = click;
-    div()
-        .id((id, idx))
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(px(crate::settings::rr(8.)))
-        .when(tint, |d| d.bg(rgba(components::with_alpha(color, 0x40))))
-        .when(act.is_some() && on.is_some(), |d| {
-            d.cursor_pointer()
-                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-        })
-        .child(components::icon(icon, 13., color))
-        .when(focus > 0.01, |d| {
-            d.child(components::keycap(t, key.to_string()).opacity(focus))
-        })
-        .on_click(move |_, _, app| {
-            if let (Some(on), Some(a)) = (&on, act) {
-                on(a, app);
-            }
-        })
-}
-
 /// The inline comment composer under the cursor line (C.5, v1-05): the
 /// comment, an optional suggested change in its own code box, and buttons
 /// filled like a note's (user, 2026-12-13: the grey ones were lost).
@@ -1222,6 +1172,7 @@ fn comment_row(
     card_model: &crate::rows::CommentCard,
     shape: NoteShape,
     expanded: bool,
+    note_here: bool,
 ) -> gpui::Div {
     let NoteShape {
         lines,
@@ -1284,12 +1235,14 @@ fn comment_row(
             ))
         });
     let buttons = div()
-        .child(action(
-            "comment-hide",
-            "Hide",
-            &cx.note_keys.hide,
-            NoteAct::Hide,
-        ))
+        .when(!note_here, |d| {
+            d.child(action(
+                "comment-hide",
+                "Hide",
+                &cx.note_keys.hide,
+                NoteAct::Hide,
+            ))
+        })
         .when_some(
             card_model.thread.as_ref().filter(|m| m.can_toggle),
             |d, m| {
@@ -1301,7 +1254,7 @@ fn comment_row(
                 ))
             },
         )
-        .when(long, |d| {
+        .when(long && !note_here, |d| {
             d.child(action(
                 "comment-expand",
                 if resolved && !expanded {
@@ -1499,107 +1452,23 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .border_color(rgba(components::with_alpha(t.colors.brand, 0x66)))
                             .text_color(rgb(t.colors.brand))
                             .child(category_label(cat)),
-                    )
-                    // Only on the row the cursor is on (it was shown on every
-                    // folded row while another change had the focus).
-                    .when(focused > 0.5, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(components::keycap(t, cx.row_keys.fold.clone()))
-                                .child("expand"),
-                        )
-                    }),
+                    ),
             )
         })
+        // A state, not buttons: the keys for this change are in the footer
+        // (user, 2026-12-15: the header's buttons repeated them).
         .when(approved, |d| {
             d.child(
                 div()
-                    .font_family(mono())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .text_size(crate::components::fs(12.))
-                    .text_color(rgb(t.colors.muted))
+                    .text_color(rgb(t.colors.success))
+                    .child(components::icon(Icon::Check, 13., t.colors.success))
                     .child("Reviewed"),
             )
-            .child(action(
-                t,
-                Icon::Undo2,
-                t.colors.muted,
-                &cx.row_keys.undo,
-                focused,
-                false,
-                (
-                    "hdr-undo",
-                    target,
-                    Some(RowAction::Undo(target)),
-                    cx.on_row.clone(),
-                ),
-            ))
-        })
-        .when(!approved, |d| {
-            // A change folded with `space` (no category label to carry the
-            // hint): the key that opens it again.
-            d.when(collapsed && category.is_none() && focused > 0.5, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(rgb(t.colors.muted))
-                        .child(components::keycap(t, cx.row_keys.fold.clone()))
-                        .child("expand"),
-                )
-            })
-            // Fold this change (the one under the cursor in a card of
-            // several) to its header row (`space`, user 2026-12-07).
-            .when(!collapsed, |d| {
-                d.child(action(
-                    t,
-                    Icon::ChevronsUpDown,
-                    t.colors.muted,
-                    &cx.row_keys.fold,
-                    focused,
-                    false,
-                    (
-                        "hdr-fold",
-                        target,
-                        Some(RowAction::Toggle(target)),
-                        cx.on_row.clone(),
-                    ),
-                ))
-            })
-            .when(!collapsed, |d| {
-                d.child(action(
-                    t,
-                    Icon::MessageSquare,
-                    t.colors.muted,
-                    &cx.row_keys.comment,
-                    focused,
-                    false,
-                    (
-                        "hdr-comment",
-                        target,
-                        Some(RowAction::Comment(target)),
-                        cx.on_row.clone(),
-                    ),
-                ))
-            })
-            .child(action(
-                t,
-                Icon::Check,
-                t.colors.success,
-                &cx.row_keys.approve,
-                focused,
-                true,
-                (
-                    "hdr-approve",
-                    target,
-                    Some(RowAction::Approve(target)),
-                    cx.on_row.clone(),
-                ),
-            ))
         })
 }
 
@@ -1639,6 +1508,18 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
         return shell;
     }
     let cursor_hunk = cx.cursor.map(|(h, _)| h);
+    // Lines with an agent note: there `x` and `e` act on the note, so the
+    // comment beside it shows only its own key (user, 2026-12-15: two
+    // "Hide x" on one line).
+    let noted: HashSet<(usize, usize)> = card
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Note { hunk, body, .. } => Some((*hunk, *body)),
+            _ => None,
+        })
+        .collect();
+    let noted = &noted;
     let (shown, before, after) = rows::window(&card.rows, window.start, window.end);
     let body = div()
         .flex()
@@ -1665,7 +1546,9 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                         long: *long,
                         narrow: *narrow,
                     };
-                    comment_row(t, cx, (*hunk, *body), card, shape, *expanded).into_any_element()
+                    let note_here = noted.contains(&(*hunk, *body));
+                    comment_row(t, cx, (*hunk, *body), card, shape, *expanded, note_here)
+                        .into_any_element()
                 }
                 Row::Note {
                     hunk,

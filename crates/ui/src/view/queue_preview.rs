@@ -520,73 +520,86 @@ impl AppView {
             })
     }
 
-    /// The agent's part: its summary, steps and notes, or where it stands.
+    /// The agent's part: its summary, steps and notes; else one row that
+    /// says where it stands, with the one thing to do (user, 2026-12-15:
+    /// "too much text", the button hard to see; like GitHub's one-word
+    /// "Summary" action).
     fn preview_ai_box(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let name = agent_name();
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(components::agent_icon(t, &name, 16.))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("AI summary"),
-            );
-        let prepare_btn = |label: &str| {
-            components::button(
-                t,
-                "preview-prepare",
-                ButtonKind::Secondary,
-                None,
-                label,
-                Some(&self.kl(KeyAction::Prepare)),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.prepare_selected(cx)))
-        };
-        let note = |s: String| {
+        let boxed = || {
             div()
-                .text_color(rgb(t.colors.muted))
-                .line_height(crate::components::fs(21.))
-                .child(s)
+                .rounded(px(crate::settings::rr(10.)))
+                .bg(rgba(t.colors.glass_subtle))
+                .border_1()
+                .border_color(rgba(t.colors.hairline))
         };
-        let waiting = |s: String| {
-            div()
+        // One row: the agent's logo, a few words, the action on the right.
+        let row = |text: gpui::AnyElement, action: Option<gpui::AnyElement>| {
+            boxed()
+                .min_h(px(52.))
+                .px(px(14.))
+                .py(px(8.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .text_color(rgb(t.colors.muted))
-                .child(components::spinner().to_string())
-                .child(s)
+                .gap(px(10.))
+                .child(components::agent_icon(t, &name, 16.))
+                .child(div().flex_1().min_w_0().child(text))
+                .children(action)
         };
-        let inner = match self.preview_ai(pr) {
+        let muted = |s: String| {
+            div()
+                .text_color(rgb(t.colors.muted))
+                .child(s)
+                .into_any_element()
+        };
+        let generate = |label: &str| {
+            Some(
+                tint_button(t, "preview-prepare", label, &self.kl(KeyAction::Prepare))
+                    .on_click(cx.listener(|this, _, _, cx| this.prepare_selected(cx)))
+                    .into_any_element(),
+            )
+        };
+        match self.preview_ai(pr) {
             Ai::Ready(plan) => {
                 let counts = self.plan_note_counts(plan);
-                let mut d = div().flex().flex_col().gap(px(12.));
-                if !plan.summary.trim().is_empty() {
-                    d = d.child(self.render_markdown(&markdown::parse(&plan.summary)));
-                }
-                d.when(!counts.is_empty(), |d| {
-                    d.child(div().flex().gap(px(14.)).children(counts.into_iter().map(
-                        |(n, label, color)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_size(crate::components::fs(13.))
-                                .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-                                .child(div().text_color(rgb(t.colors.muted)).child(format!("{n} {label}")))
-                        },
-                    )))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(components::section_label(t, "Steps"))
-                        .children(plan.steps.iter().enumerate().map(|(i, s)| {
+                boxed()
+                    .px(px(16.))
+                    .py(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(components::agent_icon(t, &name, 16.))
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("AI summary"),
+                            )
+                            .child(div().flex_1())
+                            .children(counts.into_iter().map(|(n, label, color)| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_size(crate::components::fs(13.))
+                                    .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(t.colors.muted))
+                                            .child(format!("{n} {label}")),
+                                    )
+                            })),
+                    )
+                    .when(!plan.summary.trim().is_empty(), |d| {
+                        d.child(self.render_markdown(&markdown::parse(&plan.summary)))
+                    })
+                    .child(div().flex().flex_col().gap(px(4.)).children(
+                        plan.steps.iter().enumerate().map(|(i, s)| {
                             div()
                                 .flex()
                                 .gap(px(10.))
@@ -598,48 +611,51 @@ impl AppView {
                                         .child((i + 1).to_string()),
                                 )
                                 .child(div().flex_1().min_w_0().child(s.title.clone()))
-                        })),
-                )
+                        }),
+                    ))
             }
-            Ai::Outdated => div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(note("New commits since the agent prepared it.".into()))
-                .child(div().flex().child(prepare_btn("Prepare again"))),
-            Ai::CheckingOut => waiting("Checking out the pull request…".into()),
-            Ai::Planning(since) => waiting(format!(
-                "{name} is reading the change and planning the steps, {}s",
-                since.elapsed().as_secs()
-            )),
-            Ai::Failed(e) => div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(div().text_color(rgb(t.colors.deletion)).child(e))
-                .child(div().flex().child(prepare_btn("Try again"))),
-            Ai::NotPrepared => div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(note(format!(
-                    "Not prepared yet. {name} reads the change, writes a summary and splits the review into steps; it takes a minute or two."
-                )))
-                .child(div().flex().child(prepare_btn("Prepare"))),
-            Ai::NoAgent => note("Set up an agent in Settings to get a summary and steps.".into()),
-        };
-        div()
-            .rounded(px(crate::settings::rr(10.)))
-            .bg(rgba(t.colors.glass_subtle))
-            .border_1()
-            .border_color(rgba(t.colors.hairline))
-            .px(px(16.))
-            .py(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(head)
-            .child(inner)
+            Ai::NotPrepared => row(
+                muted("No AI summary yet".into()),
+                generate("Generate summary"),
+            ),
+            Ai::Outdated => row(
+                muted("The summary is from an older commit".into()),
+                generate("Regenerate"),
+            ),
+            Ai::CheckingOut => row(
+                muted(format!("{} Generating the summary…", components::spinner())),
+                None,
+            ),
+            Ai::Planning(since) => row(
+                muted(format!(
+                    "{} Generating the summary… {}s",
+                    components::spinner(),
+                    since.elapsed().as_secs()
+                )),
+                None,
+            ),
+            Ai::Failed(e) => row(
+                div()
+                    .text_color(rgb(t.colors.deletion))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(e)
+                    .into_any_element(),
+                generate("Try again"),
+            ),
+            Ai::NoAgent => row(
+                muted("No AI agent set up".into()),
+                Some(
+                    tint_button(t, "preview-agent", "Set up", &self.kl(KeyAction::Settings))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(cx);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+        }
     }
 
     /// A plan's notes by kind: how many, the kind's name, its colour.
@@ -663,4 +679,29 @@ impl AppView {
             })
             .collect()
     }
+}
+
+/// A button in the brand's tint: the one action of a box, visible without
+/// shouting (the "Ask" button in the diff's footer looks the same).
+fn tint_button(t: &Theme, id: &'static str, label: &str, key: &str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .h(px(32.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(crate::settings::rr(8.)))
+        .border_1()
+        .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
+        .bg(rgba(components::with_alpha(t.colors.brand, 0x1f)))
+        .hover(|s| s.bg(rgba(components::with_alpha(t.colors.brand, 0x33))))
+        .text_size(crate::components::fs(14.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(t.colors.ink))
+        .child(components::icon(Icon::Sparkles, 14., t.colors.brand))
+        .child(label.to_string())
+        .child(components::keycap(t, key.to_string()))
 }

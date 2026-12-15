@@ -345,6 +345,9 @@ impl AppView {
                 }
             }
             Screen::Workspace {
+                tab: Tab::Changes, ..
+            } if self.summary_key(action, cx) => {}
+            Screen::Workspace {
                 tab: Tab::Verdict, ..
             } if self.verdict_key(action, cx) => {}
             Screen::Workspace {
@@ -1060,16 +1063,11 @@ impl AppView {
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
-            // `d` is the sidebar's key (T-210, ⌘B is gone): it shows or
-            // hides the sidebar, whose card scrolls through the AI summary
-            // or the PR's description (T-212: nothing to unfold first).
+            // `d` opens the AI summary beside the code (D1); ⌘B is the
+            // sidebar's key.
             KeyAction::ReadDescription => {
-                let show = !(self.sidebar_shown() || self.side_overlay);
-                if self.sidebar_room() {
-                    self.sidebar = show;
-                } else {
-                    self.side_overlay = show;
-                }
+                self.nav.set_tab(Tab::Changes);
+                self.toggle_summary();
             }
             KeyAction::ToggleSidebar => self.toggle_sidebar(),
             KeyAction::NextFile | KeyAction::PrevFile => self.go_file(a == KeyAction::NextFile),

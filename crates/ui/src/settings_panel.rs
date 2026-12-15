@@ -182,7 +182,7 @@ impl Item {
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
-            Item::PrepareTop => "Prepare the next PR",
+            Item::PrepareTop => "Summarize the next PR",
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
@@ -218,7 +218,7 @@ impl Item {
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
             Item::PrepareTop => {
-                "While the queue is open, the agent plans the top PR waiting for you"
+                "While the queue is open, the agent writes the AI summary of the top PR waiting for you"
             }
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",

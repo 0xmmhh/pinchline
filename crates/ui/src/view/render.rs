@@ -256,10 +256,14 @@ impl AppView {
                 this.dispatch(KeyAction::Cancel, cx);
                 cx.notify();
             }))
-            // The sidebar card's link goes to the description page; the
-            // card itself already scrolls through the text (T-212).
+            // The sidebar's overview row opens the summary pane (D1).
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
-                this.nav.read_description();
+                if matches!(this.nav.screen, Screen::Workspace { .. }) {
+                    this.nav.set_tab(Tab::Changes);
+                    this.toggle_summary();
+                } else {
+                    this.nav.read_description();
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
