@@ -214,9 +214,21 @@ impl AppView {
                 {
                     view.launch_agent_test(check.clone(), cx);
                 }
+                let agent_ok = check.agent_ok;
                 if let Some(st) = view.setup.as_mut() {
                     st.check = Some(check);
                     st.checking_since = None;
+                }
+                // Setup is open: the agent's check runs by itself too (user,
+                // 2026-12-15: no "Test connection" step).
+                if !auto
+                    && agent_ok
+                    && view
+                        .setup
+                        .as_ref()
+                        .is_some_and(|s| s.test == crate::setup::Test::Idle)
+                {
+                    view.test_agent(cx);
                 }
                 cx.notify();
             });
@@ -285,6 +297,10 @@ impl AppView {
                 self.recheck_setup(cx, false);
             }
             Event::TestAgent => self.test_agent(cx),
+            Event::Settings => {
+                self.setup = None;
+                self.open_settings(cx);
+            }
             // Setup only checks itself: nothing reloads behind it (user,
             // 2026-12-06). The queue catches up when Setup closes.
             Event::Recheck => self.recheck_setup(cx, false),
