@@ -69,6 +69,9 @@ pub struct Settings {
     pub desc_instructions: Option<String>,
     /// Look for a newer release once a day (default on; `view/update.rs`).
     pub check_updates: Option<bool>,
+    /// Have the agent prepare the top PR waiting for you while the queue is
+    /// open (default on; the queue's preview, 2026-12-15).
+    pub prepare_top: Option<bool>,
     /// The agent's web access: "ask" (default), "sites" or "never"
     /// (`agent::permissions::Fetch`).
     pub agent_fetch: Option<String>,
@@ -122,6 +125,7 @@ impl Settings {
             explain: Some("junior".into()),
             desc_instructions: None,
             check_updates: Some(true),
+            prepare_top: Some(true),
             agent_fetch: Some("ask".into()),
             fetch_sites: None,
         }
@@ -435,6 +439,14 @@ pub fn wrap_lines() -> bool {
 }
 
 /// The agent's notes show in the diff (T-144).
+/// Whether the queue prepares its top waiting PR by itself.
+pub fn prepare_top() -> bool {
+    env("PINCHLINE_PREPARE_TOP")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or(get().prepare_top)
+        .unwrap_or(true)
+}
+
 pub fn ai_notes() -> bool {
     get().ai_notes != Some(false)
 }

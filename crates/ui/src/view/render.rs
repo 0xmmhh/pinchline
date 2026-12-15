@@ -31,6 +31,9 @@ impl AppView {
         if std::mem::take(&mut self.round_refresh) {
             self.load_round(cx);
         }
+        if matches!(self.nav.screen, Screen::Queue) {
+            self.preview_follow(cx);
+        }
         // T-115: a narrow window shows the step rail instead of the sidebar.
         let viewport = window.viewport_size();
         self.win_w = f32::from(viewport.width);

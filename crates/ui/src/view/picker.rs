@@ -68,6 +68,7 @@ const NOT_LISTED: &[KeyAction] = &[
 /// Commands of the queue, listed nowhere else.
 const QUEUE_ONLY: &[KeyAction] = &[
     KeyAction::ReviewFirst,
+    KeyAction::Prepare,
     KeyAction::OpenLocal,
     KeyAction::OpenPrLink,
 ];
@@ -288,6 +289,7 @@ impl AppView {
                 | KeyAction::ToggleKeyBar
                 | KeyAction::BackToQueue
                 | KeyAction::ReviewFirst
+                | KeyAction::Prepare
                 | KeyAction::Refresh
                 | KeyAction::Filter
                 | KeyAction::OpenLocal

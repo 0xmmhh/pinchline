@@ -8,7 +8,7 @@ const CENTER_FRAMES: u8 = 8;
 /// buttons: Hide, Show more and Hide notes with their keys need ~360 px.
 const NOTE_NARROW: f32 = 400.;
 
-const NOTE_GROUPS: [(&str, &str, &str); 4] = [
+pub(super) const NOTE_GROUPS: [(&str, &str, &str); 4] = [
     ("Risk", "Risks", "risk"),
     ("Question", "Questions", "question"),
     ("Interesting", "Interesting observations", "observation"),
@@ -30,7 +30,7 @@ fn file_link(file: &str, suffix: &str, max: usize) -> String {
     format!("{start}…{end}{suffix}")
 }
 
-fn note_group(tag: &str) -> usize {
+pub(super) fn note_group(tag: &str) -> usize {
     NOTE_GROUPS[..3]
         .iter()
         .position(|(name, ..)| *name == tag)
@@ -73,7 +73,7 @@ pub(super) struct StepMark {
 }
 
 /// The diff frame's footer (keys and Ask), px.
-const FOOTER_H: f32 = 38.;
+const FOOTER_H: f32 = 46.;
 
 impl AppView {
     /// Whether the key bar under the diff shows: as Help / `⇧H` left it.
@@ -145,7 +145,7 @@ impl AppView {
             .collect()
     }
 
-    fn note_color(&self, group: usize) -> u32 {
+    pub(super) fn note_color(&self, group: usize) -> u32 {
         match group {
             0 => self.theme.colors.deletion,
             1 => self.theme.colors.note_fg,
@@ -519,7 +519,7 @@ impl AppView {
             };
             for r in &thread[1..] {
                 text.push_str(&format!(
-                    "\n\n**{}** · {}\n\n{}",
+                    "\n\n**{}** {}\n\n{}",
                     r.author,
                     queue::relative_time(&r.created_at, now),
                     r.body
@@ -1640,6 +1640,10 @@ impl AppView {
         // the code, not over it (UI review 2026-12-15, B).
         let footer = self.diff_footer(cx);
         let has_footer = footer.is_some();
+        let (inner_pill, outer_pill) = match self.bottom_pill(now) {
+            Some(p) if has_footer => (Some(p), None),
+            p => (None, p),
+        };
         let root = div().relative().flex().flex_col().size_full().min_w_0();
         root
             // T-120: the step header sits above the diff frame; nothing
@@ -1859,27 +1863,18 @@ impl AppView {
                                                     self.step_cards(prev, None, 1., now).cards,
                                                 ),
                                         )
+                                    })
+                                    // With the key bar docked, toasts float just
+                                    // above it, over the code: from the column's
+                                    // foot they covered it when the code was short.
+                                    .when_some(inner_pill, |d, (pill, left)| {
+                                        d.child(place_pill(pill, left, 10.))
                                     }),
                             )
                             .children(footer),
                     )
-                    .when_some(self.bottom_pill(now), |d, (pill, left)| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .bottom(px(if has_footer { FOOTER_H + 10. } else { 16. }))
-                                .left_0()
-                                .w_full()
-                                // The pill stays inside the column, however
-                                // narrow the window (an error ran out of it).
-                                .px(px(16.))
-                                .flex()
-                                // The search bar sits left, where the key
-                                // bar is, clear of the Ask pill.
-                                .when(left, |d| d.justify_start())
-                                .when(!left, |d| d.justify_center())
-                                .child(pill),
-                        )
+                    .when_some(outer_pill, |d, (pill, left)| {
+                        d.child(place_pill(pill, left, 16.))
                     }),
             )
     }
@@ -1900,7 +1895,7 @@ impl AppView {
             (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 34.
         };
         let width = f32::from(self.scroll.bounds().size.width).max(self.win_w * 0.5);
-        let mut room = width - 32. - if ask { 130. } else { 0. };
+        let mut room = width - 32. - if ask { 160. } else { 0. };
         let mut row = div()
             .flex()
             .items_center()
@@ -1997,15 +1992,22 @@ impl AppView {
                             .child(crate::transitions::probe(&self.pill_spot))
                             .id("ask-pill")
                             .cursor_pointer()
-                            .h(px(26.))
-                            .px(px(8.))
+                            // A button, not a hint: asking is the app's core
+                            // (user, 2026-12-15: "could be a little bigger").
+                            .h(px(32.))
+                            .px(px(12.))
                             .flex()
                             .items_center()
-                            .gap(px(7.))
-                            .rounded(px(crate::settings::rr(6.)))
-                            .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                            .gap(px(8.))
+                            .rounded(px(crate::settings::rr(8.)))
+                            .border_1()
+                            .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
+                            .bg(rgba(components::with_alpha(t.colors.brand, 0x1f)))
+                            .hover(|s| s.bg(rgba(components::with_alpha(t.colors.brand, 0x33))))
+                            .text_size(crate::components::fs(14.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(t.colors.ink))
-                            .child(components::agent_icon(t, &agent_name(), 14.))
+                            .child(components::agent_icon(t, &agent_name(), 16.))
                             .child(format!("Ask {}", agent_name()))
                             .child(components::keycap(t, k(KeyAction::AskAgent)))
                             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(OpenAsk), cx)),
@@ -2181,6 +2183,22 @@ fn error_parts(text: &str) -> (&str, Option<&str>) {
         Some((title, reason)) if !reason.trim().is_empty() => (title.trim(), Some(reason.trim())),
         _ => (text.trim(), None),
     }
+}
+
+/// A toast or the search bar, floating `bottom` px over the foot of its box.
+/// It stays inside the column however narrow the window (an error ran out
+/// of it); the search bar sits left, where the keys are, clear of Ask.
+fn place_pill(pill: gpui::Div, left: bool, bottom: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom(px(bottom))
+        .left_0()
+        .w_full()
+        .px(px(16.))
+        .flex()
+        .when(left, |d| d.justify_start())
+        .when(!left, |d| d.justify_center())
+        .child(pill)
 }
 
 #[cfg(test)]

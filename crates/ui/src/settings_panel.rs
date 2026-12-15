@@ -59,6 +59,7 @@ pub enum Item {
     DiffView,
     DiffWrap,
     AiNotes,
+    PrepareTop,
     Palette,
     UiFont,
     CodeFont,
@@ -75,7 +76,7 @@ pub enum Item {
     WebAccess,
 }
 
-pub const ITEMS: [Item; 25] = [
+pub const ITEMS: [Item; 26] = [
     Item::Agent,
     Item::Model,
     Item::WebAccess,
@@ -88,6 +89,7 @@ pub const ITEMS: [Item; 25] = [
     Item::DiffView,
     Item::DiffWrap,
     Item::AiNotes,
+    Item::PrepareTop,
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
@@ -180,6 +182,7 @@ impl Item {
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
+            Item::PrepareTop => "Prepare the next PR",
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
@@ -214,6 +217,9 @@ impl Item {
             Item::DiffView => "Unified (one column) or split (old and new side by side), S",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
+            Item::PrepareTop => {
+                "While the queue is open, the agent plans the top PR waiting for you"
+            }
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",
             Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
@@ -383,6 +389,10 @@ impl Panel {
             }
             Item::AiNotes => {
                 s.ai_notes = Some(s.ai_notes == Some(false));
+                true
+            }
+            Item::PrepareTop => {
+                s.prepare_top = Some(s.prepare_top == Some(false));
                 true
             }
             Item::UiFont => {
@@ -584,6 +594,7 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::TitleMotion => on_off(s.title_motion),
         Item::TabMotion => on_off(s.tab_motion),
         Item::Updates => on_off(Some(s.check_updates != Some(false))),
+        Item::PrepareTop => on_off(Some(s.prepare_top != Some(false))),
         Item::WebAccess => {
             match agent::permissions::Fetch::parse(s.agent_fetch.as_deref().unwrap_or("ask")) {
                 agent::permissions::Fetch::Ask => "Ask me".into(),

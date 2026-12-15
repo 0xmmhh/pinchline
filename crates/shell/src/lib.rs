@@ -160,7 +160,7 @@ impl Navigator {
     }
 
     pub fn back_label(&self) -> String {
-        format!("‹ Queue · {}", self.queue_count)
+        format!("‹ Queue {}", self.queue_count)
     }
 }
 

@@ -220,7 +220,8 @@ impl AppView {
 
     /// Ask the agent for a plan in the background (T-071).
     pub(super) fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
-        let PlanJob { key, cwd, req } = job;
+        let PlanJob { key, cwd, req, pr } = job;
+        let keep = (agent::planning::plan_key(&req), pr);
         // Only the program's name: the command line may carry an API key.
         eprintln!("pinchline: planning {key} with {}", super::agent_name());
         self.planning = Some((key.clone(), Instant::now()));
@@ -236,7 +237,7 @@ impl AppView {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |view, cx| view.plan_done(&key, result, cx));
+            let _ = this.update(cx, |view, cx| view.plan_done(&key, result, keep, cx));
         })
         .detach();
     }
@@ -246,6 +247,7 @@ impl AppView {
         &mut self,
         key: &str,
         result: Result<agent::Plan, String>,
+        keep: (String, Option<PrDetail>),
         cx: &mut Context<Self>,
     ) {
         let took = self
@@ -296,7 +298,11 @@ impl AppView {
         } else if let Some(local) = self.local_stash.as_mut().filter(|l| l.key == key) {
             local.cache_plan(&plan);
             local.apply_plan(&plan, true);
+        } else {
+            crate::session::cache_orphan_plan(key, &keep.0, keep.1.as_ref(), &plan);
         }
+        // The queue's preview shows the plan now.
+        self.preview_plan_changed();
         cx.notify();
     }
 

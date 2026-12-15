@@ -763,12 +763,7 @@ impl AppView {
                                 .child(when(e)),
                         )
                         .when(!e.body.trim().is_empty(), |d| {
-                            d.child(
-                                bubble()
-                                    .border_l_2()
-                                    .border_color(rgba(components::with_alpha(color, 0x66)))
-                                    .child(div().px(px(14.)).py(px(10.)).child(body(e))),
-                            )
+                            d.child(bubble().child(div().px(px(14.)).py(px(10.)).child(body(e))))
                         }),
                 )
             }
@@ -798,9 +793,9 @@ impl AppView {
                 let folded = resolved && !selected;
                 row().child(marker(dot(Icon::MessageSquare, color))).child(
                     bubble()
-                        .border_l_2()
-                        .border_color(rgba(components::with_alpha(color, 0x66)))
-                        .when(selected, |d| d.border_color(rgb(color)))
+                        .when(selected, |d| {
+                            d.border_color(rgba(components::with_alpha(color, 0x99)))
+                        })
                         .child(
                             bubble_head(color)
                                 .when(selected, |d| {
@@ -863,26 +858,9 @@ impl AppView {
                         // diff is (as GitHub shows it); without it (an older
                         // cache) the lines from the PR's head, the commented
                         // one marked (T-116).
-                        .when(folded, |d| {
-                            d.child(
-                                div()
-                                    .px(px(14.))
-                                    .py(px(8.))
-                                    .text_size(crate::components::fs(13.))
-                                    .text_color(rgb(t.colors.muted))
-                                    .child({
-                                        let open = self.kl(KeyAction::NextThread);
-                                        match thread.and_then(|t| t.resolved_by.as_deref()) {
-                                            // UI review 2026-12-15, P: "… ]t opens
-                                            // it" read oddly.
-                                            Some(by) => {
-                                                format!("Resolved by {by} · {open} to open")
-                                            }
-                                            None => format!("Resolved · {open} to open"),
-                                        }
-                                    }),
-                            )
-                        })
+                        // A resolved thread is its head only: its badge and
+                        // "Reopen" say all (user, 2026-12-15: who resolved it
+                        // and how to open it were noise).
                         .children(
                             (!folded)
                                 .then_some(())
