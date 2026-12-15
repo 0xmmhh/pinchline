@@ -1360,8 +1360,6 @@ impl AppView {
                         .map(|f| (f, self.suggest_label(), self.suggest_rows)),
                     busy: self.suggest_busy,
                     ai: self.agent_available(),
-                    two_rows: self.composer_two_rows(),
-                    pr: self.s.pr.is_some(),
                 }),
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             code_cols: diffview::unified_cols(f32::from(self.scroll.bounds().size.width)),
@@ -1895,8 +1893,12 @@ impl AppView {
                 ("⌘↵", "add to review"),
                 ("⌥⌘↵", "comment now"),
                 ("^G", "suggest a change"),
-                ("esc", "cancel"),
+                ("^⇧G", "ask the agent"),
+                ("esc", if self.suggest_busy { "stop" } else { "cancel" }),
             ] {
+                if label == "ask the agent" && !self.agent_available() {
+                    continue;
+                }
                 if self.s.pr.is_none() && label == "comment now" {
                     continue;
                 }

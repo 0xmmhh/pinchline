@@ -367,6 +367,8 @@ pub struct AppView {
     fill_suggest: Option<String>,
     /// "Suggest with AI" is waiting for the agent.
     suggest_busy: bool,
+    /// Bumped when esc stops "Ask omp": its late answer is dropped.
+    suggest_gen: u64,
     /// The comment field's placeholder is the one for a suggestion's note.
     comment_hint_suggest: bool,
     /// A review is being submitted (T-082); clear its text once done.
@@ -1072,6 +1074,7 @@ impl AppView {
             suggest_rows: 0,
             fill_suggest: None,
             suggest_busy: false,
+            suggest_gen: 0,
             comment_hint_suggest: false,
             submitting: false,
             clear_verdict: false,

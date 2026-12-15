@@ -188,10 +188,6 @@ pub struct ComposerUi<'a> {
     pub busy: bool,
     /// An agent is set up: "Suggest with AI" is offered.
     pub ai: bool,
-    /// The buttons take two rows (a narrow diff).
-    pub two_rows: bool,
-    /// A pull request is open: "Comment now" is offered.
-    pub pr: bool,
 }
 
 /// Everything the cards of one step share.
@@ -763,87 +759,90 @@ fn line_cell(
 /// comment, an optional suggested change in its own code box, and buttons
 /// filled like a note's (user, 2026-12-13: the grey ones were lost).
 fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
-    let button = |id: &'static str, kind, icon, label: &str, key: Option<&str>| {
-        components::button(t, id, kind, icon, label, key)
-    };
-    let card = components::ButtonKind::Card;
     let Some(ui) = cx.composer.as_ref() else {
         return div();
     };
-    let ai = |label: &str| {
-        button(
-            "comment-ai",
-            card,
-            Some(Icon::Sparkles),
-            if ui.busy { "Writing…" } else { label },
-            Some("^⇧G"),
-        )
-        .when(ui.busy, |d| d.opacity(0.6))
-        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestWithAi), cx))
-    };
-    // Suggest (or the AI) on the left, the ways to finish on the right.
-    let left = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .when(ui.suggest.is_none(), |d| {
-            d.child(
-                button(
-                    "comment-suggest",
-                    card,
-                    None,
-                    "Suggest a change",
-                    Some("^G"),
-                )
-                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
-            )
-        })
-        .when(ui.ai && ui.suggest.is_none(), |d| {
-            d.child(ai("Suggest with AI"))
-        });
-    let right = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            button("comment-cancel", card, None, "Cancel", Some("esc"))
-                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CancelComment), cx)),
-        )
-        // T-118: post this one comment at once (pull requests only).
-        .when(ui.pr, |d| {
-            d.child(
-                button("comment-now", card, None, "Comment now", Some("⌥⌘↵"))
-                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CommentNow), cx)),
-            )
-        })
-        .child(
-            button(
-                "comment-add",
-                components::ButtonKind::Primary,
-                None,
-                "Add to review",
-                Some("⌘↵"),
-            )
-            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
-        );
-    let buttons = if ui.two_rows {
+    // A quiet tool in the field's corner; its key is in the tooltip.
+    let tool =
+        |id: &'static str, icon: Option<Icon>, label: String, tip: &str, key: &str, color: u32| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .h(px(24.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(crate::settings::rr(6.)))
+                .text_size(components::fs(12.))
+                .text_color(rgb(color))
+                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                .tooltip(components::tooltip(t, tip, Some(key)))
+                .children(icon.map(|i| components::icon(i, 13., color)))
+                .child(label)
+        };
+    // The comment field's own row (user, 2026-12-15, C2 in
+    // `popups-mock.html`): the two ways to suggest on the left, the key that
+    // adds it on the right. Cancel and "comment now" are in the key bar.
+    // While the agent writes, the row says so and esc stops it.
+    let tools = if ui.busy {
         div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().h(px(28.)).flex().items_center().child(left))
-            .child(div().h(px(28.)).flex().justify_end().child(right))
-    } else {
-        div()
-            .flex_none()
-            .h(px(28.))
             .flex()
             .items_center()
-            .justify_between()
             .gap(px(8.))
-            .child(left)
-            .child(right)
+            .text_size(components::fs(12.))
+            .text_color(rgb(t.colors.brand))
+            .child(components::spinner())
+            .child(format!("{} is writing a suggestion…", cx.agent))
+            .child(div().flex_1())
+            .child(components::keycap(t, "esc"))
+            .child(div().text_color(rgb(t.colors.muted)).child("stop"))
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .when(ui.suggest.is_none(), |d| {
+                d.child(
+                    tool(
+                        "comment-suggest",
+                        None,
+                        "± Change".into(),
+                        "Suggest a change",
+                        "^G",
+                        t.colors.muted,
+                    )
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
+                )
+            })
+            .when(ui.ai && ui.suggest.is_none(), |d| {
+                d.child(
+                    tool(
+                        "comment-ai-tool",
+                        Some(Icon::Sparkles),
+                        format!("Ask {}", cx.agent),
+                        &format!("{} suggests the change", cx.agent),
+                        "^⇧G",
+                        t.colors.brand,
+                    )
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestWithAi), cx)),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("comment-add")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pr(px(2.))
+                    .text_size(components::fs(12.))
+                    .text_color(rgb(t.colors.faint))
+                    .child(components::keycap(t, "⌘↵"))
+                    .child("add to review")
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
+            )
     };
     // The suggestion: what it replaces, then the code to edit.
     let suggestion = ui.suggest.as_ref().map(|(code, place, rows)| {
@@ -874,13 +873,31 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             .text_color(rgb(t.colors.muted))
                             .child(place.clone()),
                     )
-                    .when(ui.ai, |d| d.child(ai("Rewrite with AI").h(px(24.))))
-                    .child(
-                        button("comment-unsuggest", card, None, "Remove", Some("^G"))
-                            .h(px(24.))
+                    .when(ui.ai && !ui.busy, |d| {
+                        d.child(
+                            tool(
+                                "comment-ai",
+                                Some(Icon::Sparkles),
+                                "Rewrite".into(),
+                                &format!("{} rewrites the change", cx.agent),
+                                "^⇧G",
+                                t.colors.brand,
+                            )
                             .on_click(|_, w, cx| {
-                                crate::chrome::send(w, Box::new(SuggestChange), cx)
+                                crate::chrome::send(w, Box::new(SuggestWithAi), cx)
                             }),
+                        )
+                    })
+                    .child(
+                        tool(
+                            "comment-unsuggest",
+                            Some(Icon::X),
+                            "Remove".into(),
+                            "Remove the suggested change",
+                            "^G",
+                            t.colors.muted,
+                        )
+                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
                     ),
             )
             .child(
@@ -924,15 +941,35 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                // The comment takes what the rest leaves.
+                // The comment takes what the rest leaves; its tools sit in
+                // the same frame, under the text.
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
-                        .child(gpui_component::input::Textarea::new(ui.field).h_full()),
+                        .flex()
+                        .flex_col()
+                        .rounded(px(crate::settings::rr(8.)))
+                        .border_1()
+                        .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
+                        .bg(rgba(t.colors.glass_subtle))
+                        .child(
+                            div().flex_1().min_h_0().child(
+                                gpui_component::input::Textarea::new(ui.field)
+                                    .appearance(false)
+                                    .h_full(),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .h(px(28.))
+                                .px(px(4.))
+                                .pb(px(4.))
+                                .child(tools),
+                        ),
                 )
-                .children(suggestion)
-                .child(buttons),
+                .children(suggestion),
         )
 }
 
