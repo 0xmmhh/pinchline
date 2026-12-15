@@ -517,34 +517,55 @@ impl AppView {
                     )
                 })
         });
-        let open_buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(
-                components::button(
-                    t,
-                    "open-local-repository",
-                    ButtonKind::Secondary,
-                    None,
-                    "Open local repository…",
-                    Some(&self.kl(KeyAction::OpenLocal)),
-                )
-                .on_click(pick_local),
-            )
-            .when(self.github, |d| {
-                d.child(
+        let open_buttons =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
                     components::button(
                         t,
-                        "open-pr-link",
+                        "open-local-repository",
                         ButtonKind::Secondary,
                         None,
-                        "Open PR from link…",
-                        Some(&self.kl(KeyAction::OpenPrLink)),
+                        "Open local repository…",
+                        Some(&self.kl(KeyAction::OpenLocal)),
                     )
-                    .on_click(open_pr_link),
+                    .on_click(pick_local),
                 )
-            });
+                .when(self.github, |d| {
+                    d.child(
+                        components::button(
+                            t,
+                            "open-pr-link",
+                            ButtonKind::Secondary,
+                            None,
+                            "Open PR from link…",
+                            Some(&self.kl(KeyAction::OpenPrLink)),
+                        )
+                        .on_click(open_pr_link),
+                    )
+                })
+                // The selected PR's page, beside the other two (user,
+                // 2026-12-15: it was under the PR's title).
+                .when(
+                    split && matches!(self.queue.target(), Some(Target::Pr(_))),
+                    |d| {
+                        d.child(
+                            components::button(
+                                t,
+                                "preview-github",
+                                ButtonKind::Secondary,
+                                Some(Icon::Github),
+                                "Open on GitHub",
+                                Some(&self.kl(KeyAction::OpenOnGithub)),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(KeyAction::OpenOnGithub, cx)
+                            })),
+                        )
+                    },
+                );
         let rows_box = div()
             .on_children_prepainted({
                 let rows_at = self.queue_rows.clone();
