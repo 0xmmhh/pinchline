@@ -424,7 +424,7 @@ impl AppView {
                         && let Some(pr) = pr_from_queue_link(f.read(cx).value().as_ref())
                     {
                         this.drop_filter();
-                        this.open_target(Target::Pr(pr), cx);
+                        this.open_and_start(Target::Pr(pr), cx);
                     }
                     cx.notify();
                 }
@@ -497,7 +497,7 @@ impl AppView {
                 ))
             });
             let hint = if self.suggesting {
-                "Why this change? (optional)".to_string()
+                "Explain why you suggest this change…".to_string()
             } else {
                 format!(
                     "Leave a comment on {}",
@@ -1217,8 +1217,9 @@ impl AppView {
                     .child(
                         div()
                             .flex()
+                            .items_center()
                             .justify_end()
-                            .gap(px(14.))
+                            .gap(px(8.))
                             .flex_wrap()
                             .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
@@ -1235,18 +1236,27 @@ impl AppView {
                                             "reply on {}",
                                             queue::middle(
                                                 p,
-                                                if self.win_w < 720. { 18 } else { 36 }
+                                                if self.win_w < 720. { 15 } else { 36 }
                                             )
                                         ),
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
-                                        d.child(self.act_btn(
-                                            "reply-cancel",
-                                            "esc",
-                                            "cancel writing",
-                                            || Box::new(CancelAct),
-                                        ))
+                                        d.child(
+                                            components::button(
+                                                t,
+                                                "reply-cancel",
+                                                ButtonKind::Secondary,
+                                                None,
+                                                "Cancel",
+                                                Some("esc"),
+                                            )
+                                            .on_click(
+                                                |_, w, cx| {
+                                                    crate::chrome::send(w, Box::new(CancelAct), cx)
+                                                },
+                                            ),
+                                        )
                                         .child(
                                             components::button(
                                                 t,

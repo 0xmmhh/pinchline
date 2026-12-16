@@ -486,6 +486,20 @@ impl AppView {
     /// the top bar.
     fn preview_start(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
+        if self.start_when_ready {
+            return div()
+                .flex_none()
+                .h(px(69.))
+                .border_t_1()
+                .border_color(rgba(t.colors.hairline))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .text_color(rgb(t.colors.muted))
+                .child(components::spinner())
+                .child("Opening review…");
+        }
         // Its own strip under the text, so it never covers a line.
         div()
             .flex_none()

@@ -107,6 +107,43 @@ impl AppView {
         }
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(cx),
+            Screen::Description { .. } if self.start_when_ready => {
+                if let Some((pr, err)) = self.checkout_error() {
+                    self.render_open_error(pr, err, cx)
+                } else {
+                    self.render_queue(cx).relative().child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .flex()
+                            .items_end()
+                            .justify_center()
+                            .pb(px(10.))
+                            .when(!self.queue_split() || self.queue.target().is_none(), |d| {
+                                d.child(
+                                    components::glass_bar(t)
+                                        .py(px(8.))
+                                        .child(components::spinner())
+                                        .child("Opening review…")
+                                        .child(self.act_btn(
+                                            "cancel-opening",
+                                            "esc",
+                                            "Cancel",
+                                            || Box::new(CancelAct),
+                                        )),
+                                )
+                            })
+                            .when(self.queue_split() && self.queue.target().is_some(), |d| {
+                                d.child(div().absolute().bottom(px(10.)).right(px(24.)).child(
+                                    self.act_btn("cancel-opening", "esc", "Cancel", || {
+                                        Box::new(CancelAct)
+                                    }),
+                                ))
+                            }),
+                    )
+                }
+            }
             Screen::Description { .. } => match self.fx.sheet {
                 // M2: the queue fades out under the sheet dropping in.
                 Some(start) => {
@@ -207,8 +244,7 @@ impl AppView {
                 cx.listener(|this, _: &diffview::SuggestWithAi, _w, cx| this.suggest_with_ai(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
-                this.cancel_composer();
-                cx.notify();
+                this.cancel_inline(cx);
             }))
             .on_action(cx.listener(|this, a: &CopyText, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.clone()));
@@ -264,6 +300,7 @@ impl AppView {
             // The sidebar's overview row opens the summary pane (D1).
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
                 if matches!(this.nav.screen, Screen::Workspace { .. }) {
+                    this.side_overlay = false;
                     this.nav.set_tab(Tab::Changes);
                     this.toggle_summary();
                 } else {

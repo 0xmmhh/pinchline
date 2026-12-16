@@ -789,20 +789,8 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
     // The comment field's own row (user, 2026-12-15, C2 in
     // `popups-mock.html`): the two ways to suggest on the left, the key that
     // adds it on the right. Cancel and "comment now" are in the key bar.
-    // While the agent writes, the row says so and esc stops it.
-    let tools = if ui.busy {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(components::fs(12.))
-            .text_color(rgb(t.colors.brand))
-            .child(components::spinner())
-            .child(format!("{} is writing a suggestion…", cx.agent))
-            .child(div().flex_1())
-            .child(components::keycap(t, "esc"))
-            .child(div().text_color(rgb(t.colors.muted)).child("stop"))
-    } else {
+    // A suggestion has separate fields for the reason and the replacement.
+    let tools = {
         div()
             .flex()
             .items_center()
@@ -866,7 +854,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                         div()
                             .text_color(rgb(t.colors.ink))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Suggested change"),
+                            .child("Replacement code"),
                     )
                     .child(
                         div()
@@ -878,6 +866,28 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             .text_color(rgb(t.colors.muted))
                             .child(place.clone()),
                     )
+                    .when(ui.busy, |d| {
+                        d.child(components::spinner())
+                            .child(
+                                div()
+                                    .text_size(components::fs(12.))
+                                    .text_color(rgb(t.colors.brand))
+                                    .child("Writing code…"),
+                            )
+                            .child(
+                                tool(
+                                    "stop-suggest",
+                                    Some(Icon::X),
+                                    "Stop".into(),
+                                    "Stop generating",
+                                    "esc",
+                                    t.colors.ink,
+                                )
+                                .on_click(|_, w, cx| {
+                                    crate::chrome::send(w, Box::new(CancelComment), cx)
+                                }),
+                            )
+                    })
                     .when(ui.ai && !ui.busy, |d| {
                         d.child(
                             tool(
@@ -893,17 +903,21 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             }),
                         )
                     })
-                    .child(
-                        tool(
-                            "comment-unsuggest",
-                            Some(Icon::X),
-                            "Remove".into(),
-                            "Remove the suggested change",
-                            "^G",
-                            t.colors.muted,
+                    .when(!ui.busy, |d| {
+                        d.child(
+                            tool(
+                                "comment-unsuggest",
+                                Some(Icon::X),
+                                "Remove".into(),
+                                "Remove the suggested change",
+                                "^G",
+                                t.colors.muted,
+                            )
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(SuggestChange), cx)
+                            }),
                         )
-                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
-                    ),
+                    }),
             )
             .child(
                 div()
@@ -920,9 +934,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                     .text_ellipsis()
                     .text_size(components::fs(13.))
                     .text_color(rgb(t.colors.muted))
-                    .child(
-                        "Edit the code into what it should be. The author applies it in one click.",
-                    ),
+                    .child("The author can apply this code in one click."),
             )
     });
     div()
@@ -946,8 +958,17 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                // The comment takes what the rest leaves; its tools sit in
-                // the same frame, under the text.
+                .when(ui.suggest.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .h(px(20.))
+                            .text_size(components::fs(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.colors.ink))
+                            .child("Review comment (optional)"),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
@@ -965,14 +986,16 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                     .h_full(),
                             ),
                         )
-                        .child(
-                            div()
-                                .flex_none()
-                                .h(px(28.))
-                                .px(px(4.))
-                                .pb(px(4.))
-                                .child(tools),
-                        ),
+                        .when(ui.suggest.is_none(), |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .h(px(28.))
+                                    .px(px(4.))
+                                    .pb(px(4.))
+                                    .child(tools),
+                            )
+                        }),
                 )
                 .children(suggestion),
         )

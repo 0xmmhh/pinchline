@@ -203,7 +203,7 @@ impl AppView {
     /// The Ask panel lies over the diff: even beside the rail the diff
     /// would be too narrow to read.
     pub(super) fn ask_overlays(&self) -> bool {
-        self.win_w - RAIL_W - ASK_W < MAIN_OVERLAY_W
+        self.win_w - (if self.sidebar_hidden { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
     }
 
     /// M8 progress, 0 = the pill, 1 = the docked panel; `None` when still.
