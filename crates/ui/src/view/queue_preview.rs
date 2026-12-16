@@ -286,9 +286,7 @@ impl AppView {
         let body = match self.queue.target() {
             Some(Target::Pr(pr)) => self.preview_pr(&pr, cx),
             Some(Target::Local) => self.preview_local(),
-            None => div()
-                .text_color(rgb(t.colors.muted))
-                .child("Nothing selected"),
+            None => div(),
         };
         let start = self.queue.target().is_some();
         div()

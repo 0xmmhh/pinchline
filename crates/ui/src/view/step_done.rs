@@ -48,7 +48,7 @@ impl AppView {
                     "step-done-next",
                     ButtonKind::Primary,
                     Some(Icon::ArrowRight),
-                    "Next step",
+                    "Next unreviewed",
                     Some(&self.kl(KeyAction::NextStep)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {

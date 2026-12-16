@@ -805,10 +805,11 @@ pub fn render(
         // Clicks do not reach the screen behind the panel (T-132).
         .occlude()
         // Never wider than the window (a 720 pt window cut it on both sides).
-        .px(px(16.))
+        .p(px(16.))
         .child(
             div()
                 .w(px(760.))
+                .max_h_full()
                 .max_w_full()
                 .rounded(px(crate::settings::rr(14.)))
                 .border_1()
@@ -822,7 +823,9 @@ pub fn render(
                 .gap(px(14.))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .child(
@@ -883,6 +886,8 @@ pub fn render(
                     div()
                         .id("settings-rows")
                         .track_scroll(scroll)
+                        .min_h_0()
+                        .flex_initial()
                         .max_h(px(560.))
                         .overflow_y_scroll()
                         .flex()
@@ -892,7 +897,9 @@ pub fn render(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .text_size(crate::components::fs(13.))

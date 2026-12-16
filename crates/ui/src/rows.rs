@@ -37,10 +37,8 @@ pub const SUGGEST_LABEL_H: f32 = 24.;
 pub fn suggest_code_h(code: u8) -> f32 {
     f32::from(code.max(1)) * LINE_H + 16.
 }
-/// A note or comment card without its text: 4 px above and below it, its
-/// padding (6 above, 7 below), the header row (20 px) and the 3 px gap under
-/// it (UI review 2026-12-15, A: an annotation, not a card; it was 107 px).
-const CARD_CHROME: f32 = 8. + 6. + 20. + 3. + 7.;
+/// A divider, top padding, header, gap and bottom padding.
+const CARD_CHROME: f32 = 1. + 6. + 20. + 3. + 7.;
 /// An agent note card under its line (C.4, v1-06), one line of text.
 pub const NOTE_H: f32 = CARD_CHROME + NOTE_LINE_H;
 /// A note or comment shows its whole text up to this many lines; a longer
@@ -298,6 +296,20 @@ pub enum Row {
     },
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub author: String,
+    pub when: String,
+    pub text: String,
+    pub lines: u8,
+}
+
+impl Reply {
+    pub fn height(&self) -> f32 {
+        26. + NOTE_LINE_H * f32::from(self.lines)
+    }
+}
+
 /// What a comment card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommentCard {
@@ -312,9 +324,9 @@ pub struct CommentCard {
     pub pending: bool,
     /// "3h ago", or empty.
     pub when: String,
-    /// The comment, then its replies, as markdown.
+    /// The root comment as markdown.
     pub text: String,
-    pub replies: usize,
+    pub replies: Vec<Reply>,
     /// The review thread's state on GitHub, when known (T-225).
     pub thread: Option<ThreadMark>,
 }
@@ -367,7 +379,9 @@ impl Row {
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { h, .. } => *h,
             Row::Note { lines, .. } => note_height(*lines),
-            Row::Comment { lines, .. } => comment_height(*lines),
+            Row::Comment { lines, card, .. } => {
+                comment_height(*lines) + card.replies.iter().map(Reply::height).sum::<f32>()
+            }
         }
     }
 }
@@ -506,8 +520,7 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
     cards
 }
 
-/// Put `row` right under the line `body` of the step's hunk `hunk` (after
-/// any rows already hanging there). No-op when that line is not drawn.
+/// Keep the editor next to its target. Append annotations in display order.
 pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row) {
     for card in cards.iter_mut().filter(|c| c.hunks.contains(&hunk)) {
         let Some(mut at) = card.rows.iter().position(
@@ -516,10 +529,12 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
             continue;
         };
         at += 1;
-        while matches!(
-            card.rows.get(at),
-            Some(Row::Comment { .. } | Row::Composer { .. } | Row::Note { .. })
-        ) {
+        while !matches!(row, Row::Composer { .. })
+            && matches!(
+                card.rows.get(at),
+                Some(Row::Comment { .. } | Row::Composer { .. } | Row::Note { .. })
+            )
+        {
             at += 1;
         }
         card.rows.insert(at, row);
@@ -1240,7 +1255,7 @@ mod tests {
                 pending: true,
                 when: String::new(),
                 text: "nit".into(),
-                replies: 0,
+                replies: Vec::new(),
                 thread: None,
             },
             lines: 2,
@@ -1260,11 +1275,31 @@ mod tests {
             },
         );
         insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
-        assert_eq!(kinds(&cards[0]), ["10", "11", "draft1", "composer", "12"]);
+        assert_eq!(kinds(&cards[0]), ["10", "11", "composer", "draft1", "12"]);
+        // The editor stays next to its target, ahead of the thread.
+        let mut thread = draft(3);
+        if let Row::Comment { card, .. } = &mut thread {
+            card.replies.push(Reply {
+                author: "bot".into(),
+                when: "now".into(),
+                text: "ok".into(),
+                lines: 1,
+            });
+        }
+        let thread_height = thread.height();
+        assert_eq!(thread_height, comment_height(2) + 26. + NOTE_LINE_H);
+        insert_under(&mut cards, 0, 1, thread);
+        assert_eq!(
+            kinds(&cards[0]),
+            ["10", "11", "composer", "draft1", "draft3", "12"]
+        );
         // The cursor below them moves down by their heights.
         assert_eq!(
             cursor_offset(&cards, 0, 2),
-            Some((0, HEADER_H + 2. * LINE_H + comment_height(2) + COMPOSER_H))
+            Some((
+                0,
+                HEADER_H + 2. * LINE_H + comment_height(2) + COMPOSER_H + thread_height
+            ))
         );
     }
 
@@ -1360,7 +1395,7 @@ mod tests {
                 pending: true,
                 when: String::new(),
                 text: String::new(),
-                replies: 0,
+                replies: Vec::new(),
                 thread: None,
             },
             lines: 2,

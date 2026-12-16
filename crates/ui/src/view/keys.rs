@@ -333,12 +333,8 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel && self.in_composer() && self.suggest_busy {
-                    // esc while the agent writes stops it, the comment stays.
-                    self.suggest_busy = false;
-                    self.suggest_gen += 1;
-                } else if action == KeyAction::Cancel && self.in_composer() {
-                    self.cancel_composer();
+                if action == KeyAction::Cancel && self.in_composer() {
+                    self.cancel_inline(cx);
                 } else if action == KeyAction::Cancel && self.ask_open {
                     // esc in the Ask field closes the panel at once.
                     self.composing = None;
@@ -499,7 +495,19 @@ impl AppView {
         true
     }
 
-    /// ⌘↵ posts the reply, esc leaves the composer; `true` when handled.
+    /// Escape stops generation first, preserving the comment.
+    pub(super) fn cancel_inline(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.suggest_busy {
+            self.suggest_busy = false;
+            self.suggest_gen += 1;
+        } else {
+            self.cancel_composer();
+        }
+        cx.notify();
+        true
+    }
+
+    /// ⌘↵ posts the reply, esc leaves the composer.
     pub(super) fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
         match k.key.as_str() {
@@ -565,7 +573,7 @@ impl AppView {
                 }
                 None => return false,
             },
-            "escape" if self.in_composer() => self.cancel_composer(),
+            "escape" if self.in_composer() => return self.cancel_inline(cx),
             "escape" if self.composing == Some(Field::Filter) => self.drop_filter(),
             // esc or ⌘⇧P (as on GitHub) from Write back to Preview.
             "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
@@ -596,23 +604,60 @@ impl AppView {
     /// one under the cursor (T-113); `true` when handled.
     pub(super) fn note_key(&mut self, a: KeyAction, cx: &mut Context<Self>) -> bool {
         let here = (self.nav.step, self.hunk_cur, self.line_cur);
-        // `x` / `e` on a line with a comment and no shown agent note act on
-        // the comment (user, 2026-12-07: comments hide and grow like notes).
-        if matches!(a, KeyAction::NoteDismiss | KeyAction::ToggleNoteText)
-            && (self.notes_hidden
-                || !self
-                    .notes_in_order()
-                    .iter()
-                    .any(|n| (n.1, n.2, n.3) == here))
-            && let Some((key, hidden)) = self.comment_at_cursor()
-        {
-            let act = match (a, hidden) {
-                (KeyAction::NoteDismiss, true) => diffview::NoteAct::Show,
-                (KeyAction::NoteDismiss, false) => diffview::NoteAct::Hide,
-                _ => diffview::NoteAct::Expand,
-            };
-            self.comment_action(&key, act, cx);
-            return true;
+        if matches!(
+            a,
+            KeyAction::NoteDismiss | KeyAction::ToggleNoteText | KeyAction::Refresh
+        ) {
+            let ids = self.annotations();
+            let focused = self.annotation.as_ref().filter(|id| ids.contains(id));
+            if a == KeyAction::Refresh {
+                if let Some(key) = focused.cloned().filter(|key| {
+                    key.strip_prefix("gh")
+                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                }) {
+                    self.comment_action(&key, diffview::NoteAct::Reply, cx);
+                    return true;
+                }
+                return false;
+            }
+            if focused.is_none()
+                && a == KeyAction::NoteDismiss
+                && self.cursor_reveal().is_none()
+                && let Some(&k) = self.step_hunks().get(self.hunk_cur)
+            {
+                let mut restored = false;
+                for (ck, line, c) in self.comment_cards() {
+                    if (ck, line) == (k, self.line_cur) {
+                        restored |= self.hidden_comments.remove(&c.key);
+                    }
+                }
+                if !self.notes_hidden {
+                    for (i, s, h, l) in self.hidden_notes_in_order() {
+                        if (s, h, l) == here {
+                            self.s.set_note_hidden(i, false);
+                            restored = true;
+                        }
+                    }
+                }
+                if restored {
+                    self.frame_cards.borrow_mut().clear();
+                    cx.notify();
+                    return true;
+                }
+            }
+            if let Some(key) = focused.or(ids.first()).cloned() {
+                let act = if a == KeyAction::NoteDismiss {
+                    diffview::NoteAct::Hide
+                } else {
+                    diffview::NoteAct::Expand
+                };
+                if let Some(i) = key.strip_prefix("note").and_then(|i| i.parse().ok()) {
+                    self.note_action(i, act, cx);
+                } else {
+                    self.comment_action(&key, act, cx);
+                }
+                return true;
+            }
         }
         match a {
             KeyAction::ToggleNotes => self.toggle_notes(cx),
@@ -634,7 +679,7 @@ impl AppView {
                 } else {
                     notes.iter().rev().find(|n| (n.1, n.2, n.3) < here)
                 };
-                let Some(&(_, step, h, line)) = target else {
+                let Some(&(idx, step, h, line)) = target else {
                     let msg = if notes.is_empty() {
                         "The agent left no notes"
                     } else {
@@ -644,34 +689,10 @@ impl AppView {
                     return true;
                 };
                 self.jump_to_note(step, h, line);
+                self.annotation = Some(format!("note{idx}"));
             }
-            KeyAction::ToggleNoteText => {
-                match (self.notes_in_order().into_iter()).find(|n| (n.1, n.2, n.3) == here) {
-                    Some((i, ..)) => self.note_action(i, diffview::NoteAct::Expand, cx),
-                    None => self.show_toast(
-                        "No agent note on this line, ]n jumps to the next one".into(),
-                        cx,
-                    ),
-                }
-            }
-            KeyAction::NoteDismiss => {
-                let at = self
-                    .notes_in_order()
-                    .into_iter()
-                    .find(|n| (n.1, n.2, n.3) == here);
-                // `x` on the line of a hidden note shows it again.
-                let hidden = self
-                    .hidden_notes_in_order()
-                    .into_iter()
-                    .find(|n| (n.1, n.2, n.3) == here);
-                match (at, hidden) {
-                    (Some((i, ..)), _) => self.note_action(i, diffview::NoteAct::Hide, cx),
-                    (None, Some((i, ..))) => self.note_action(i, diffview::NoteAct::Show, cx),
-                    (None, None) => self.show_toast(
-                        "No agent note on this line, ]n jumps to the next one".into(),
-                        cx,
-                    ),
-                }
+            KeyAction::ToggleNoteText | KeyAction::NoteDismiss => {
+                self.show_toast("No annotation here. ]n jumps to the next note".into(), cx)
             }
             _ => return false,
         }
@@ -1008,16 +1029,23 @@ impl AppView {
     }
 
     pub(super) fn workspace_key(&mut self, a: KeyAction) {
+        if matches!(
+            a,
+            KeyAction::ConversationTab
+                | KeyAction::VerdictTab
+                | KeyAction::NextTab
+                | KeyAction::PrevTab
+        ) && self.s.pr.is_some()
+        {
+            self.close_overlay_ask();
+        }
+
         match a {
             KeyAction::NextStep => {
                 let step = self.nav.step;
-                let (done, total) = self.step_done(step);
-                let offset = if done == total && total > 0 {
-                    self.next_unreviewed_step(step)
-                        .map_or(1, |next| next as isize - step as isize)
-                } else {
-                    1
-                };
+                let offset = self
+                    .next_unreviewed_step(step)
+                    .map_or(1, |next| next as isize - step as isize);
                 self.go_step(offset);
             }
             KeyAction::PrevStep => self.go_step(-1),
@@ -1104,25 +1132,19 @@ impl AppView {
                 let forward = a == KeyAction::NextChange;
                 if let Some((h, l)) = next_change(&blocks, (self.hunk_cur, self.line_cur), forward)
                 {
-                    self.hunk_cur = h;
-                    self.line_cur = l;
-                    self.ext_cur = None;
+                    self.set_stop(h, rows::Stop::Body(l));
                 }
             }
-            KeyAction::GoTop => {
-                self.hunk_cur = 0;
-                self.line_cur = 0;
-                self.ext_cur = None;
-            }
+            KeyAction::GoTop => self.set_stop(0, rows::Stop::Body(0)),
             KeyAction::GoBottom => {
-                self.hunk_cur = self.step_hunks().len().saturating_sub(1);
-                self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
-                self.ext_cur = None;
+                let h = self.step_hunks().len().saturating_sub(1);
+                self.set_stop(h, rows::Stop::Body(self.stops(h).saturating_sub(1)));
             }
             // `space`: a reviewed change opens and folds again; any other
             // change folds to its header row and opens again (user,
             // 2026-12-07).
             KeyAction::ToggleFold => {
+                self.annotation = None;
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
                     let set = if self.approved.contains(&id) {
                         &mut self.unfolded

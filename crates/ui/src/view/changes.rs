@@ -315,6 +315,7 @@ impl AppView {
             .find(|&(i, ..)| i == index)
         {
             self.jump_to_note(step, hunk, line);
+            self.annotation = Some(format!("note{index}"));
         }
         if std::mem::take(&mut self.conv_refresh) {
             self.load_conversation(cx);
@@ -333,23 +334,25 @@ impl AppView {
     /// the middle of the diff, once the step's cards are laid out.
     pub(super) fn note_center_offset(&self) -> Option<f32> {
         let line_top = self.cursor_line_top()?;
-        let cards = self.card_models(self.nav.step);
-        let note_h: f32 = cards
-            .iter()
-            .flat_map(|c| &c.rows)
-            .filter(|r| {
-                matches!(r, rows::Row::Note { hunk, body, .. }
-                    if *hunk == self.hunk_cur && *body == self.line_cur)
-            })
-            .map(rows::Row::height)
-            .sum();
+        let (offset, note_h) = self.annotation_bounds().unwrap_or((0., rows::LINE_H));
         let view_h = f32::from(self.scroll.bounds().size.height);
         let max = f32::from(self.scroll.max_offset().y);
         if view_h <= 0. {
             return None;
         }
-        let block = rows::LINE_H + note_h;
-        Some((line_top - (view_h - block).max(0.) / 2.).clamp(0., max.max(0.)))
+        if self.in_composer() {
+            let bottom = line_top + offset + note_h;
+            let target = if note_h + rows::LINE_H <= view_h {
+                line_top - (view_h - note_h - offset).max(0.) / 2.
+            } else if self.composing == Some(Field::Suggest) {
+                bottom - view_h
+            } else {
+                line_top
+            };
+            return Some(target.clamp(0., max.max(0.)));
+        }
+        let block = note_h;
+        Some((line_top + offset - (view_h - block).max(0.) / 2.).clamp(0., max.max(0.)))
     }
 
     /// Every shown agent note in review order: (note, step, hunk in the
@@ -397,10 +400,7 @@ impl AppView {
         match act {
             NoteAct::Hide => {
                 self.s.set_note_hidden(idx, true);
-                self.show_toast(
-                    "Note hidden. The mark beside its line shows it again".into(),
-                    cx,
-                );
+                self.annotation = None;
             }
             NoteAct::Show => {
                 self.show_notes();
@@ -412,7 +412,7 @@ impl AppView {
                 }
             }
             // Agent notes have no thread on GitHub.
-            NoteAct::Resolve => {}
+            NoteAct::Resolve | NoteAct::Reply => {}
         }
         self.frame_cards.borrow_mut().clear();
         cx.notify();
@@ -460,7 +460,7 @@ impl AppView {
                         pending: true,
                         when: String::new(),
                         text,
-                        replies: 0,
+                        replies: Vec::new(),
                         thread: None,
                     },
                 ));
@@ -506,7 +506,7 @@ impl AppView {
                 continue;
             };
             // A suggestion draws over the lines it replaces (new side only).
-            let mut text = if side == "new" && first.body.contains("```suggestion") {
+            let text = if side == "new" && first.body.contains("```suggestion") {
                 let file = self.s.file(path);
                 let from = start_line.unwrap_or(*no).min(*no) as usize;
                 let old: Vec<String> = file
@@ -517,14 +517,15 @@ impl AppView {
             } else {
                 first.body.clone()
             };
-            for r in &thread[1..] {
-                text.push_str(&format!(
-                    "\n\n**{}** {}\n\n{}",
-                    r.author,
-                    queue::relative_time(&r.created_at, now),
-                    r.body
-                ));
-            }
+            let replies = thread[1..]
+                .iter()
+                .map(|r| rows::Reply {
+                    author: r.author.clone(),
+                    when: queue::relative_time(&r.created_at, now),
+                    text: r.body.clone(),
+                    lines: 1,
+                })
+                .collect();
             out.push((
                 k,
                 line,
@@ -540,7 +541,7 @@ impl AppView {
                     pending: first.unsent,
                     when: queue::relative_time(&first.created_at, now),
                     text,
-                    replies: thread.len() - 1,
+                    replies,
                     thread: id
                         .and_then(|id| self.thread_of(id))
                         .map(|t| rows::ThreadMark {
@@ -570,10 +571,7 @@ impl AppView {
         match act {
             NoteAct::Hide => {
                 self.hidden_comments.insert(key.to_string());
-                self.show_toast(
-                    "Comment hidden. The mark beside its line shows it again".into(),
-                    cx,
-                );
+                self.annotation = None;
             }
             NoteAct::Show => {
                 self.hidden_comments.remove(key);
@@ -581,6 +579,23 @@ impl AppView {
             NoteAct::Expand => {
                 if !self.expanded_comments.remove(key) {
                     self.expanded_comments.insert(key.to_string());
+                }
+            }
+            NoteAct::Reply => {
+                if let Some(id) = key.strip_prefix("gh").and_then(|id| id.parse().ok())
+                    && let Some(i) = self
+                        .thread_places()
+                        .iter()
+                        .position(|(_, root, _)| *root == Some(id))
+                {
+                    self.select_tab(Tab::Conversation);
+                    self.thread_sel = Some(i);
+                    if let Some((item, ..)) = self.thread_places().get(i) {
+                        self.conv_scroll
+                            .scroll_to_item(*item + usize::from(self.conversation_error.is_some()));
+                    }
+                    self.composing = Some(Field::Reply);
+                    self.focus_field = Some(Some(Field::Reply));
                 }
             }
             NoteAct::Resolve => {
@@ -593,13 +608,73 @@ impl AppView {
         cx.notify();
     }
 
+    pub(super) fn annotation_bounds(&self) -> Option<(f32, f32)> {
+        let composer = self.in_composer();
+        if !composer && self.annotation.is_none() {
+            return None;
+        }
+        let mut y = rows::LINE_H;
+        for row in self.card_models(self.nav.step).iter().flat_map(|c| &c.rows) {
+            let (at, active) = match row {
+                rows::Row::Note {
+                    hunk, body, idx, ..
+                } => (
+                    (*hunk, *body),
+                    !composer && self.annotation.as_deref() == Some(format!("note{idx}").as_str()),
+                ),
+                rows::Row::Comment {
+                    hunk, body, card, ..
+                } => (
+                    (*hunk, *body),
+                    !composer && self.annotation.as_ref() == Some(&card.key),
+                ),
+                rows::Row::Composer { hunk, body, .. } => ((*hunk, *body), composer),
+                _ => continue,
+            };
+            if at == (self.hunk_cur, self.line_cur) {
+                if active {
+                    return Some((y, row.height()));
+                }
+                y += row.height();
+            }
+        }
+        None
+    }
+
+    pub(super) fn annotations(&self) -> Vec<String> {
+        if self.cursor_reveal().is_some()
+            || self
+                .step_hunks()
+                .get(self.hunk_cur)
+                .is_none_or(|&k| self.collapsed(k))
+        {
+            return vec![];
+        }
+        self.card_models(self.nav.step)
+            .iter()
+            .flat_map(|c| &c.rows)
+            .filter_map(|row| match row {
+                rows::Row::Note {
+                    hunk, body, idx, ..
+                } if (*hunk, *body) == (self.hunk_cur, self.line_cur) => Some(format!("note{idx}")),
+                rows::Row::Comment {
+                    hunk, body, card, ..
+                } if (*hunk, *body) == (self.hunk_cur, self.line_cur) => Some(card.key.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The comment card on the cursor line, if any: its key and whether it
     /// is hidden.
     pub(super) fn comment_at_cursor(&self) -> Option<(String, bool)> {
         let &k = self.step_hunks().get(self.hunk_cur)?;
         self.comment_cards()
             .into_iter()
-            .find(|(ck, line, _)| (*ck, *line) == (k, self.line_cur))
+            .find(|(ck, line, card)| {
+                (*ck, *line) == (k, self.line_cur)
+                    && self.annotation.as_ref().is_none_or(|a| a == &card.key)
+            })
             .map(|(.., c)| {
                 let hidden = self.hidden_comments.contains(&c.key);
                 (c.key, hidden)
@@ -735,6 +810,7 @@ impl AppView {
     }
 
     pub(super) fn reset_cursor(&mut self) {
+        self.annotation = None;
         self.visual = None;
         self.hunk_cur = 0;
         self.line_cur = 0;
@@ -775,6 +851,7 @@ impl AppView {
     /// `line_cur` on the hunk line next to it, so the rest of the code
     /// still has a sane line.
     pub(super) fn set_stop(&mut self, h: usize, stop: rows::Stop) {
+        self.annotation = None;
         self.hunk_cur = h;
         match stop {
             rows::Stop::Body(b) => {
@@ -841,6 +918,34 @@ impl AppView {
     /// j/k: one stop up or down, spilling into the next hunk of the step at
     /// the ends (side by side, one row at a time, T-117).
     pub(super) fn move_cursor(&mut self, d: isize) {
+        let walk = self.visual.is_none() && d.unsigned_abs() == 1;
+        if walk {
+            let ids = self.annotations();
+            let current = self
+                .annotation
+                .as_ref()
+                .and_then(|a| ids.iter().position(|id| id == a));
+            if d > 0
+                && let Some(id) = ids.get(current.map_or(0, |i| i + 1))
+            {
+                self.annotation = Some(id.clone());
+                return;
+            }
+            if d < 0
+                && let Some(i) = current
+            {
+                self.annotation = i.checked_sub(1).map(|j| ids[j].clone());
+                return;
+            }
+        }
+        let before = (self.hunk_cur, self.cursor_stop());
+        self.move_line(d);
+        if walk && d < 0 && before != (self.hunk_cur, self.cursor_stop()) {
+            self.annotation = self.annotations().pop();
+        }
+    }
+
+    fn move_line(&mut self, d: isize) {
         if self.current_hunk().is_none() {
             return;
         }
@@ -907,6 +1012,7 @@ impl AppView {
         }
         let cards = self.card_models(self.nav.step);
         if let Some((_, Some(other))) = rows::split_place(&cards, self.hunk_cur, self.line_cur) {
+            self.annotation = None;
             self.line_cur = other;
         }
     }
@@ -936,6 +1042,7 @@ impl AppView {
             .iter()
             .position(|&k| !self.approved.contains(&self.s.hunks[k].id));
         if let Some(i) = next {
+            self.annotation = None;
             self.hunk_cur = i;
             self.line_cur = 0;
             self.ext_cur = None;
@@ -1110,7 +1217,7 @@ impl AppView {
         // under their lines (T-080), each thread a card of its own.
         let local: HashMap<usize, usize> = ks.iter().enumerate().map(|(i, &k)| (k, i)).collect();
         let width = f32::from(self.scroll.bounds().size.width);
-        for (k, line, card) in self.comment_cards() {
+        for (k, line, mut card) in self.comment_cards() {
             let Some(&i) = local.get(&k) else {
                 continue;
             };
@@ -1132,6 +1239,13 @@ impl AppView {
             } else {
                 rows::shown_lines(needed, expanded)
             };
+            if lines == 0 {
+                card.replies.clear();
+            }
+            for reply in &mut card.replies {
+                reply.lines =
+                    rows::shown_lines(rows::note_md_lines(&reply.text, width - 28.), expanded);
+            }
             rows::insert_under(
                 &mut cards,
                 i,
@@ -1139,7 +1253,12 @@ impl AppView {
                 rows::Row::Comment {
                     hunk: i,
                     body: line,
-                    long: rows::note_overflows(&card.text, width) || resolved,
+                    long: rows::note_overflows(&card.text, width)
+                        || resolved
+                        || card
+                            .replies
+                            .iter()
+                            .any(|r| rows::note_overflows(&r.text, width - 28.)),
                     narrow: width < NOTE_NARROW,
                     expanded,
                     card,
@@ -1366,28 +1485,36 @@ impl AppView {
             agent: &agent,
             on_note: self.note_handler.clone(),
             on_comment: self.comment_handler.clone(),
-            hidden_comments: self
-                .comment_cards()
-                .into_iter()
-                .filter(|(.., c)| self.hidden_comments.contains(&c.key))
-                .map(|(k, line, c)| ((k, line), c.key))
-                .collect(),
-            avatar: Some(&|login, size| self.user_avatar(login, size)),
-            hidden_notes: if self.notes_hidden {
-                HashMap::new()
-            } else {
-                self.hidden_notes_in_order()
-                    .into_iter()
-                    .filter_map(|(i, ..)| {
-                        let pos = self.s.note_pos(&self.s.notes[i])?;
-                        Some((pos, i))
-                    })
-                    .collect()
+            annotation: self.annotation.as_deref(),
+            hidden: {
+                let mut marks = HashMap::<_, Vec<_>>::new();
+                for (k, line, c) in self.comment_cards() {
+                    if self.hidden_comments.contains(&c.key) {
+                        marks
+                            .entry((k, line))
+                            .or_default()
+                            .push(diffview::Hidden::Comment(c.key));
+                    }
+                }
+                if !self.notes_hidden {
+                    for (i, ..) in self.hidden_notes_in_order() {
+                        let n = &self.s.notes[i];
+                        if let Some(pos) = self.s.note_pos(n) {
+                            marks
+                                .entry(pos)
+                                .or_default()
+                                .push(diffview::Hidden::Note(i, n.tag.clone()));
+                        }
+                    }
+                }
+                marks
             },
+            avatar: Some(&|login, size| self.user_avatar(login, size)),
             on_row: self.row_handler.clone(),
             typing: self.composing.is_some(),
             note_body: Some(&|text, full| self.note_markdown(text, full)),
             note_keys: diffview::NoteKeys {
+                reply: self.kl(KeyAction::Refresh),
                 hide: self.kl(KeyAction::NoteDismiss),
                 expand: self.kl(KeyAction::ToggleNoteText),
                 resolve: self.kl(KeyAction::ResolveThread),
@@ -1626,7 +1753,13 @@ impl AppView {
         // the code, not over it (UI review 2026-12-15, B).
         let footer = self.diff_footer(cx);
         let has_footer = footer.is_some();
-        let (inner_pill, outer_pill) = match self.bottom_pill(now) {
+        let mut pill = self.bottom_pill(now);
+        let status = if !self.toast_error {
+            pill.take().map(|(p, _)| p)
+        } else {
+            None
+        };
+        let (inner_pill, outer_pill) = match pill {
             Some(p) if has_footer => (Some(p), None),
             p => (None, p),
         };
@@ -1684,6 +1817,7 @@ impl AppView {
                                                 format!("−{}", queue::count(deleted as u64)),
                                             ))
                                     })
+                                    .children(status)
                                     .child(self.view_switch(cx)),
                             )
                             .child(
@@ -1707,9 +1841,11 @@ impl AppView {
                                     || st.instruction.trim().lines().count() > 2;
                                 let open = self.step_text_open || !long;
                                 div()
-                                    .when(is_fallback_instruction(&st.instruction), |d| {
-                                        d.h_0().overflow_hidden()
-                                    })
+                                    .when(
+                                        self.in_composer()
+                                            || is_fallback_instruction(&st.instruction),
+                                        |d| d.h_0().overflow_hidden(),
+                                    )
                                     .flex()
                                     .flex_col()
                                     .items_start()
@@ -1870,8 +2006,18 @@ impl AppView {
     /// While a comment is being written, the composer's keys instead.
     fn diff_footer(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let t = &self.theme;
-        let keys = self.key_bar_shown() && self.visual.is_none();
-        let ask = self.agent_available() && !self.ask_open && self.fx.ask_dock.is_none();
+        if !self.in_composer() && self.visual.is_none() && self.search().is_some() {
+            return self
+                .search_bar(cx)
+                .map(|d| d.flex_none().h(px(FOOTER_H)).overflow_hidden());
+        }
+        let keys = self.key_bar_shown() || self.visual.is_some();
+        let ask = !(self.s.pr.is_some() && self.progress().is_complete() && self.win_w < 720.)
+            && self.agent_available()
+            && !self.ask_open
+            && self.fx.ask_dock.is_none()
+            && !self.in_composer()
+            && self.visual.is_none();
         if !keys && !ask {
             return None;
         }
@@ -1880,34 +2026,77 @@ impl AppView {
         let cost = |cap: &str, label: &str| {
             (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 34.
         };
-        let width = f32::from(self.scroll.bounds().size.width).max(self.win_w * 0.5);
-        let mut room = width - 32. - if ask { 160. } else { 0. };
+        let width = f32::from(self.scroll.bounds().size.width).min(self.win_w - 90.);
+        let compact = width < 720.;
+        let mut room = width
+            - 32.
+            - if !ask {
+                0.
+            } else if compact {
+                124.
+            } else {
+                160.
+            };
         let mut row = div()
             .flex()
             .items_center()
             .gap(px(12.))
             .min_w_0()
             .overflow_hidden();
-        if keys && self.in_composer() {
-            for (cap, label) in [
-                ("⌘↵", "add to review"),
-                ("⌥⌘↵", "comment now"),
-                ("^G", "suggest a change"),
-                ("^⇧G", "ask the agent"),
-                ("esc", if self.suggest_busy { "stop" } else { "cancel" }),
-            ] {
-                if label == "ask the agent" && !self.agent_available() {
-                    continue;
-                }
-                if self.s.pr.is_none() && label == "comment now" {
-                    continue;
-                }
-                room -= cost(cap, label);
-                if room < 0. {
-                    break;
-                }
-                row = row.child(self.hint(cap, label));
-            }
+        if self.visual.is_some() {
+            let p = self
+                .fx
+                .visual_in
+                .map_or(1., |s| eased(s, motion::dur::MICRO, Instant::now()));
+            row = row
+                .opacity(p)
+                .child(self.key_btn(
+                    "range-comment",
+                    &k(KeyAction::Comment),
+                    "comment",
+                    KeyAction::Comment,
+                    cx,
+                ))
+                .child(self.key_btn(
+                    "range-suggest",
+                    &k(KeyAction::SuggestChange),
+                    "suggest",
+                    KeyAction::SuggestChange,
+                    cx,
+                ))
+                .child(
+                    self.act_btn("visual-copy", &k(KeyAction::Yank), "copy", || {
+                        Box::new(VisualYankAct)
+                    }),
+                )
+                .child(self.act_btn("visual-esc", "esc", "cancel", || Box::new(VisualEscAct)));
+        } else if self.in_composer() && self.suggest_busy {
+            row = row.child(self.act_btn("dock-stop", "esc", "stop suggestion", || {
+                Box::new(CancelAct)
+            }));
+        } else if keys && self.in_composer() {
+            row = row
+                .child(self.act_btn("dock-add", "⌘↵", "add to review", || {
+                    Box::new(diffview::AddToReview)
+                }))
+                .when(self.s.pr.is_some(), |d| {
+                    d.child(self.act_btn("dock-now", "⌥⌘↵", "post now", || {
+                        Box::new(diffview::CommentNow)
+                    }))
+                })
+                .when(width >= 600. && !self.suggesting, |d| {
+                    d.child(self.act_btn("dock-suggest", "^G", "suggest", || {
+                        Box::new(diffview::SuggestChange)
+                    }))
+                })
+                .when(width >= 750. && self.agent_available(), |d| {
+                    d.child(self.act_btn("dock-ai", "^⇧G", "suggest with AI", || {
+                        Box::new(diffview::SuggestWithAi)
+                    }))
+                })
+                .child(self.act_btn("dock-cancel", "esc", "cancel", || {
+                    Box::new(diffview::CancelComment)
+                }));
         } else if keys {
             let id = self.current_hunk().map(|h| h.id.clone());
             let approved = id.as_ref().is_some_and(|i| self.approved.contains(i));
@@ -1919,15 +2108,12 @@ impl AppView {
                     self.folded.contains(i)
                 }
             });
-            let help = (k(KeyAction::Help), "all keys");
-            room -= cost(&help.0, help.1);
+            let help = (
+                k(KeyAction::Help),
+                if compact { "keys" } else { "all keys" },
+            );
+            let finish = self.s.pr.is_some() && self.progress().is_complete();
             let mut items: Vec<(String, &'static str, &'static str, Option<KeyAction>)> = vec![
-                (
-                    format!("{} {}", k(KeyAction::MoveDown), k(KeyAction::MoveUp)),
-                    "move",
-                    "bar-move",
-                    None,
-                ),
                 // The keys of the change under the cursor: the file's header
                 // has no buttons any more (user, 2026-12-15).
                 if approved {
@@ -1951,6 +2137,21 @@ impl AppView {
                     "bar-comment",
                     Some(KeyAction::Comment),
                 ),
+                if finish {
+                    (
+                        k(KeyAction::VerdictTab),
+                        "finish review",
+                        "bar-finish",
+                        Some(KeyAction::VerdictTab),
+                    )
+                } else {
+                    (
+                        k(KeyAction::NextStep),
+                        "next unreviewed",
+                        "bar-next-step",
+                        Some(KeyAction::NextStep),
+                    )
+                },
                 (
                     k(KeyAction::ToggleFold),
                     if folded { "expand" } else { "fold" },
@@ -1958,10 +2159,10 @@ impl AppView {
                     Some(KeyAction::ToggleFold),
                 ),
                 (
-                    k(KeyAction::NextStep),
-                    "next step",
-                    "bar-next-step",
-                    Some(KeyAction::NextStep),
+                    format!("{} {}", k(KeyAction::MoveDown), k(KeyAction::MoveUp)),
+                    "move",
+                    "bar-move",
+                    None,
                 ),
             ];
             if self.step_has_notes() {
@@ -1976,17 +2177,36 @@ impl AppView {
                     Some(KeyAction::ToggleNotes),
                 ));
             }
+            if !finish && self.next_unreviewed_step(self.nav.step).is_none() {
+                items.retain(|(_, _, _, a)| *a != Some(KeyAction::NextStep));
+            }
+            if finish {
+                items.swap(0, 2);
+            }
             for (cap, label, id, action) in items {
-                room -= cost(&cap, label);
-                if room < 0. {
+                if room
+                    < cost(&cap, label)
+                        + if id == "bar-approve"
+                            || id == "bar-undo"
+                            || id == "bar-comment"
+                            || id == "bar-finish"
+                        {
+                            0.
+                        } else {
+                            cost(&help.0, help.1)
+                        }
+                {
                     break;
                 }
+                room -= cost(&cap, label);
                 row = match action {
                     Some(a) => row.child(self.key_btn(id, &cap, label, a, cx)),
                     None => row.child(self.hint(&cap, label)),
                 };
             }
-            row = row.child(self.key_btn("bar-keys", &help.0, help.1, KeyAction::Help, cx));
+            if room >= cost(&help.0, help.1) {
+                row = row.child(self.key_btn("bar-keys", &help.0, help.1, KeyAction::Help, cx));
+            }
         }
         Some(
             div()
@@ -2025,7 +2245,11 @@ impl AppView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(t.colors.ink))
                             .child(components::agent_icon(t, &agent_name(), 16.))
-                            .child(format!("Ask {}", agent_name()))
+                            .child(if compact {
+                                "Ask".into()
+                            } else {
+                                format!("Ask {}", agent_name())
+                            })
                             .child(components::keycap(t, k(KeyAction::AskAgent)))
                             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(OpenAsk), cx)),
                     )
@@ -2033,19 +2257,11 @@ impl AppView {
         )
     }
 
-    /// The pill and whether it sits on the left (the search bar).
+    /// The shared status or error overlay.
     pub(super) fn bottom_pill(&self, now: Instant) -> Option<(gpui::Div, bool)> {
-        if self.search().is_some_and(|s| s.typing) {
-            return self.search_bar().map(|b| (b, true));
-        }
-        let pill = self.center_pill(now);
-        match pill {
-            Some(p) => Some((p, false)),
-            None => self.search_bar().map(|b| (b, true)),
-        }
+        self.center_pill(now).map(|p| (p, false))
     }
 
-    /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
     fn center_pill(&self, now: Instant) -> Option<gpui::Div> {
         let t = &self.theme;
         let bar = || {
@@ -2053,31 +2269,6 @@ impl AppView {
                 .py(px(6.))
                 .text_size(crate::components::fs(15.))
         };
-        if self.visual.is_some() {
-            // M11: the pill fades and rises in.
-            let p = self
-                .fx
-                .visual_in
-                .map_or(1., |s| eased(s, motion::dur::MICRO, now));
-            return Some(
-                bar()
-                    .relative()
-                    .top(px(6. * (1. - p)))
-                    .opacity(p)
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(t.colors.brand))
-                            .child("VISUAL LINE"),
-                    )
-                    .child(
-                        self.act_btn("visual-copy", &self.kl(KeyAction::Yank), "copies", || {
-                            Box::new(VisualYankAct)
-                        }),
-                    )
-                    .child(self.act_btn("visual-esc", "esc", "", || Box::new(VisualEscAct))),
-            );
-        }
         let (text, at) = self.toast.as_ref()?;
         let (icon, color, up) = if self.toast_error {
             (Icon::X, t.colors.deletion, TOAST_ERROR)

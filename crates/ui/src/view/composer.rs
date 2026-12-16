@@ -15,7 +15,9 @@ impl AppView {
         if self.collapsed(k) {
             return;
         }
+        self.annotation = None;
         self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.center_note = 4;
         self.composer_from = from.filter(|&f| f < self.line_cur);
         self.composer_lines = 0;
         self.fx.composer_out = None;
@@ -242,7 +244,9 @@ impl AppView {
             );
         };
         let text = code.join("\n");
+        self.set_stop(i, rows::Stop::Body(last));
         self.composer_at = Some((step, i, last));
+        self.center_note = 4;
         self.composer_from = (first < last).then_some(first);
         self.suggesting = true;
         self.suggest_rows = self.code_rows(&text);

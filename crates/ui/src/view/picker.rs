@@ -304,7 +304,23 @@ impl AppView {
         let Some(p) = &self.picker else {
             return Vec::new();
         };
-        filter_rows(self.picker_rows(p.mode), &p.query)
+        let mut results = filter_rows(self.picker_rows(p.mode), &p.query);
+        if p.mode == PickerMode::Files {
+            for (row, hits) in &mut results {
+                if let Some((dir, name)) = row.text.rsplit_once('/') {
+                    let prefix = dir.chars().count() + 1;
+                    hits.retain(|i| *i >= prefix);
+                    for i in hits {
+                        *i -= prefix;
+                    }
+                    row.text = format!(
+                        "{name}  ·  {}",
+                        queue::middle(dir, if self.win_w < 720. { 18 } else { 36 })
+                    );
+                }
+            }
+        }
+        results
     }
 
     /// A key while the palette is open; it takes every key.
@@ -499,14 +515,16 @@ impl AppView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picker_run(pick.clone(), cx);
                 }))
-                .child(
-                    div()
-                        .w(px(72.))
-                        .flex_none()
-                        .text_size(crate::components::fs(12.))
-                        .text_color(rgb(t.colors.faint))
-                        .child(row.kind),
-                )
+                .when(p.mode != PickerMode::Files, |d| {
+                    d.child(
+                        div()
+                            .w(px(72.))
+                            .flex_none()
+                            .text_size(crate::components::fs(12.))
+                            .text_color(rgb(t.colors.faint))
+                            .child(row.kind),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
@@ -621,8 +639,25 @@ impl AppView {
                                 .px(px(4.))
                                 .text_size(crate::components::fs(13.))
                                 .text_color(rgb(t.colors.faint))
-                                .child(components::hint(t, "↑ ↓", "pick"))
-                                .child(components::hint(t, "↵", "run"))
+                                .when(empty, |d| {
+                                    d.child(
+                                        div()
+                                            .id("picker-clear")
+                                            .cursor_pointer()
+                                            .child(components::hint(t, "⌘⌫", "clear query"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(p) = &mut this.picker {
+                                                    p.query.clear();
+                                                    p.sel = 0;
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .when(!empty, |d| {
+                                    d.child(components::hint(t, "↑ ↓", "pick"))
+                                        .child(components::hint(t, "↵", "run"))
+                                })
                                 .child(components::hint(t, "esc", "close")),
                         ),
                 ),
