@@ -43,9 +43,8 @@ impl AppView {
     }
 
     pub(super) fn go_to_queue(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.nav.screen, Screen::Queue) {
-            self.nav.screen = Screen::Queue;
-        }
+        self.start_when_ready = false;
+        self.nav.screen = Screen::Queue;
         cx.notify();
     }
 
@@ -57,18 +56,38 @@ impl AppView {
 
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     pub(super) fn sidebar_shown(&self) -> bool {
-        self.sidebar && self.sidebar_room()
+        !self.sidebar_hidden && self.sidebar && self.sidebar_room()
     }
 
     /// ⌘B and the rail's button: show or hide the sidebar beside the diff, or,
     /// with no room for that, open it over the diff and close it again
     /// (T-134: the button used to do nothing in a narrow window).
     pub(super) fn toggle_sidebar(&mut self) {
-        if self.sidebar_room() {
+        if std::mem::take(&mut self.sidebar_hidden) {
+            self.sidebar = true;
+            self.side_overlay = !self.sidebar_room();
+        } else if self.sidebar_room() {
             self.sidebar = !self.sidebar;
         } else {
             self.side_overlay = !self.side_overlay;
         }
+    }
+
+    fn hide_sidebar_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        chrome::no_drag(
+            components::icon_button(t, id, Icon::X, false)
+                .tooltip(components::tooltip(
+                    t,
+                    "Hide sidebar and step numbers",
+                    None,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.side_overlay = false;
+                    this.sidebar_hidden = true;
+                    cx.notify();
+                })),
+        )
     }
 
     /// The sidebar's width for this window (T-120).
@@ -328,26 +347,22 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(chrome::no_drag(
-                        div()
-                            .id("collapse-sidebar")
-                            .cursor_pointer()
-                            .p(px(5.))
-                            .rounded(px(crate::settings::rr(6.)))
-                            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.side_overlay {
-                                    this.side_overlay = false;
-                                } else {
-                                    this.sidebar = false;
-                                }
-                                cx.notify();
-                            }))
-                            .child(components::icon(Icon::PanelLeft, 18., t.colors.muted)),
-                    ))
-                    .child(div().w(px(8.)))
                     .child(self.history_button("nav-back", Icon::ArrowLeft, can_back, -1, cx))
                     .child(self.history_button("nav-forward", Icon::ArrowRight, can_fwd, 1, cx))
+                    .child(div().flex_1())
+                    .child(chrome::no_drag(
+                        components::icon_button(t, "collapse-sidebar", Icon::ChevronLeft, false)
+                            .tooltip(components::tooltip(
+                                t,
+                                "Fold to step numbers",
+                                Some(&self.kl(KeyAction::ToggleSidebar)),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_sidebar();
+                                cx.notify();
+                            })),
+                    ))
+                    .child(self.hide_sidebar_button("hide-sidebar", cx))
             })
             .child(
                 div()
@@ -538,21 +553,47 @@ impl AppView {
             .bg(rgba(t.colors.panel))
             .border_r_1()
             .border_color(rgba(t.colors.hairline))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(chrome::no_drag(
+                        icon_button(
+                            "rail-open",
+                            Icon::PanelLeft,
+                            "Show the sidebar",
+                            Some(self.keymap.label(KeyAction::ToggleSidebar)),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.sidebar_room() {
+                                this.sidebar = true;
+                            } else {
+                                this.side_overlay = true;
+                            }
+                            cx.notify();
+                        })),
+                    ))
+                    .child(self.hide_sidebar_button("hide-rail", cx)),
+            )
             .child(chrome::no_drag(
-                icon_button(
-                    "rail-open",
-                    Icon::PanelLeft,
-                    "Show the sidebar",
-                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.sidebar_room() {
-                        this.sidebar = true;
-                    } else {
-                        this.side_overlay = true;
-                    }
-                    cx.notify();
-                })),
+                div()
+                    .id("rail-summary")
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .tooltip(components::tooltip(
+                        t,
+                        "AI summary",
+                        Some(&self.kl(KeyAction::ReadDescription)),
+                    ))
+                    .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                    .child(components::icon(Icon::Sparkles, 15., t.colors.brand))
+                    .child(components::keycap(t, self.kl(KeyAction::ReadDescription)))
+                    .on_click(|_, w, cx| chrome::send(w, Box::new(ReadDescriptionAct), cx)),
             ))
             .child(
                 div()
@@ -597,7 +638,7 @@ impl AppView {
     /// 2026-12-15: the summary box repeated the description page in a
     /// small scrolling box and cut its last line). `label` with its icon,
     /// the notes by kind as coloured counts, and a chevron: a click opens
-    /// the description page, where the summary and the notes are in full.
+    /// the summary pane with its notes and description.
     fn overview_row(&self, label: &str, ai: bool) -> gpui::Div {
         let t = &self.theme;
         let marks = if ai { self.note_counts() } else { Vec::new() };
@@ -640,6 +681,7 @@ impl AppView {
                         .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
                         .child(count.to_string())
                 }))
+                .child(components::keycap(t, self.kl(KeyAction::ReadDescription)))
                 .child(components::icon(Icon::ChevronRight, 14., t.colors.faint)),
         )
     }

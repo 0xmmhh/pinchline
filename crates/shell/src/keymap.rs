@@ -281,6 +281,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
     (Mode::Normal, &["cmd-i"], KeyAction::AskAgent),
+    (Mode::Normal, &["cmd-b"], KeyAction::ToggleSidebar),
     (Mode::Normal, &["d"], KeyAction::ReadDescription),
     (Mode::Normal, &["c"], KeyAction::ConversationTab),
     (Mode::Normal, &["v"], KeyAction::VerdictTab),
@@ -404,6 +405,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::FocusDiff, "Keys to the diff (Ask stays open)"),
             (KeyAction::FocusAsk, "Keys to the Ask field"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
+            (KeyAction::ToggleSidebar, "Toggle sidebar"),
             (KeyAction::ReadDescription, "AI summary and description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
             (KeyAction::ToggleSplit, "Unified / split view"),
@@ -806,8 +808,7 @@ mod tests {
         assert_eq!(l("ctrl-d"), "^D");
         assert_eq!(l("cmd-b"), "⌘B");
         let km = Keymap::default_bindings();
-        // ^B is vim's page up again: ⌘B is no longer bound (T-210).
-        assert!(!km.ctrl_means_cmd(&key("ctrl-b")));
+        assert!(km.ctrl_means_cmd(&key("ctrl-b")));
         assert!(km.ctrl_means_cmd(&key("ctrl-j")));
         assert!(km.ctrl_means_cmd(&key("ctrl-enter")));
         assert!(!km.ctrl_means_cmd(&key("ctrl-d")), "vim ^D stays");
@@ -1026,8 +1027,14 @@ mod tests {
             press(&mut km, Mode::Normal, "shift-/", 0),
             acts(&[KeyAction::Help])
         );
-        // The sidebar is `d` now (T-210).
-        assert_eq!(press(&mut km, Mode::Normal, "cmd-b", 0), Feed::Unbound);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "cmd-b", 0),
+            acts(&[KeyAction::ToggleSidebar])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "d", 0),
+            acts(&[KeyAction::ReadDescription])
+        );
         // macOS sends tab as key "tab" with the char "\t".
         let tab = Key::from_platform("tab", Some("\t"), false, false, false, false);
         assert_eq!(km.feed(Mode::Normal, &tab, 0), acts(&[KeyAction::NextTab]));
@@ -1336,6 +1343,7 @@ mod tests {
                     ("⌥⌘←", "Keys to the diff (Ask stays open)"),
                     ("⌥⌘→", "Keys to the Ask field"),
                     ("⌘.", "Stop the agent's answer"),
+                    ("⌘B", "Toggle sidebar"),
                     ("d", "AI summary and description"),
                     ("gd", "Draft your PR's description"),
                     ("s", "Unified / split view"),

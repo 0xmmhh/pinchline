@@ -142,12 +142,9 @@ impl AppView {
         .detach();
     }
 
-    /// Back to the queue from any screen: what the queue tab, the Home button
-    /// and the rail's Queue icon do (`q`'s destination).
-    /// Open what the queue row points at: the local review or a GitHub PR.
+    /// The description sheet is only used for explicit preview launches.
     pub(super) fn open_target(&mut self, target: Target, cx: &mut Context<Self>) {
-        // M2: from the queue, the description sheet drops in.
-        if self.nav.screen == Screen::Queue {
+        if self.nav.screen == Screen::Queue && !self.start_when_ready {
             self.fx.sheet = Some(Instant::now());
         }
         let number = match &target {
@@ -177,13 +174,34 @@ impl AppView {
         self.nav.open_pr(number);
     }
 
-    /// From the queue, ↵ goes to the code (user, 2026-12-15: the preview
-    /// already showed the description). A PR still checking out shows the
-    /// description page while it waits, then starts by itself.
+    /// Keep the queue on screen until the checkout is ready. The intermediate
+    /// navigation state must never enter history or animate a description.
     pub(super) fn open_and_start(&mut self, target: Target, cx: &mut Context<Self>) {
-        self.open_target(target, cx);
         self.start_when_ready = true;
+        self.fx.sheet = None;
+        self.desc_title_spot.set(None);
+        self.error_details_open = false;
+        self.composing = None;
+        self.focus_field = Some(None);
+        self.open_target(target, cx);
         self.start_if_ready(cx);
+    }
+
+    pub(super) fn checkout_error(&self) -> Option<(&PrRef, &str)> {
+        let Some(Target::Pr(pr)) = &self.open else {
+            return None;
+        };
+        if let Prepare::Failed(p, err) = &self.prepare
+            && p == pr
+        {
+            return Some((pr, err));
+        }
+        if self.detail.is_none()
+            && let Some(err) = &self.detail_error
+        {
+            return Some((pr, err));
+        }
+        None
     }
 
     /// Start the review `open_and_start` waits for, once it can.
@@ -193,11 +211,7 @@ impl AppView {
         }
         let ready = match (&self.prepare, &self.open) {
             (Prepare::Ready(p, _), Some(Target::Pr(open))) => p == open,
-            (Prepare::Failed(p, _), Some(Target::Pr(open))) if p == open => {
-                // The page says what went wrong.
-                self.start_when_ready = false;
-                return;
-            }
+            (Prepare::Failed(p, _), Some(Target::Pr(open))) if p == open => return,
             (_, Some(Target::Local)) => true,
             _ => self.can_resume(),
         };
@@ -244,7 +258,7 @@ impl AppView {
                         view.queue.has_local = true;
                         view.sync_queue_count();
                         view.reset_review_state();
-                        view.open_target(Target::Local, cx);
+                        view.open_and_start(Target::Local, cx);
                         cx.notify();
                     }
                     Err(err) => view.show_toast(format!("Could not open repository: {err}"), cx),
@@ -528,7 +542,8 @@ impl AppView {
                         cx,
                     );
                 }
-                if std::env::var("PINCHLINE_AUTOSTART").as_deref() == Ok("1")
+                if !view.start_when_ready
+                    && std::env::var("PINCHLINE_AUTOSTART").as_deref() == Ok("1")
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
                     // With PINCHLINE_DELAY_MS the description stays up a moment,

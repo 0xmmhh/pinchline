@@ -12,6 +12,7 @@ use super::*;
 impl AppView {
     /// `d`: open the pane with the keys, give it the keys back, or close it.
     pub(super) fn toggle_summary(&mut self) {
+        self.side_overlay = false;
         if !self.summary_open {
             self.summary_open = true;
             self.summary_keys = true;

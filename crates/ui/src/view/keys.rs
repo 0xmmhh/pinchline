@@ -147,6 +147,25 @@ impl AppView {
             }
             return cx.notify();
         }
+        if self.start_when_ready && matches!(self.nav.screen, Screen::Description { .. }) {
+            match action {
+                KeyAction::Cancel | KeyAction::BackToQueue => {
+                    self.start_when_ready = false;
+                    self.nav.back();
+                }
+                KeyAction::Refresh | KeyAction::Confirm if self.checkout_error().is_some() => {
+                    if let Some(target) = self.open.clone() {
+                        self.prepare = Prepare::Idle;
+                        self.open_and_start(target, cx);
+                    }
+                }
+                KeyAction::OpenOnGithub if self.checkout_error().is_some() => {}
+                _ => return,
+            }
+            if action != KeyAction::OpenOnGithub {
+                return cx.notify();
+            }
+        }
         // esc puts an error away first; it stays up until then.
         if action == KeyAction::Cancel && self.toast_error && self.toast.is_some() {
             self.toast = None;
@@ -1191,7 +1210,19 @@ impl AppView {
                 self.ask_open = false;
                 self.fx.ask_dock = Some((false, Instant::now()));
             }
-            KeyAction::Cancel | KeyAction::BackToQueue => self.nav.back(),
+            KeyAction::Cancel | KeyAction::BackToQueue => {
+                if matches!(
+                    self.nav.screen,
+                    Screen::Workspace {
+                        tab: Tab::Changes,
+                        ..
+                    }
+                ) {
+                    self.nav.screen = Screen::Queue;
+                } else {
+                    self.nav.back();
+                }
+            }
             _ => {}
         }
         self.follow = true;

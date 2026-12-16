@@ -620,7 +620,11 @@ impl AppView {
             })
             .children(rows);
         let has_rows = self.queue.count() > 0 || self.queue.has_local;
-        let key_bar = self.queue_key_bar(split, cx);
+        let key_bar = if self.start_when_ready {
+            div().h(px(44.)).flex_none()
+        } else {
+            self.queue_key_bar(split, cx)
+        };
         if split {
             // The list and the preview (user, 2026-12-15): the header is one
             // line, the open buttons on its right.

@@ -56,6 +56,22 @@ impl AppView {
             .flex_none()
             .flex()
             .items_end()
+            .when(self.sidebar_hidden, |d| {
+                d.pl(px(if cfg!(target_os = "macos") { 74. } else { 0. }))
+                    .child(chrome::no_drag(
+                        components::icon_button(t, "show-sidebar", Icon::PanelLeft, false)
+                            .tooltip(components::tooltip(
+                                t,
+                                "Show sidebar",
+                                Some(&self.kl(KeyAction::ToggleSidebar)),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_sidebar();
+                                cx.notify();
+                            })),
+                    ))
+                    .child(div().w(px(6.)))
+            })
             .children(
                 // Finishing the review is a tab of its own: "Code" stayed
                 // lit over it (UI review 2026-12-15, J).
@@ -124,27 +140,7 @@ impl AppView {
         let main = match tab {
             Tab::Changes => self.render_changes(step, cx),
             Tab::Conversation => self.render_conversation(),
-            Tab::Verdict => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div().flex_none().child(
-                        components::button(
-                            &self.theme,
-                            "back-to-code",
-                            ButtonKind::Secondary,
-                            None,
-                            "Back to code",
-                            Some(&self.kl(KeyAction::Cancel)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.select_tab(Tab::Changes);
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(div().flex_1().min_h_0().child(self.render_verdict())),
+            Tab::Verdict => self.render_verdict(),
         };
         // M12: the new tab's column fades in.
         // It starts at 40 % and 8 px low, not from nothing: Tab is pressed
@@ -167,6 +163,9 @@ impl AppView {
             .flex()
             .size_full()
             .map(|d| {
+                if self.sidebar_hidden {
+                    return d;
+                }
                 let shown = self.sidebar_shown();
                 match self.fx.side_slide {
                     // Width and the two faces change together: the sidebar
@@ -345,7 +344,9 @@ impl AppView {
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     pub(super) fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
-        self.history.observe(&self.nav.screen, &self.open);
+        if !self.start_when_ready {
+            self.history.observe(&self.nav.screen, &self.open);
+        }
         if self.desc_draft.as_ref().is_some_and(|d| {
             d.born
                 .iter()

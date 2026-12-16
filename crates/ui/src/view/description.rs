@@ -667,7 +667,12 @@ impl AppView {
     /// `popups-mock.html`): what happened in plain words, a key for each
     /// way out, and gh's own words under "Details". The half-built page it
     /// replaces showed "Open", an empty avatar and "Checking out…" forever.
-    fn render_open_error(&self, pr: &PrRef, err: &str, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_open_error(
+        &self,
+        pr: &PrRef,
+        err: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let t = &self.theme;
         let e = err.to_ascii_lowercase();
         let missing = e.contains("could not resolve to a pullrequest")
@@ -675,6 +680,7 @@ impl AppView {
             || e.contains("404");
         // "Could not resolve to a PullRequest" is no DNS failure.
         let offline = !missing && queue::is_network_error(err);
+        let checkout = self.detail.is_some() && self.start_when_ready;
         let title = if offline {
             "GitHub can't be reached".to_string()
         } else {
@@ -682,6 +688,8 @@ impl AppView {
         };
         let text = if offline {
             "Pinchline couldn't reach github.com. Check the connection and try again.".to_string()
+        } else if checkout {
+            "Git could not prepare the review. Check the details and try again.".to_string()
         } else if missing {
             format!(
                 "GitHub has no pull request #{} in {}/{}. It may be in another repository, \
