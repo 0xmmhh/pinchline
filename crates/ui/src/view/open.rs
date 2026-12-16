@@ -674,6 +674,8 @@ impl AppView {
     pub(super) fn reset_review_state(&mut self) {
         self.seen_sig = None;
         self.thread_sel = None;
+        self.reply_error = None;
+        self.annotation = None;
         self.ask_msgs.clear();
         self.approved = self.s.approvals();
         self.expand.clear();

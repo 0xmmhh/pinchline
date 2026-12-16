@@ -36,6 +36,11 @@ impl AppView {
         }
         // T-115: a narrow window shows the step rail instead of the sidebar.
         let viewport = window.viewport_size();
+        if self.in_composer()
+            && (self.win_w != f32::from(viewport.width) || self.win_h != f32::from(viewport.height))
+        {
+            self.center_note = 4;
+        }
         self.win_w = f32::from(viewport.width);
         self.win_h = f32::from(viewport.height);
         self.narrow = self.win_w < NARROW_W;
@@ -292,6 +297,21 @@ impl AppView {
             .on_action(cx.listener(|this, _: &DiscardDesc, _w, cx| {
                 this.discard_description();
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FirstUnreviewed, _w, cx| {
+                let first = this.s.steps.iter().enumerate().find_map(|(step, s)| {
+                    s.hunks
+                        .iter()
+                        .position(|&k| !this.approved.contains(&this.s.hunks[k].id))
+                        .map(|h| (step, h))
+                });
+                if let Some((step, h)) = first {
+                    this.composing = None;
+                    this.focus_field = Some(None);
+                    this.select_tab(Tab::Changes);
+                    this.jump_to_note(step, h, 0);
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &SubmitApprove, _w, cx| {
                 this.submit_review(git::Verdict::Approve, cx)

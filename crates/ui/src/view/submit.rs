@@ -91,7 +91,7 @@ impl AppView {
         let Some(d) = self.s.pr.clone() else {
             return;
         };
-        if self.submitting {
+        if self.submitting.is_some() {
             return;
         }
         if self.detail.as_ref().is_some_and(|latest| {
@@ -148,7 +148,7 @@ impl AppView {
         }
         let store = self.s.store.clone();
         let key = self.s.key.clone();
-        self.submitting = true;
+        self.submitting = Some(verdict);
         self.composing = None;
         self.focus_field = Some(None);
         let sent_pr = d.pr.clone();
@@ -183,7 +183,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
-                view.submitting = false;
+                view.submitting = None;
                 let msg = match result {
                     Ok(done) => {
                         if let Some(store) = &store {
@@ -255,13 +255,9 @@ impl AppView {
             .as_ref()
             .map_or(String::new(), |d| d.author.clone());
         let (icon, color, title) = match x.event.as_str() {
-            "APPROVE" => (
-                Icon::Check,
-                t.colors.success,
-                "You approved this pull request",
-            ),
-            "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "You requested changes"),
-            _ => (Icon::MessageSquare, t.colors.brand, "You commented"),
+            "APPROVE" => (Icon::Check, t.colors.success, "Review approved"),
+            "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "Changes requested"),
+            _ => (Icon::MessageSquare, t.colors.brand, "Comment posted"),
         };
         let with = match x.comments {
             None | Some(0) => String::new(),
@@ -325,6 +321,8 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -458,17 +456,25 @@ impl AppView {
             components::button(t, id, kind, None, text, key)
         };
         let actions = self.s.pr.as_ref().map(|_| {
+            if let Some(verdict) = self.submitting {
+                let label = match verdict {
+                    git::Verdict::Approve => "Sending approval…",
+                    git::Verdict::RequestChanges => "Requesting changes…",
+                    git::Verdict::Comment => "Posting comment…",
+                };
+                return div()
+                    .h(px(if self.win_w < 640. && !own { 66. } else { 36. }))
+                    .flex()
+                    .items_center()
+                    .text_color(rgb(t.colors.muted))
+                    .child(format!("{} {label}", components::spinner()));
+            }
             div()
                 .flex()
+                .flex_wrap()
+                .min_w_0()
                 .justify_end()
                 .gap(px(10.))
-                .when(self.submitting, |d| {
-                    d.child(
-                        div()
-                            .text_color(rgb(t.colors.muted))
-                            .child(format!("{} Submitting…", components::spinner())),
-                    )
-                })
                 .child(
                     submit(
                         "submit-comment",
@@ -557,7 +563,9 @@ impl AppView {
                         .text_size(crate::components::fs(14.))
                         .text_color(rgb(t.colors.ink))
                         .child(div().size(px(7.)).rounded_full().bg(rgb(t.colors.note_fg)))
-                        .child(format!("{}: not every change is marked reviewed", p.counter())),
+                        .flex_wrap()
+                        .child(match p.total.saturating_sub(p.approved){1=>"1 change left".into(),n=>format!("{n} changes left")})
+                        .child(div().id("remaining").cursor_pointer().text_color(rgb(t.colors.brand)).child("Review first →").on_click(|_,w,cx|crate::chrome::send(w,Box::new(FirstUnreviewed),cx))),
                 )
             })
             .when(held > 0, |d| {
@@ -579,7 +587,7 @@ impl AppView {
                                     let file = h.path.rsplit('/').next().unwrap_or(&h.path);
                                     let no = h.lines.get(line).and_then(|l| l.new_no.or(l.old_no));
                                     match no {
-                                        Some(n) => format!("{file}:{n}"),
+                                        Some(n) => match &draft.start { Some((_,first)) if *first!=n => format!("{file}:{first}–{n}"),_=>format!("{file}:{n}")},
                                         None => file.to_string(),
                                     }
                                 })
@@ -623,87 +631,79 @@ impl AppView {
                 div().flex().flex_col().gap(px(6.)).child(
                     "Unmatched draft — its original line is no longer in this diff. This review cannot be submitted while the draft is unmatched.",
                 ).child(draft.text)
-            }))
-            // T-115: one row — the way out to an agent and the writing hint
-            // on the left, the verdicts on the right.
+            }));
+        // Keep the entire verdict row reachable even with many drafts.
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            // Your own PR: hand what reviewers asked for to a coding
+            // agent. On someone else's PR it has no use (T-116).
+            .when(own, |d| {
+                d.child(
+                    components::button(
+                        t,
+                        "copy-for-agent",
+                        ButtonKind::Ghost,
+                        Some(Icon::Bot),
+                        "Copy as AI prompt",
+                        Some(&self.kl(KeyAction::CopyForAgent)),
+                    )
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
+                )
+            })
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(12.))
-                    // Your own PR: hand what reviewers asked for to a coding
-                    // agent. On someone else's PR it has no use (T-116).
-                    .when(own, |d| {
-                        d.child(
-                            components::button(
-                                t,
-                                "copy-for-agent",
-                                ButtonKind::Ghost,
-                                Some(Icon::Bot),
-                                "Copy as AI prompt",
-                                Some(&self.kl(KeyAction::CopyForAgent)),
-                            )
-                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(14.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(if self.composing == Some(Field::Verdict) {
-                                self.act_btn("verdict-cancel", "esc", "cancel writing", || {
-                                    Box::new(CancelAct)
-                                })
-                                .into_any_element()
-                            } else {
-                                self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(div().flex_1())
-                    .children(actions),
-            );
+                    .text_size(crate::components::fs(14.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(if self.composing == Some(Field::Verdict) {
+                        self.act_btn("verdict-cancel", "esc", "cancel writing", || {
+                            Box::new(CancelAct)
+                        })
+                        .into_any_element()
+                    } else {
+                        self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
+                            .into_any_element()
+                    }),
+            )
+            .child(div().flex_1())
+            .children(actions);
         let sent = self.sent_view();
-        let verdict = match &sent {
-            Some(x) if held == 0 => self.render_sent(x),
-            _ => verdict_form,
+        let (verdict, footer) = match &sent {
+            Some(x) if held == 0 => (self.render_sent(x), None),
+            _ if self.win_h < 690. || held > 2 => (
+                verdict_form,
+                Some(
+                    controls
+                        .flex_none()
+                        .py(px(8.))
+                        .px(px(6.))
+                        .border_t_1()
+                        .border_color(rgba(t.colors.hairline)),
+                ),
+            ),
+            _ => (verdict_form.child(controls), None),
         };
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.
-        div().size_full().flex().flex_col().child(
-            div()
-                .id("verdict")
-                .track_scroll(&self.verdict_scroll)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .pb(px(24.))
-                .child(
-                    div()
-                        .pt(px(8.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        // Only what is still open, and only when the sidebar
-                        // (which carries the same counter) is not on screen;
-                        // a sent or finished review needs no sentence (T-145).
-                        .when(
-                            sent.is_none() && !p.is_complete() && !self.sidebar_shown(),
-                            |d| {
-                                d.child(
-                                    div()
-                                        .text_size(crate::components::fs(16.))
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(p.headline_remaining()),
-                                )
-                            },
-                        ),
-                )
-                .child(verdict.flex_none()),
-        )
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("verdict")
+                    .track_scroll(&self.verdict_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .pb(px(24.))
+                    .child(verdict.flex_none()),
+            )
+            .children(footer)
     }
 }

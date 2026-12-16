@@ -20,8 +20,20 @@ impl AppView {
         cx.notify();
     }
 
+    pub(super) fn close_overlay_ask(&mut self) {
+        if self.ask_open && self.ask_overlays() {
+            self.ask_open = false;
+            self.fx.ask_dock = Some((false, Instant::now()));
+            if self.composing == Some(Field::Ask) {
+                self.composing = None;
+                self.focus_field = Some(None);
+            }
+        }
+    }
+
     /// A click on a workspace tab: what its key does.
     pub(super) fn select_tab(&mut self, tab: Tab) {
+        self.close_overlay_ask();
         match tab {
             Tab::Changes => self.nav.set_tab(Tab::Changes),
             Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
@@ -364,10 +376,15 @@ impl AppView {
                 // Keep an open composer under the line in view too (T-118).
                 let composer =
                     self.composer_at == Some((self.nav.step, self.hunk_cur, self.line_cur));
+                let (offset, height) = self.annotation_bounds().unwrap_or((0., rows::LINE_H));
                 let target = motion::follow_offset(
                     self.smooth.heading(&self.scroll),
-                    line_top,
-                    rows::LINE_H + if composer { self.composer_height() } else { 0. },
+                    line_top + offset,
+                    if composer {
+                        self.composer_height()
+                    } else {
+                        height
+                    },
                     f32::from(self.scroll.bounds().size.height),
                     f32::from(self.scroll.max_offset().y),
                     0.25,

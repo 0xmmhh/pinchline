@@ -106,6 +106,27 @@ impl AppView {
     /// What the queue body says when it has no rows (T-091): loading,
     /// the error with what to do, or that nothing is waiting.
     pub(super) fn queue_placeholder(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.queue.filter.is_empty() && self.queue.target().is_none() {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .mt(px(32.))
+                    .gap(px(12.))
+                    .child("No matches")
+                    .child(
+                        div()
+                            .id("filter-reset")
+                            .cursor_pointer()
+                            .child(self.hint("esc", "clear filter"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.drop_filter();
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
         if self.queue.count() > 0 || (!self.github && self.queue.has_local) {
             return None;
         }
@@ -253,7 +274,7 @@ impl AppView {
             .filter(|it| it.section == QueueSection::WaitingForYou)
             .count();
         let filtering = self.composing == Some(Field::Filter) || !self.queue.filter.is_empty();
-        let split = self.queue_split();
+        let split = self.queue_split() && self.queue_has_rows();
         let subtitle = if self.queue.filter.trim().is_empty() {
             subtitle
         } else {
@@ -503,10 +524,22 @@ impl AppView {
                         .flex_1()
                         .min_w_0()
                         .text_color(rgb(t.colors.faint))
-                        .child("Filter by title, repository or author")
+                        .truncate()
+                        .child(if self.win_w < 1120. {
+                            "Filter pull requests"
+                        } else {
+                            "Filter by title, repository or author"
+                        })
                 })
                 .child(if filtering {
-                    self.act_btn("filter-clear", "esc", "clear", || Box::new(CancelAct))
+                    div()
+                        .id("filter-clear")
+                        .cursor_pointer()
+                        .child(self.hint("esc", "clear"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.drop_filter();
+                            cx.notify();
+                        }))
                         .into_any_element()
                 } else {
                     components::keycap(t, self.kl(KeyAction::Filter)).into_any_element()
@@ -719,7 +752,11 @@ impl AppView {
                     .flex_col()
                     .pb(px(24.))
                     .child(header)
-                    .child(open_buttons.mt(px(12.)))
+                    .child(
+                        open_buttons
+                            .mt(px(12.))
+                            .when(!self.queue_has_rows(), |d| d.justify_center()),
+                    )
                     .children(filter_box.map(|f| f.mt(px(12.))))
                     .when_some(placeholder, |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
@@ -759,35 +796,40 @@ impl AppView {
                     .flex_wrap()
                     .gap_y(px(6.))
                     .gap(px(16.))
-                    // Moving, opening and filtering need rows (T-189).
-                    .when(self.queue_has_rows(), |d| {
-                        d.child(
-                            self.hint(&self.kl2(KeyAction::MoveDown, KeyAction::MoveUp), "move"),
-                        )
-                        .child(self.key_btn(
-                            "queue-open",
-                            &self.kl(KeyAction::Confirm),
-                            "review",
-                            KeyAction::Confirm,
-                            cx,
-                        ))
-                        .when(split && self.agent_available(), |d| {
-                            d.child(self.key_btn(
-                                "queue-prepare",
-                                &self.kl(KeyAction::Prepare),
-                                "AI summary",
-                                KeyAction::Prepare,
+                    .when(
+                        self.queue.target().is_some() && self.composing != Some(Field::Filter),
+                        |d| {
+                            d.child(
+                                self.hint(
+                                    &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
+                                    "move",
+                                ),
+                            )
+                            .child(self.key_btn(
+                                "queue-open",
+                                &self.kl(KeyAction::Confirm),
+                                "review",
+                                KeyAction::Confirm,
                                 cx,
                             ))
-                        })
-                        .child(self.key_btn(
-                            "queue-filter",
-                            &self.kl(KeyAction::Filter),
-                            "filter",
-                            KeyAction::Filter,
-                            cx,
-                        ))
-                    })
+                            .when(split && self.agent_available(), |d| {
+                                d.child(self.key_btn(
+                                    "queue-prepare",
+                                    &self.kl(KeyAction::Prepare),
+                                    "AI summary",
+                                    KeyAction::Prepare,
+                                    cx,
+                                ))
+                            })
+                            .child(self.key_btn(
+                                "queue-filter",
+                                &self.kl(KeyAction::Filter),
+                                "filter",
+                                KeyAction::Filter,
+                                cx,
+                            ))
+                        },
+                    )
                     .when(self.github, |d| {
                         d.child(
                             div()
@@ -814,13 +856,15 @@ impl AppView {
                         KeyAction::Help,
                         cx,
                     ))
-                    .child(self.key_btn(
-                        "queue-quit",
-                        &self.kl(KeyAction::BackToQueue),
-                        "quit",
-                        KeyAction::BackToQueue,
-                        cx,
-                    )),
+                    .when(self.win_w >= 800. && !split, |d| {
+                        d.child(self.key_btn(
+                            "queue-quit",
+                            &self.kl(KeyAction::BackToQueue),
+                            "quit",
+                            KeyAction::BackToQueue,
+                            cx,
+                        ))
+                    }),
             )
     }
 
@@ -855,11 +899,13 @@ impl AppView {
             components::list_row_with(t, id, false, false)
                 .bg(rgba(fill))
                 .cursor_pointer()
-                // A click opens the PR, as ↵ on the selected row does (the
-                // rows had no click at all, user 2026-12-07).
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
-                        this.dispatch(KeyAction::Confirm, cx);
+                        if !compact || ev.click_count() >= 2 {
+                            this.dispatch(KeyAction::Confirm, cx);
+                        } else {
+                            cx.notify();
+                        }
                     }
                 }))
                 .on_hover(cx.listener(move |this, hov: &bool, _, cx| {

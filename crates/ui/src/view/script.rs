@@ -68,7 +68,7 @@ impl AppView {
                     }
             }
             "answer" => !self.ask_running(),
-            "submitted" => !self.submitting,
+            "submitted" => self.submitting.is_none(),
             // "Suggest with AI" has filled the code box (or given up).
             "suggested" => !self.suggest_busy,
             _ => true,

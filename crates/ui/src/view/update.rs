@@ -439,6 +439,7 @@ impl AppView {
             } => (install.clone(), work.clone(), unpacked.clone()),
             UpdateStage::Manual(_) => return self.open_release_page(cx),
             UpdateStage::Fake => {
+                self.update_notes = None;
                 offer.stage = UpdateStage::Failed(format!(
                     "v{} is made up (PINCHLINE_UPDATE_FAKE): there is nothing to install.",
                     offer.release.version
@@ -509,6 +510,12 @@ impl AppView {
         self.update_notes = self
             .update
             .as_ref()
+            .filter(|o| {
+                matches!(
+                    o.stage,
+                    UpdateStage::Fake | UpdateStage::Ready { .. } | UpdateStage::Manual(_)
+                )
+            })
             .map(|o| Notes::of(&o.release))
             .or_else(|| self.whats_new.clone());
         if self.update_notes.is_some() && self.whats_new.is_some() {
@@ -593,7 +600,10 @@ impl AppView {
                             div()
                                 .text_color(rgb(c.ink))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(format!("Version v{version} was not installed")),
+                                .child(format!(
+                                    "v{version} was not installed. Running v{}.",
+                                    env!("CARGO_PKG_VERSION")
+                                )),
                         )
                         .child(self.error_details("update-error", msg))
                         .child(
@@ -924,10 +934,10 @@ impl AppView {
         match self.update.as_ref() {
             Some(o) if o.release.version.to_string() == n.version => match o.stage {
                 UpdateStage::Ready { .. } | UpdateStage::Fake => NotesMode::Ready,
-                UpdateStage::Manual(_) => NotesMode::Download,
-                _ => NotesMode::Installed,
+                _ => NotesMode::Download,
             },
-            _ => NotesMode::Installed,
+            _ if n.version == env!("CARGO_PKG_VERSION") => NotesMode::Installed,
+            _ => NotesMode::Download,
         }
     }
 

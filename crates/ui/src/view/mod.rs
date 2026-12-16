@@ -283,6 +283,7 @@ pub struct AppView {
     /// Notes shown whole ("Show more"), by index into `Session::notes`.
     expanded_notes: HashSet<usize>,
     /// Comment cards in the diff hidden with "Hide" / shown whole, by key.
+    annotation: Option<String>,
     hidden_comments: HashSet<String>,
     expanded_comments: HashSet<String>,
     /// The comment whose "Delete" was pressed once: it asks before sending.
@@ -324,6 +325,7 @@ pub struct AppView {
     /// The PR's conversation (T-023/T-062): cached, then fresh.
     conversation: Option<(PrRef, Vec<git::Entry>)>,
     conversation_error: Option<String>,
+    reply_error: Option<String>,
     conv_scroll: ScrollHandle,
     /// The queue's scroll and the last painted bounds of its rows, so the
     /// selection can be kept on screen (T-124).
@@ -370,9 +372,9 @@ pub struct AppView {
     /// Bumped when esc stops "Ask omp": its late answer is dropped.
     suggest_gen: u64,
     /// The comment field's placeholder is the one for a suggestion's note.
-    comment_hint_suggest: bool,
+    comment_hint: String,
     /// A review is being submitted (T-082); clear its text once done.
-    submitting: bool,
+    submitting: Option<git::Verdict>,
     clear_verdict: bool,
     /// CI check runs of the PR under review (T-081), or the fetch error.
     checks: Option<(PrRef, Result<Vec<git::CheckRun>, String>)>,
@@ -711,6 +713,7 @@ type AskAgent = Arc<Mutex<Option<(String, Arc<agent::acp::AcpClient>, String)>>>
 gpui::actions!(
     verdict,
     [
+        FirstUnreviewed,
         SubmitApprove,
         SubmitRequestChanges,
         SubmitComment,
@@ -1024,6 +1027,7 @@ impl AppView {
             last_overlay: false,
             notes_hidden: false,
             expanded_notes: HashSet::new(),
+            annotation: None,
             hidden_comments: HashSet::new(),
             expanded_comments: HashSet::new(),
             confirm_delete: None,
@@ -1053,6 +1057,7 @@ impl AppView {
             step_text_open: false,
             conversation: None,
             conversation_error: None,
+            reply_error: None,
             conv_scroll: ScrollHandle::new(),
             queue_scroll: ScrollHandle::new(),
             hscroll: Rc::default(),
@@ -1078,8 +1083,8 @@ impl AppView {
             fill_suggest: None,
             suggest_busy: false,
             suggest_gen: 0,
-            comment_hint_suggest: false,
-            submitting: false,
+            comment_hint: String::new(),
+            submitting: None,
             clear_verdict: false,
             posting: false,
             conv_refresh: false,

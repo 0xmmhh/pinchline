@@ -309,6 +309,7 @@ impl AppView {
             return;
         }
         self.posting = true;
+        self.reply_error = None;
         let job_pr = pr.clone();
         // A selected thread gets the reply in it (T-117).
         let thread = self
@@ -325,6 +326,9 @@ impl AppView {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
                 view.posting = false;
+                if view.s.pr.as_ref().map(|d| &d.pr) != Some(&pr) {
+                    return;
+                }
                 match result {
                     Ok(()) => {
                         view.clear_reply = true;
@@ -333,7 +337,7 @@ impl AppView {
                         view.toast = Some((format!("Commented on {}", pr.key()), Instant::now()));
                         view.load_conversation(cx);
                     }
-                    Err(err) => view.conversation_error = Some(format!("Could not post: {err}")),
+                    Err(err) => view.reply_error = Some(err.to_string()),
                 }
                 cx.notify();
             });
@@ -471,6 +475,7 @@ impl AppView {
                     let rows = this.code_rows(f.read(cx).value().as_ref());
                     if rows != this.suggest_rows {
                         this.suggest_rows = rows;
+                        this.center_note = 4;
                         cx.notify();
                     }
                 }
@@ -479,21 +484,36 @@ impl AppView {
             self.suggest_field = Some(field);
         }
         // With a suggestion the comment is the optional reason for it.
-        if let Some(c) = self.comment_field.clone()
-            && self.comment_hint_suggest != self.suggesting
+        if self.in_composer()
+            && let Some(c) = self.comment_field.clone()
         {
-            self.comment_hint_suggest = self.suggesting;
+            let range = self.composer_at.and_then(|(step, h, last)| {
+                let lines = &self.s.hunks[*self.s.steps.get(step)?.hunks.get(h)?].lines;
+                let number = |i: usize| lines.get(i).and_then(|l| l.new_no.or(l.old_no));
+                Some(format!(
+                    "lines {}–{}",
+                    number(self.composer_from?)?,
+                    number(last)?
+                ))
+            });
             let hint = if self.suggesting {
-                "Why this change? (optional)"
+                "Why this change? (optional)".to_string()
             } else {
-                "Leave a comment on this line"
+                format!(
+                    "Leave a comment on {}",
+                    range.as_deref().unwrap_or("this line")
+                )
             };
-            c.update(cx, |r, cx| r.set_placeholder(hint, window, cx));
+            if self.comment_hint != hint {
+                self.comment_hint = hint.clone();
+                c.update(cx, |r, cx| r.set_placeholder(hint, window, cx));
+            }
         }
         if let Some(f) = self.suggest_field.clone()
             && let Some(code) = self.fill_suggest.take()
         {
             f.update(cx, |r, cx| r.set_value(code, window, cx));
+            self.center_note = 4;
         }
         if let Some(c) = self.comment_field.clone()
             && let Some(text) = self.fill_comment.take()
@@ -645,6 +665,7 @@ impl AppView {
         let t = &self.theme;
         let when = |e: &git::Entry| {
             div()
+                .flex_none()
                 .text_size(crate::components::fs(13.))
                 .text_color(rgb(t.colors.muted))
                 .child(queue::relative_time(&e.created_at, now))
@@ -701,6 +722,10 @@ impl AppView {
         };
         let name = |who: &str| {
             div()
+                .id(gpui::ElementId::Name(format!("author-{who}").into()))
+                .min_w_0()
+                .truncate()
+                .tooltip(components::tooltip(t, who, None))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(t.colors.ink))
                 .child(who.to_string())
@@ -725,7 +750,12 @@ impl AppView {
                     .child(
                         bubble_head(t.colors.brand)
                             .child(name(&e.author))
-                            .child(div().text_color(rgb(t.colors.muted)).child("commented"))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(rgb(t.colors.muted))
+                                    .child("commented"),
+                            )
                             .child(div().flex_1())
                             .child(when(e))
                             .children(self.delete_control(e)),
@@ -759,7 +789,7 @@ impl AppView {
                                 .text_size(crate::components::fs(14.))
                                 .child(self.user_avatar(&e.author, 18.))
                                 .child(name(&e.author))
-                                .child(div().text_color(rgb(color)).child(what))
+                                .child(div().flex_none().text_color(rgb(color)).child(what))
                                 .child(when(e)),
                         )
                         .when(!e.body.trim().is_empty(), |d| {
@@ -773,9 +803,15 @@ impl AppView {
                 entries,
             } => {
                 // Paths differ at both ends: cut in the middle (T-123).
+                let compact = self.win_w < 860. || self.ask_open;
+                let short = if compact {
+                    queue::middle(path.rsplit('/').next().unwrap_or(path), 24)
+                } else {
+                    queue::middle(path, 52)
+                };
                 let place = match line {
-                    Some(l) => format!("{}:{l}", queue::middle(path, 64)),
-                    None => queue::middle(path, 64),
+                    Some(l) => format!("{short}:{l}"),
+                    None => short,
                 };
                 let color = if line.is_some() {
                     t.colors.brand
@@ -798,6 +834,7 @@ impl AppView {
                         })
                         .child(
                             bubble_head(color)
+                                .flex_wrap()
                                 .when(selected, |d| {
                                     d.bg(rgba(components::with_alpha(color, 0x2e)))
                                 })
@@ -844,15 +881,17 @@ impl AppView {
                                             )
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(crate::components::fs(13.))
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(match entries.len() {
-                                            1 => "1 comment".to_string(),
-                                            n => format!("{n} comments"),
-                                        }),
-                                ),
+                                .when(!compact, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(crate::components::fs(13.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .child(match entries.len() {
+                                                1 => "1 comment".to_string(),
+                                                n => format!("{n} comments"),
+                                            }),
+                                    )
+                                }),
                         )
                         // The end of the diff the thread is on, coloured as the
                         // diff is (as GitHub shows it); without it (an older
@@ -1134,7 +1173,13 @@ impl AppView {
                     .flex_col()
                     .gap(px(18.))
                     .when_some(self.conversation_error.clone(), |d, err| {
-                        d.child(div().text_color(rgb(t.colors.deletion)).child(err))
+                        d.child(div().text_color(rgb(t.colors.deletion)).child(
+                            if self.conversation.is_some() {
+                                format!("Showing cached conversation. Refresh failed: {err}")
+                            } else {
+                                err
+                            },
+                        ))
                     })
                     .children(list),
             )
@@ -1147,6 +1192,25 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
+                    .when_some(self.reply_error.as_ref(), |d, err| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(crate::components::fs(13.))
+                                .text_color(rgb(t.colors.deletion))
+                                .child("Could not post. Draft kept.")
+                                .child(
+                                    div()
+                                        .id("reply-error")
+                                        .text_color(rgb(t.colors.muted))
+                                        .child("Details")
+                                        .tooltip(components::tooltip(t, err, None)),
+                                ),
+                        )
+                    })
                     .when_some(self.reply.as_ref(), |d, reply| {
                         d.child(Textarea::new(reply))
                     })
@@ -1155,6 +1219,7 @@ impl AppView {
                             .flex()
                             .justify_end()
                             .gap(px(14.))
+                            .flex_wrap()
                             .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
                             .map(|d| {
@@ -1166,7 +1231,13 @@ impl AppView {
                                         self.thread_places().get(i).map(|(_, _, p)| p.clone())
                                     });
                                     let target = match &place {
-                                        Some(p) => format!("reply on {p}"),
+                                        Some(p) => format!(
+                                            "reply on {}",
+                                            queue::middle(
+                                                p,
+                                                if self.win_w < 720. { 18 } else { 36 }
+                                            )
+                                        ),
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
@@ -1182,7 +1253,14 @@ impl AppView {
                                                 "reply-send",
                                                 ButtonKind::Primary,
                                                 None,
-                                                &format!("Send {target}"),
+                                                &format!(
+                                                    "{} {target}",
+                                                    if self.reply_error.is_some() {
+                                                        "Retry"
+                                                    } else {
+                                                        "Send"
+                                                    }
+                                                ),
                                                 Some("⌘↵"),
                                             )
                                             .on_click(

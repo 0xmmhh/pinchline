@@ -249,7 +249,7 @@ impl AppView {
 
     /// The bar under the code: `/query▏  3 of 12  ↵ esc` while typing, the
     /// count and `n ⇧N esc` once kept.
-    pub(super) fn search_bar(&self) -> Option<gpui::Div> {
+    pub(super) fn search_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let s = self.search()?;
         let t = &self.theme;
         let hits = self.search_hits();
@@ -258,18 +258,6 @@ impl AppView {
             _ if hits.is_empty() => "No matches".to_string(),
             Some(i) => format!("{} of {}", i + 1, hits.len()),
             None => format!("{} matches", hits.len()),
-        };
-        let hint = |key: String, label: &str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(components::keycap(t, key))
-                .child(
-                    div()
-                        .text_color(rgb(t.colors.muted))
-                        .child(label.to_string()),
-                )
         };
         let field = div()
             .flex()
@@ -313,14 +301,46 @@ impl AppView {
                 )
             });
         Some(if s.typing {
-            bar.child(hint("↵".into(), "keep"))
-                .child(hint("esc".into(), "cancel"))
+            bar.child(
+                div()
+                    .id("search-keep")
+                    .cursor_pointer()
+                    .child(self.hint("↵", "keep"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_press("enter", None, (false, false, false), cx)
+                    })),
+            )
+            .child(
+                div()
+                    .id("search-cancel")
+                    .cursor_pointer()
+                    .child(self.hint("esc", "cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_press("escape", None, (false, false, false), cx)
+                    })),
+            )
         } else {
-            bar.child(hint(
-                format!("{} ⇧N", self.kl(KeyAction::SearchNext)),
-                "move",
+            bar.child(self.key_btn(
+                "search-next",
+                &self.kl(KeyAction::SearchNext),
+                "next",
+                KeyAction::SearchNext,
+                cx,
             ))
-            .child(hint("esc".into(), "clear"))
+            .child(self.key_btn(
+                "search-prev",
+                &self.kl(KeyAction::ToggleNotes),
+                "prev",
+                KeyAction::ToggleNotes,
+                cx,
+            ))
+            .child(self.key_btn(
+                "search-clear",
+                "esc",
+                "clear",
+                KeyAction::Cancel,
+                cx,
+            ))
         })
     }
 }
