@@ -575,26 +575,6 @@ impl AppView {
                     ))
                     .child(self.hide_sidebar_button("hide-rail", cx)),
             )
-            .child(chrome::no_drag(
-                div()
-                    .id("rail-summary")
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .cursor_pointer()
-                    .px(px(6.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .tooltip(components::tooltip(
-                        t,
-                        "AI summary",
-                        Some(&self.kl(KeyAction::ReadDescription)),
-                    ))
-                    .hover(|s| s.bg(rgba(t.colors.glass_hover)))
-                    .child(components::icon(Icon::Sparkles, 15., t.colors.brand))
-                    .child(components::keycap(t, self.kl(KeyAction::ReadDescription)))
-                    .on_click(|_, w, cx| chrome::send(w, Box::new(ReadDescriptionAct), cx)),
-            ))
             .child(
                 div()
                     .flex()

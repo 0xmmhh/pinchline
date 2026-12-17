@@ -417,10 +417,20 @@ impl AppView {
     /// counted).
     pub(super) fn code_rows(&self, code: &str) -> u8 {
         let width = f32::from(self.scroll.bounds().size.width);
-        let cols = (((width - 100.) / 9.).max(20.)) as usize;
+        // The field's text column: the composer's 14 px margin, the card's
+        // 10 px padding, the field's 10 px padding and border on each side,
+        // in the code font (monospace is ~0.6 em a character). The old guess
+        // of 9 px a character and 100 px of padding gave a line that fits a
+        // second, empty row (UI review 2026-12-16). Before the diff is laid
+        // out there is no width: one row a line.
+        let room = width - 2. * (14. + 10. + 10. + 1.);
+        let cols = (room / (f32::from(diffview::code_px()) * 0.6)).floor() as usize;
         let rows: usize = code
             .lines()
-            .map(|l| l.chars().count().div_ceil(cols).max(1))
+            .map(|l| match cols {
+                0 => 1,
+                cols => l.chars().count().div_ceil(cols).max(1),
+            })
             .sum();
         rows.clamp(1, 12) as u8
     }

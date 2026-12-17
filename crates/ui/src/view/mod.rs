@@ -523,7 +523,7 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
     if s.hunks.is_empty() || s.repo.as_os_str().is_empty() || s.planned_by_agent {
         return None;
     }
-    if let Some(plan) = s.cached_plan() {
+    if let Some(plan) = s.cached_plan().or_else(|| fixed_plan(s)) {
         s.apply_plan(&plan, true);
         s.remember_ready(&plan);
         return None;
@@ -534,6 +534,22 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
         req: s.plan_request(),
         pr: s.pr.clone(),
     })
+}
+
+/// `PINCHLINE_PLAN=<file.json>` plans every review with that plan instead of
+/// asking the agent (dev, for captures with notes but no agent). The hunk
+/// ids it can name are logged.
+fn fixed_plan(s: &Session) -> Option<agent::Plan> {
+    let path = std::env::var_os("PINCHLINE_PLAN")?;
+    for h in &s.hunks {
+        eprintln!("pinchline: hunk {} {}:{}", h.id.0, h.path, h.new.start);
+    }
+    let json = std::fs::read_to_string(&path)
+        .map_err(|e| eprintln!("pinchline: PINCHLINE_PLAN: {e}"))
+        .ok()?;
+    serde_json::from_str(&json)
+        .map_err(|e| eprintln!("pinchline: PINCHLINE_PLAN: {e}"))
+        .ok()
 }
 
 /// The signed-in GitHub login, asked once per run (T-121).

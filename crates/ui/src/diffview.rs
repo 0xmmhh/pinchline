@@ -923,7 +923,12 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 div()
                     .h(px(crate::rows::suggest_code_h(*rows)))
                     .font_family(mono())
-                    .child(gpui_component::input::Textarea::new(code).h_full()),
+                    // The code's own size, which the rows are counted in.
+                    .child(
+                        gpui_component::input::Textarea::new(code)
+                            .h_full()
+                            .text_size(code_px()),
+                    ),
             )
             // What happens to it, for someone suggesting the first time.
             .child(
@@ -1002,7 +1007,9 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
 }
 
 /// A note or comment under its line (UI review 2026-12-15, A): an
-/// annotation, not a card. No bar on its side (the user: never); one header
+/// annotation, not a card, as wide as the diff (UI review 2026-12-16: an
+/// inset left a dark strip on each side). No bar on its side (the user:
+/// never); one header
 /// row (who, tag, when; its buttons on the right while the cursor is on its
 /// line or the pointer over it), then the text at 13 px, a step above the
 /// code. `lines` lines of text (`rows::card_height`); 0 shows the header
@@ -1036,8 +1043,7 @@ fn card(
             } else {
                 t.colors.glass_subtle
             }))
-            .pl(px(12.))
-            .pr(px(10.))
+            .px(px(16.))
             .pt(px(6.))
             .pb(px(7.))
             .flex()
@@ -1350,8 +1356,8 @@ fn comment_row(
         ))
         .children(card_model.replies.iter().map(|r| {
             div()
-                .pl(px(38.))
-                .pr(px(10.))
+                .pl(px(40.))
+                .pr(px(16.))
                 .h(px(r.height()))
                 .overflow_hidden()
                 .bg(rgba(if focused {
@@ -1382,6 +1388,77 @@ fn comment_row(
                     None => r.text.clone().into_any_element(),
                 })
         }))
+}
+
+/// Above the latest of several comments on one line: how many came before
+/// it, which a click or the "Show more" key shows in order, oldest first;
+/// open, the same row folds them again.
+fn earlier_row(
+    t: &Theme,
+    cx: &Ctx,
+    at: (usize, usize),
+    key: &str,
+    count: usize,
+    open: bool,
+    narrow: bool,
+) -> gpui::Div {
+    let focused = cx.cursor == Some(at) && cx.annotation == Some(key);
+    let group: gpui::SharedString = format!("earlier-{key}").into();
+    let label = match (open, count) {
+        (true, _) => "Show only the latest".to_string(),
+        (false, 1) => "1 earlier comment".to_string(),
+        (false, n) => format!("{n} earlier comments"),
+    };
+    let chevron = components::icon(Icon::ChevronRight, 13., t.colors.brand).with_transformation(
+        gpui::Transformation::rotate(gpui::percentage(if open { 0.25 } else { 0. })),
+    );
+    let on = cx.on_comment.clone();
+    let key = key.to_string();
+    div().h(px(crate::rows::EARLIER_H)).flex_none().child(
+        div()
+            .id(gpui::ElementId::Name(group.clone()))
+            .group(group.clone())
+            .size_full()
+            .border_t_1()
+            .border_color(rgba(t.colors.hairline))
+            .bg(rgba(if focused {
+                t.colors.glass_hover
+            } else {
+                t.colors.glass_subtle
+            }))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_size(components::fs(12.))
+            .text_color(rgb(t.colors.brand))
+            .hover(|d| d.text_color(rgb(t.colors.ink)))
+            .child(chevron)
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label),
+            )
+            .when(focused && !cx.typing && !narrow, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(t.colors.faint))
+                        .font_family(mono())
+                        .child(cx.note_keys.expand.clone()),
+                )
+            })
+            .on_click(move |_, _, app| {
+                if let Some(on) = &on {
+                    on(&key, NoteAct::Expand, app);
+                }
+            }),
+    )
 }
 
 /// The card header: badge, path, scope or hunk count, and the hunk's state
@@ -1618,23 +1695,8 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
         .when(before > 0., |d| d.child(div().flex_none().h(px(before))))
         .children({
             let rows = &card.rows;
-            let grouped = |index: usize| {
-                matches!(
-                    rows.get(index),
-                    Some(Row::Note { .. } | Row::Comment { .. })
-                )
-            };
-            let wrap = move |index: usize, item: gpui::Div| {
-                let radius = px(crate::settings::rr(8.));
-                div()
-                    .flex_none()
-                    .mx(px(10.))
-                    .overflow_hidden()
-                    .when(index == 0 || !grouped(index - 1), |d| d.rounded_t(radius))
-                    .when(!grouped(index + 1), |d| d.rounded_b(radius))
-                    .child(item)
-                    .into_any_element()
-            };
+            // Edge to edge, as wide as the code lines (UI review 2026-12-16).
+            let wrap = |item: gpui::Div| item.overflow_hidden().into_any_element();
             shown.map(move |index| match &rows[index] {
                 row @ Row::Gap { .. } => gap_row(t, row, cursor_hunk, cx.on_row.as_ref()),
                 Row::Scope { row, .. } => scope_row(t, row).into_any_element(),
@@ -1655,11 +1717,24 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                         long: *long,
                         narrow: *narrow,
                     };
-                    wrap(
-                        index,
-                        comment_row(t, cx, (*hunk, *body), card, shape, *expanded),
-                    )
+                    wrap(comment_row(t, cx, (*hunk, *body), card, shape, *expanded))
                 }
+                Row::Earlier {
+                    hunk,
+                    body,
+                    key,
+                    count,
+                    open,
+                    narrow,
+                } => wrap(earlier_row(
+                    t,
+                    cx,
+                    (*hunk, *body),
+                    key,
+                    *count,
+                    *open,
+                    *narrow,
+                )),
                 Row::Note {
                     hunk,
                     body,
@@ -1675,10 +1750,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                         long: *long,
                         narrow: *narrow,
                     };
-                    wrap(
-                        index,
-                        note_row(t, cx, (*hunk, *body), *idx, tag, text, shape),
-                    )
+                    wrap(note_row(t, cx, (*hunk, *body), *idx, tag, text, shape))
                 }
             })
         })

@@ -569,6 +569,16 @@ impl AppView {
     ) {
         use diffview::NoteAct;
         match act {
+            // On the "earlier comments" row: every comment of its line.
+            NoteAct::Hide if rows::parse_earlier_key(key).is_some() => {
+                let at = rows::parse_earlier_key(key);
+                for (k, line, card) in self.comment_cards() {
+                    if Some((k, line)) == at {
+                        self.hidden_comments.insert(card.key);
+                    }
+                }
+                self.annotation = None;
+            }
             NoteAct::Hide => {
                 self.hidden_comments.insert(key.to_string());
                 self.annotation = None;
@@ -628,6 +638,12 @@ impl AppView {
                     (*hunk, *body),
                     !composer && self.annotation.as_ref() == Some(&card.key),
                 ),
+                rows::Row::Earlier {
+                    hunk, body, key, ..
+                } => (
+                    (*hunk, *body),
+                    !composer && self.annotation.as_ref() == Some(key),
+                ),
                 rows::Row::Composer { hunk, body, .. } => ((*hunk, *body), composer),
                 _ => continue,
             };
@@ -660,6 +676,9 @@ impl AppView {
                 rows::Row::Comment {
                     hunk, body, card, ..
                 } if (*hunk, *body) == (self.hunk_cur, self.line_cur) => Some(card.key.clone()),
+                rows::Row::Earlier {
+                    hunk, body, key, ..
+                } if (*hunk, *body) == (self.hunk_cur, self.line_cur) => Some(key.clone()),
                 _ => None,
             })
             .collect()
@@ -1217,54 +1236,48 @@ impl AppView {
         // under their lines (T-080), each thread a card of its own.
         let local: HashMap<usize, usize> = ks.iter().enumerate().map(|(i, &k)| (k, i)).collect();
         let width = f32::from(self.scroll.bounds().size.width);
-        for (k, line, mut card) in self.comment_cards() {
-            let Some(&i) = local.get(&k) else {
+        // Several on one line show the latest, the earlier ones a click away
+        // (UI review 2026-12-16, option A): eight comments pushed the next
+        // line off the screen.
+        let mut lines: Vec<(usize, usize, Vec<rows::CommentCard>)> = Vec::new();
+        for (k, line, card) in self.comment_cards() {
+            if !local.contains_key(&k) || self.hidden_comments.contains(&card.key) {
                 continue;
-            };
-            if self.hidden_comments.contains(&card.key) {
-                continue;
             }
-            // As many lines as the text needs: one for a short comment, two
-            // folded, all of it expanded.
-            let needed = rows::note_md_lines(&card.text, width);
-            // A suggested change opens in full: its diff is the point (T-224);
-            // "Show less" folds it like any other card.
-            // A resolved thread folds to one line (T-225).
-            let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
-            let expanded = self.expanded_comments.contains(&card.key)
-                != (card.text.contains("```suggestion") && !resolved);
-            // A resolved thread shows its header only (UI review, I).
-            let lines = if resolved && !expanded {
-                0
-            } else {
-                rows::shown_lines(needed, expanded)
-            };
-            if lines == 0 {
-                card.replies.clear();
+            match lines.iter_mut().find(|l| (l.0, l.1) == (k, line)) {
+                Some(l) => l.2.push(card),
+                None => lines.push((k, line, vec![card])),
             }
-            for reply in &mut card.replies {
-                reply.lines =
-                    rows::shown_lines(rows::note_md_lines(&reply.text, width - 28.), expanded);
+        }
+        for (k, line, mut here) in lines {
+            let i = local[&k];
+            // Oldest first: GitHub's threads as they were opened, then the
+            // ones you are holding.
+            here.sort_by_key(|c| c.key.starts_with("draft"));
+            if here.len() > 1 {
+                let key = rows::earlier_key(k, line);
+                let open = self.expanded_comments.contains(&key);
+                let count = here.len() - 1;
+                if !open {
+                    here.drain(..count);
+                }
+                rows::insert_under(
+                    &mut cards,
+                    i,
+                    line,
+                    rows::Row::Earlier {
+                        hunk: i,
+                        body: line,
+                        key,
+                        count,
+                        open,
+                        narrow: width < NOTE_NARROW,
+                    },
+                );
             }
-            rows::insert_under(
-                &mut cards,
-                i,
-                line,
-                rows::Row::Comment {
-                    hunk: i,
-                    body: line,
-                    long: rows::note_overflows(&card.text, width)
-                        || resolved
-                        || card
-                            .replies
-                            .iter()
-                            .any(|r| rows::note_overflows(&r.text, width - 28.)),
-                    narrow: width < NOTE_NARROW,
-                    expanded,
-                    card,
-                    lines,
-                },
-            );
+            for card in here {
+                self.insert_comment(&mut cards, i, line, card, width);
+            }
         }
         for (idx, n) in self
             .s
@@ -1332,6 +1345,59 @@ impl AppView {
             rows::wrap_lines(&mut cards, cols);
         }
         cards
+    }
+
+    /// One comment card under line `line` of the step's hunk `i`, `width`
+    /// px wide: as many text lines as it needs, folded or whole.
+    fn insert_comment(
+        &self,
+        cards: &mut [rows::CardModel],
+        i: usize,
+        line: usize,
+        mut card: rows::CommentCard,
+        width: f32,
+    ) {
+        // As many lines as the text needs: one for a short comment, two
+        // folded, all of it expanded.
+        let needed = rows::note_md_lines(&card.text, width);
+        // A suggested change opens in full: its diff is the point (T-224);
+        // "Show less" folds it like any other card.
+        // A resolved thread folds to one line (T-225).
+        let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
+        let expanded = self.expanded_comments.contains(&card.key)
+            != (card.text.contains("```suggestion") && !resolved);
+        // A resolved thread shows its header only (UI review, I).
+        let lines = if resolved && !expanded {
+            0
+        } else {
+            rows::shown_lines(needed, expanded)
+        };
+        if lines == 0 {
+            card.replies.clear();
+        }
+        for reply in &mut card.replies {
+            reply.lines =
+                rows::shown_lines(rows::note_md_lines(&reply.text, width - 28.), expanded);
+        }
+        rows::insert_under(
+            cards,
+            i,
+            line,
+            rows::Row::Comment {
+                hunk: i,
+                body: line,
+                long: rows::note_overflows(&card.text, width)
+                    || resolved
+                    || card
+                        .replies
+                        .iter()
+                        .any(|r| rows::note_overflows(&r.text, width - 28.)),
+                narrow: width < NOTE_NARROW,
+                expanded,
+                card,
+                lines,
+            },
+        );
     }
 
     /// How far the code can scroll sideways: the longest line less the room
@@ -1653,6 +1719,48 @@ impl AppView {
         rows::set_body_em(width / SAMPLE.chars().count() as f32);
     }
 
+    /// "AI Summary" beside Unified / Split while the sidebar, which has its
+    /// own row for it, is folded or hidden (UI review 2026-12-16: the rail's
+    /// icon and `d` went unnoticed). The same action as `d`.
+    fn summary_button(&self) -> impl IntoElement {
+        let t = &self.theme;
+        let open = self.summary_open;
+        let key = self.kl(KeyAction::ReadDescription);
+        div()
+            .id("summary-button")
+            .flex_none()
+            .h(px(24.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(crate::settings::rr(6.)))
+            .border_1()
+            .border_color(rgba(t.colors.hairline_strong))
+            .bg(rgba(if open {
+                t.colors.glass_hover
+            } else {
+                t.colors.glass_subtle
+            }))
+            .text_size(crate::components::fs(12.))
+            .text_color(rgb(t.colors.ink))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+            .tooltip(components::tooltip(
+                t,
+                if open {
+                    "Close the AI summary"
+                } else {
+                    "Open the AI summary, the notes and the description"
+                },
+                Some(&key),
+            ))
+            .child(components::icon(Icon::Sparkles, 13., t.colors.brand))
+            .child("AI Summary")
+            .child(components::keycap(t, key))
+            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
+    }
+
     /// Unified / Split as two buttons, like Zed's diff toolbar: the mouse
     /// way to what `s` does (user, 2026-12-07).
     fn view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1818,7 +1926,17 @@ impl AppView {
                                             ))
                                     })
                                     .children(status)
-                                    .child(self.view_switch(cx)),
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .when(!self.sidebar_shown(), |d| {
+                                                d.child(self.summary_button())
+                                            })
+                                            .child(self.view_switch(cx)),
+                                    ),
                             )
                             .child(
                                 div()

@@ -296,8 +296,13 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
+            // In a narrow window the count and the error shorten, so the
+            // right side stays inside the card (UI review 2026-12-16).
+            .gap(px(12.))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
@@ -311,14 +316,22 @@ impl AppView {
                         div()
                             .flex()
                             .gap(px(10.))
+                            .min_w_0()
                             .text_size(crate::components::fs(15.))
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_color(rgb(t.colors.muted))
                                     .child(subtitle.clone()),
                             )
                             .when(!status.is_empty(), |d| {
-                                d.child(div().text_color(rgb(status_color)).child(status.clone()))
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(status_color))
+                                        .child(status.clone()),
+                                )
                             }),
                     ),
             )
@@ -326,6 +339,7 @@ impl AppView {
             // answers (T-116), then what is waiting for you, or the filter key.
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(16.))
@@ -550,15 +564,18 @@ impl AppView {
                     )
                 })
         });
+        // One row however narrow the window (UI review 2026-12-16): the
+        // labels shorten to their first two words instead of wrapping.
         let open_buttons =
             div()
+                .min_w_0()
                 .flex()
-                .flex_wrap()
                 .gap(px(8.))
                 // "Restart to update" / "What's new" in line with the rest.
                 .children(self.update_buttons(cx))
                 .child(
-                    components::button(
+                    components::fitted_button(
+                        cx,
                         t,
                         "open-local-repository",
                         ButtonKind::Secondary,
@@ -570,7 +587,8 @@ impl AppView {
                 )
                 .when(self.github, |d| {
                     d.child(
-                        components::button(
+                        components::fitted_button(
+                            cx,
                             t,
                             "open-pr-link",
                             ButtonKind::Secondary,
@@ -587,7 +605,8 @@ impl AppView {
                     split && matches!(self.queue.target(), Some(Target::Pr(_))),
                     |d| {
                         d.child(
-                            components::button(
+                            components::fitted_button(
+                                cx,
                                 t,
                                 "preview-github",
                                 ButtonKind::Secondary,
@@ -632,6 +651,17 @@ impl AppView {
                 && !self.quiet_refresh
                 && !matches!(self.queue.status, QueueStatus::Loading);
             let list_w = (self.win_w * 0.4).clamp(360., 520.);
+            // The title, the count and the error share one baseline (UI
+            // review 2026-12-16: the smaller text sat lower).
+            let title = (crate::components::fs(24.), gpui::FontWeight::BOLD);
+            let title_lh = crate::components::fs(32.);
+            let small = crate::components::fs(14.);
+            let small_lh = crate::components::baseline_line_height(
+                cx,
+                small,
+                gpui::FontWeight::NORMAL,
+                (title.0, title.1, title_lh),
+            );
             return div()
                 .size_full()
                 .relative()
@@ -650,14 +680,15 @@ impl AppView {
                         .child(
                             div()
                                 .flex()
-                                .items_baseline()
+                                .items_start()
                                 .gap(px(14.))
                                 .min_w_0()
                                 .child(
                                     div()
                                         .flex_none()
-                                        .text_size(crate::components::fs(24.))
-                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_size(title.0)
+                                        .line_height(title_lh)
+                                        .font_weight(title.1)
                                         .child("Review queue"),
                                 )
                                 .child(
@@ -666,7 +697,8 @@ impl AppView {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .text_size(crate::components::fs(14.))
+                                        .text_size(small)
+                                        .line_height(small_lh)
                                         .text_color(rgb(t.colors.muted))
                                         .child(subtitle),
                                 )
@@ -677,7 +709,8 @@ impl AppView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(crate::components::fs(14.))
+                                            .text_size(small)
+                                            .line_height(small_lh)
                                             .text_color(rgb(status_color))
                                             .child(status),
                                     )
