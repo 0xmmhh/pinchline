@@ -432,7 +432,7 @@ impl AppView {
                 .text_size(crate::components::fs(13.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(t.colors.faint))
-                .child(text.to_uppercase())
+                .child(text.to_owned())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
@@ -512,7 +512,7 @@ impl AppView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(crate::components::fs(17.))
+                            .text_size(components::fs(21.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(verdict_title),
                     )
@@ -672,7 +672,7 @@ impl AppView {
         let sent = self.sent_view();
         let (verdict, footer) = match &sent {
             Some(x) if held == 0 => (self.render_sent(x), None),
-            _ if self.win_h < 690. || held > 2 => (
+            _ => (
                 verdict_form,
                 Some(
                     controls
@@ -683,7 +683,6 @@ impl AppView {
                         .border_color(rgba(t.colors.hairline)),
                 ),
             ),
-            _ => (verdict_form.child(controls), None),
         };
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.

@@ -27,30 +27,9 @@ pub fn fs(v: f32) -> gpui::Pixels {
     px((v * crate::settings::ui_scale()).round())
 }
 
-static SPINNER_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The waiting animation: a braille spinner frame, the same everywhere. It
-/// turns with the clock, so every spinner on screen is in step. Drawing one
-/// marks the frame, and the view asks for the next (`take_spinner_seen`).
+/// Keep the busy indicator static during background work.
 pub fn spinner() -> &'static str {
-    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    // A spinner says "busy", it is not decoration: it turns even with
-    // Animations off, unless the reviewer asked for reduced motion.
-    if crate::motion::prefers_reduced_motion() {
-        return "…";
-    }
-    SPINNER_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
-    let ms = EPOCH
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis() as usize;
-    FRAMES[ms / 90 % FRAMES.len()]
-}
-
-/// Whether a spinner was drawn since the last call.
-pub fn take_spinner_seen() -> bool {
-    SPINNER_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
+    "…"
 }
 
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
@@ -65,6 +44,7 @@ pub fn keycap_in(t: &Theme, label: impl Into<SharedString>, color: u32) -> Div {
     div()
         .flex_none()
         .h(px(KEYCAP_HEIGHT))
+        .font_family("OpenMono")
         .min_w(px(KEYCAP_HEIGHT))
         .px(px(scale::spacing(1.)))
         .flex()
@@ -117,14 +97,14 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .child(label.to_string())
 }
 
-/// UPPERCASE, faint, small, medium weight: "YOUR PULL REQUESTS", "12 STEPS".
+/// Quiet section headings keep their original capitalization.
 pub fn section_label(t: &Theme, text: &str) -> Div {
     div()
         .text_size(fs(scale::text("sm").0))
         .line_height(px(scale::text("sm").1))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(t.colors.faint))
-        .child(text.to_uppercase())
+        .child(text.to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +209,13 @@ fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
 /// A [`keycap`]'s width for `key`.
 fn keycap_width(cx: &App, key: &str) -> f32 {
     let text = shell::platform::key_text(key);
-    let w = text_width(cx, &text, fs(scale::text("sm").0), FontWeight::MEDIUM);
+    let ts = cx.text_system();
+    let font = ts.resolve_font(&gpui::font("OpenMono"));
+    let w: f32 = text
+        .chars()
+        .filter_map(|ch| ts.advance(font, fs(scale::text("sm").0), ch).ok())
+        .map(|a| f32::from(a.width))
+        .sum();
     (w + 2. * scale::spacing(1.) + 2.).max(KEYCAP_HEIGHT)
 }
 
@@ -264,7 +250,14 @@ pub fn baseline_line_height(
 ) -> gpui::Pixels {
     let ts = cx.text_system();
     let (lead_size, lead_weight, lead_lh) = lead;
-    let base = ts.baseline_offset(ts.resolve_font(&ui_font(lead_weight)), lead_size, lead_lh);
+    let base = ts.baseline_offset(
+        ts.resolve_font(&gpui::Font {
+            weight: lead_weight,
+            ..gpui::font("OpenMono")
+        }),
+        lead_size,
+        lead_lh,
+    );
     let id = ts.resolve_font(&ui_font(weight));
     // baseline = (lh - ascent - descent) / 2 + ascent, solved for lh.
     base * 2. - ts.ascent(id, size) + ts.descent(id, size)
@@ -304,7 +297,7 @@ fn button_frame(
         .flex()
         .items_center()
         .gap(px(scale::spacing(1.5)))
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .text_size(fs(scale::text("md").0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(fg))
@@ -339,7 +332,7 @@ pub fn icon_button(t: &Theme, id: impl Into<ElementId>, i: Icon, active: bool) -
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .cursor_pointer()
         .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
         .hover(|s| s.bg(rgba(t.colors.glass_hover)))
@@ -368,7 +361,7 @@ pub fn list_row_with(
         .flex()
         .items_center()
         .gap(px(scale::spacing(2.5)))
-        .rounded(px(crate::settings::rr(scale::RADIUS_XL)))
+        .rounded(px(crate::settings::rr(10.)))
         .cursor_pointer()
         .when(selected, |d| d.bg(rgb(t.colors.sunken2)))
         .when(!selected && hover, |d| {
@@ -400,7 +393,7 @@ pub fn badge(t: &Theme, text: impl Into<SharedString>) -> Div {
         .px(px(scale::spacing(1.5)))
         .flex()
         .items_center()
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .bg(rgb(t.colors.note_bg))
         .text_size(fs(scale::text("sm").0))
         .font_weight(FontWeight::MEDIUM)
@@ -459,7 +452,7 @@ pub fn progress_bar(t: &Theme, fraction: f32) -> Div {
     let fraction = fraction.clamp(0., 1.);
     div()
         .w_full()
-        .h(px(3.))
+        .h(px(4.))
         .rounded(px(crate::settings::pill()))
         .bg(rgba(t.colors.hairline_strong))
         .child(
@@ -492,7 +485,7 @@ impl Render for Tooltip {
             .gap(px(scale::spacing(1.5)))
             .px(px(scale::spacing(2.)))
             .py(px(scale::spacing(1.)))
-            .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+            .rounded(px(crate::settings::rr(8.)))
             .bg(rgba(t.colors.tooltip_bg))
             .border_1()
             .border_color(rgba(t.colors.hairline_strong))

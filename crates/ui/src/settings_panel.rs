@@ -67,16 +67,11 @@ pub enum Item {
     CodeSize,
     Glass,
     Backdrop,
-    Animations,
-    Motion,
-    KeyMotion,
-    TitleMotion,
-    TabMotion,
     Updates,
     WebAccess,
 }
 
-pub const ITEMS: [Item; 26] = [
+pub const ITEMS: [Item; 21] = [
     Item::Agent,
     Item::Model,
     Item::WebAccess,
@@ -97,11 +92,6 @@ pub const ITEMS: [Item; 26] = [
     Item::CodeSize,
     Item::Glass,
     Item::Backdrop,
-    Item::Animations,
-    Item::Motion,
-    Item::KeyMotion,
-    Item::TitleMotion,
-    Item::TabMotion,
     Item::Updates,
 ];
 
@@ -190,11 +180,6 @@ impl Item {
             Item::CodeSize => "Code size",
             Item::Glass => "Glass tint",
             Item::Backdrop => "Window style",
-            Item::Motion => "Motion",
-            Item::Animations => "Animations",
-            Item::KeyMotion => "Animate key presses",
-            Item::TitleMotion => "Animate the title",
-            Item::TabMotion => "Animate tab changes",
             Item::Updates => "Update automatically",
             Item::WebAccess => "Agent web access",
         }
@@ -227,18 +212,6 @@ impl Item {
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
-            Item::Animations => {
-                "Off: everything changes at once. On: the motion settings below apply"
-            }
-            Item::Motion => "Reduced replaces movement with short fades",
-            Item::KeyMotion if cfg!(target_os = "macos") => {
-                "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
-            }
-            Item::KeyMotion => {
-                "Off: j, k, Ctrl+J and the other keys act instantly; the mouse still animates"
-            }
-            Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
-            Item::TabMotion => "The new tab slides in when you switch tabs",
             Item::Updates => {
                 "Once a day, download a newer Pinchline in the background; it is installed when you restart"
             }
@@ -455,27 +428,6 @@ impl Panel {
                 s.backdrop = Some(order[next].into());
                 true
             }
-            Item::Motion => {
-                let order = [None, Some(true), Some(false)];
-                s.reduced_motion = cycle(&order, &s.reduced_motion, d);
-                true
-            }
-            Item::KeyMotion => {
-                s.key_motion = Some(!s.key_motion.unwrap_or(false));
-                true
-            }
-            Item::Animations => {
-                s.animations = Some(!s.animations.unwrap_or(false));
-                true
-            }
-            Item::TitleMotion => {
-                s.title_motion = Some(!s.title_motion.unwrap_or(false));
-                true
-            }
-            Item::TabMotion => {
-                s.tab_motion = Some(!s.tab_motion.unwrap_or(false));
-                true
-            }
             Item::Updates => {
                 s.check_updates = Some(s.check_updates == Some(false));
                 true
@@ -589,10 +541,6 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
-        Item::KeyMotion => on_off(s.key_motion),
-        Item::Animations => on_off(s.animations),
-        Item::TitleMotion => on_off(s.title_motion),
-        Item::TabMotion => on_off(s.tab_motion),
         Item::Updates => on_off(Some(s.check_updates != Some(false))),
         Item::PrepareTop => on_off(Some(s.prepare_top != Some(false))),
         Item::WebAccess => {
@@ -602,11 +550,6 @@ pub fn value(s: &Settings, item: Item) -> String {
                 agent::permissions::Fetch::Never => "Never".into(),
             }
         }
-        Item::Motion => match s.reduced_motion {
-            None => "Follow system".into(),
-            Some(true) => "Reduced".into(),
-            Some(false) => "Full".into(),
-        },
     }
 }
 
@@ -767,7 +710,8 @@ pub fn render(
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(px(260.))
+                        .w(px(240.))
+                        .max_w(gpui::relative(0.48))
                         .child(
                             div()
                                 .text_size(crate::components::fs(15.))
@@ -786,11 +730,16 @@ pub fn render(
                         .min_w_0()
                         .flex()
                         .justify_end()
-                        .text_size(crate::components::fs(15.))
+                        .rounded(px(8.))
+                        .bg(rgb(t.colors.sunken))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .text_size(crate::components::fs(14.))
                         .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                         .child(value),
                 )
         });
+    let search = on.clone();
     let close = on.clone();
     let footer = on.clone();
     div()
@@ -808,7 +757,7 @@ pub fn render(
         .p(px(16.))
         .child(
             div()
-                .w(px(760.))
+                .w(px(660.))
                 .max_h_full()
                 .max_w_full()
                 .rounded(px(crate::settings::rr(14.)))
@@ -842,37 +791,44 @@ pub fn render(
                                 .child(components::hint(t, "esc", "close")),
                         ),
                 )
-                .when(panel.searching || !panel.query.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(14.))
-                            .h(px(36.))
-                            .rounded(px(crate::settings::rr(10.)))
-                            .border_1()
-                            .border_color(rgba(if panel.searching {
-                                components::with_alpha(t.colors.brand, 0xb0)
-                            } else {
-                                t.colors.hairline_strong
-                            }))
-                            .text_size(crate::components::fs(15.))
-                            .child(components::icon(Icon::Search, 15., t.colors.muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(format!(
-                                        "{}{}",
-                                        panel.query,
-                                        if panel.searching { "▏" } else { "" }
-                                    )),
-                            ),
-                    )
-                })
+                .child(
+                    div()
+                        .id("settings-query")
+                        .flex_none()
+                        .cursor_text()
+                        .on_click(move |_, _, cx| search(Event::Search, cx))
+                        .bg(rgb(t.colors.sunken))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(14.))
+                        .h(px(36.))
+                        .rounded(px(crate::settings::rr(10.)))
+                        .border_1()
+                        .border_color(rgba(if panel.searching {
+                            components::with_alpha(t.colors.brand, 0xb0)
+                        } else {
+                            t.colors.hairline_strong
+                        }))
+                        .text_size(crate::components::fs(15.))
+                        .child(components::icon(Icon::Search, 15., t.colors.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(format!(
+                                    "{}{}",
+                                    if panel.query.is_empty() && !panel.searching {
+                                        "Search settings…"
+                                    } else {
+                                        &panel.query
+                                    },
+                                    if panel.searching { "▏" } else { "" }
+                                )),
+                        ),
+                )
                 .when(shown_rows.is_empty(), |d| {
                     d.child(
                         div()
@@ -980,12 +936,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_starts_with_cursor_dark_and_openmono() {
+    fn defaults_keep_cursor_dark_and_use_the_system_interface_font() {
         let s = Settings::defaults();
         assert_eq!(value(&s, Item::Palette), "Cursor Dark");
-        assert_eq!(s.ui_font.as_deref(), Some("OpenMono"));
+        assert_eq!(s.ui_font, None);
         assert_eq!(s.code_font.as_deref(), Some("OpenMono Nerd"));
-        assert_eq!((s.ui_size, s.code_size), (Some(13), Some(12)));
+        assert_eq!((s.ui_size, s.code_size), (Some(14), Some(13)));
     }
 
     fn panel() -> Panel {
@@ -1070,22 +1026,10 @@ mod tests {
         p.change(&mut s, Item::UiSize, 1);
         assert_eq!(s.ui_size, Some(15));
         assert_eq!(value(&s, Item::UiSize), "15 px");
-        p.change(&mut s, Item::Motion, 1);
-        assert_eq!(s.reduced_motion, Some(true));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("glass"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
-        for item in [Item::TitleMotion, Item::TabMotion] {
-            assert_eq!(value(&s, item), "Off");
-            p.change(&mut s, item, 1);
-            assert_eq!(value(&s, item), "On");
-        }
-        assert_eq!((s.title_motion, s.tab_motion), (Some(true), Some(true)));
-        p.change(&mut s, Item::KeyMotion, 1);
-        assert_eq!(value(&s, Item::KeyMotion), "On");
-        p.change(&mut s, Item::KeyMotion, 1);
-        assert_eq!(value(&s, Item::KeyMotion), "Off");
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
         assert_eq!(value(&s, Item::DiffView), "Split");

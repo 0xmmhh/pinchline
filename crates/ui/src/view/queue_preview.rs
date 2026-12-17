@@ -278,8 +278,8 @@ impl AppView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(26.))
-            .py(px(20.))
+            .px(px(28.))
+            .py(px(24.))
             .flex()
             .flex_col()
             .gap(px(16.));
@@ -299,7 +299,7 @@ impl AppView {
             .rounded(px(card_radius()))
             .bg(rgba(t.colors.glass_surface))
             .border_1()
-            .border_color(rgba(t.colors.hairline_strong))
+            .border_color(rgba(t.colors.hairline))
             .child(pane.child(body))
             .when(start, |d| d.child(self.preview_start(cx)))
     }
@@ -319,8 +319,8 @@ impl AppView {
             )
             .child(
                 div()
-                    .text_size(crate::components::fs(22.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_size(crate::components::fs(24.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(l.branch.clone()),
             )
             .child(
@@ -361,6 +361,11 @@ impl AppView {
             .child(
                 div()
                     .text_color(rgb(t.colors.ink))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .font_family("OpenMono")
+                    .child(components::icon(Icon::GitPullRequest, 16., t.colors.brand))
                     .child(format!("{}/{} #{}", pr.owner, pr.repo, pr.number)),
             )
             .child(
@@ -368,7 +373,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(self.user_avatar(&author, 18.))
+                    .child(self.user_avatar(&author, 23.))
                     .child(muted(author.clone())),
             )
             .children(item.map(|it| {
@@ -464,9 +469,9 @@ impl AppView {
             .child(meta)
             .child(
                 div()
-                    .text_size(crate::components::fs(22.))
+                    .text_size(crate::components::fs(24.))
                     .line_height(crate::components::fs(30.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(queue::plain_title(&title)),
             )
             .child(chips)
@@ -481,7 +486,7 @@ impl AppView {
             )
     }
 
-    /// "Start the review", larger and centred at the foot of the preview
+    /// "Start the review", at the right at the foot of the preview
     /// as on the description page (user, 2026-12-15); "Open on GitHub" is in
     /// the top bar.
     fn preview_start(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -500,14 +505,35 @@ impl AppView {
                 .child(components::spinner())
                 .child("Opening review…");
         }
-        // Its own strip under the text, so it never covers a line.
+        let branch = self.queue.target().and_then(|target| match target {
+            Target::Pr(pr) => self
+                .previews
+                .get(&pr.key())?
+                .detail
+                .as_ref()
+                .map(|d| format!("{} → {}", d.head_ref, d.base_ref)),
+            Target::Local => Some(self.local_session().branch.clone()),
+        });
+        // Reserve the action width before truncating a long branch name.
         div()
             .flex_none()
             .py(px(14.))
             .border_t_1()
             .border_color(rgba(t.colors.hairline))
             .flex()
-            .justify_center()
+            .px(px(20.))
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family("OpenMono")
+                    .text_size(components::fs(12.))
+                    .text_color(rgb(t.colors.muted))
+                    .children(branch),
+            )
             .child(
                 components::button(
                     t,
@@ -534,7 +560,7 @@ impl AppView {
         let name = agent_name();
         let boxed = || {
             div()
-                .rounded(px(crate::settings::rr(10.)))
+                .rounded(px(12.))
                 .bg(rgba(t.colors.glass_subtle))
                 .border_1()
                 .border_color(rgba(t.colors.hairline))
@@ -579,7 +605,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(components::agent_icon(t, &name, 16.))
+                            .child(components::icon(Icon::Sparkles, 16., t.colors.brand))
                             .child(
                                 div()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -603,14 +629,21 @@ impl AppView {
                     .when(!plan.summary.trim().is_empty(), |d| {
                         d.child(self.render_markdown(&markdown::parse(&plan.summary)))
                     })
-                    .child(div().flex().flex_col().gap(px(4.)).children(
+                    .child(div().flex().flex_col().gap(px(9.)).children(
                         plan.steps.iter().enumerate().map(|(i, s)| {
                             div()
                                 .flex()
                                 .gap(px(10.))
                                 .child(
                                     div()
-                                        .w(px(16.))
+                                        .size(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(6.))
+                                        .bg(rgba(t.colors.glass_hover))
+                                        .font_family("OpenMono")
+                                        .text_size(components::fs(12.))
                                         .flex_none()
                                         .text_color(rgb(t.colors.faint))
                                         .child((i + 1).to_string()),

@@ -72,7 +72,7 @@ pub(super) struct StepMark {
     pub comment: bool,
 }
 
-/// The diff frame's footer (keys and Ask), px.
+/// The workspace footer (keys and Ask), px.
 const FOOTER_H: f32 = 46.;
 
 impl AppView {
@@ -719,10 +719,6 @@ impl AppView {
         let before = self.nav.step;
         self.nav.go_step(d);
         if self.nav.step != before {
-            self.fx.step_change = Some((before, Instant::now()));
-            self.fx.step_enter = Some(Instant::now());
-            self.fx.step_exit = Some((before, Instant::now()));
-            self.fx.focus = None;
             self.hscroll.set(0.);
         }
         self.s.save_step(self.nav.step);
@@ -790,11 +786,6 @@ impl AppView {
         let cur = self.revealed_below(k);
         let target = (cur + n).min(self.max_below(k));
         let id = self.s.hunks[k].id.clone();
-        if target > cur {
-            self.fx
-                .reveal
-                .insert(id.clone(), (0, (target - cur) as usize, Instant::now()));
-        }
         self.expand_below.insert(id, target);
     }
 
@@ -816,16 +807,12 @@ impl AppView {
             },
         };
         let target = target.max(cur);
-        if target > cur {
-            let below = self.fx.reveal.get(&id).map_or(0, |r| r.1);
-            self.fx
-                .reveal
-                .insert(id.clone(), ((target - cur) as usize, below, Instant::now()));
-        }
         self.expand.insert(id, target);
         // Lines appear above the cursor: keep the cursor line where it is.
-        self.smooth
-            .anchor(&self.scroll, (target - cur) as f32 * rows::LINE_H);
+        motion::scroll_to(
+            &self.scroll,
+            f32::from(self.scroll.offset().y) - (target - cur) as f32 * rows::LINE_H,
+        );
     }
 
     pub(super) fn reset_cursor(&mut self) {
@@ -1040,21 +1027,10 @@ impl AppView {
         let Some(id) = self.current_hunk().map(|h| h.id.clone()) else {
             return;
         };
-        // Already reviewed: no second collapse (it replayed the M6
-        // animation, so the card flashed open and shut).
-        let step = self.nav.step;
-        let before = self.step_fraction(step);
         if self.approved.insert(id.clone()) {
-            let now = Instant::now();
             self.unfolded.remove(&id);
             self.folded.remove(&id);
             self.s.set_approved(&id, true);
-            self.fx.collapse.insert(id.clone(), (true, now));
-            self.fx.bar_from.insert(step, (before, now));
-            let (done, total) = self.step_done(step);
-            if done == total && total > 0 {
-                self.fx.all_good = Some((step, now));
-            }
         }
         let next = self
             .step_hunks()
@@ -1152,7 +1128,7 @@ impl AppView {
         if self.seen_sig == Some(sig) {
             return false;
         }
-        if view_h <= 0. || self.fx.step_enter.is_some() {
+        if view_h <= 0. {
             return true;
         }
         let cards = self.card_models(self.nav.step);
@@ -1221,9 +1197,7 @@ impl AppView {
                         Some(diff::HunkContext::Scope(row)) => Some(row),
                         _ => None,
                     },
-                    solo: self.approved.contains(&h.id)
-                        || self.fx.collapse.contains_key(&h.id)
-                        || self.collapsed(k),
+                    solo: self.approved.contains(&h.id) || self.collapsed(k),
                 }
             })
             .collect();
@@ -1445,15 +1419,7 @@ impl AppView {
         self.unfolded.insert(id);
     }
 
-    /// The file cards of `step`; `cur` is the focused hunk (None while the
-    /// step is leaving), `enter` the M7 entry progress.
-    pub(super) fn step_cards(
-        &self,
-        step: usize,
-        cur: Option<usize>,
-        enter: f32,
-        now: Instant,
-    ) -> StepCards {
+    pub(super) fn step_cards(&self, step: usize, cur: Option<usize>) -> StepCards {
         let t = &self.theme;
         let ks = self
             .s
@@ -1467,36 +1433,13 @@ impl AppView {
             .enumerate()
             .map(|(i, &k)| {
                 let h = &self.s.hunks[k];
-                let (above_new, below_new, reveal_p) = match self.fx.reveal.get(&h.id) {
-                    Some(&(a, b, start)) => (a, b, eased(start, motion::dur::CONTENT, now)),
-                    None => (0, 0, 1.),
-                };
                 diffview::HunkState {
                     k,
                     new_since: self.is_new_since(&h.id),
                     approved: self.approved.contains(&h.id),
                     category: self.s.category(k),
                     collapsed: self.collapsed(k),
-                    focus_mix: match self.fx.focus {
-                        Some((prev, start)) => {
-                            let p = eased(start, motion::dur::MICRO, now);
-                            if i == cur_i {
-                                p
-                            } else if i == prev {
-                                1. - p
-                            } else {
-                                0.
-                            }
-                        }
-                        None => f32::from(u8::from(i == cur_i)),
-                    },
-                    above_new,
-                    below_new,
-                    reveal_p,
-                    body: self.fx.collapse.get(&h.id).map(|&(approving, start)| {
-                        let p = eased(start, COLLAPSE, now);
-                        if approving { 1. - p } else { p }
-                    }),
+                    focus_mix: f32::from(u8::from(i == cur_i)),
                 }
             })
             .collect();
@@ -1585,19 +1528,6 @@ impl AppView {
                 expand: self.kl(KeyAction::ToggleNoteText),
                 resolve: self.kl(KeyAction::ResolveThread),
             },
-            // Closing plays the opening backwards (T-116: `1 - eased`
-            // dropped fast first and felt abrupt).
-            composer_open: match (self.fx.composer_in, self.fx.composer_out) {
-                (_, Some(_)) if motion::reduced_motion() => 0.,
-                (_, Some(s)) => {
-                    let t = (now.saturating_duration_since(s).as_secs_f32()
-                        / motion::dur::CONTENT.as_secs_f32())
-                    .clamp(0., 1.);
-                    motion::ease_out_quint(1. - t)
-                }
-                (Some(s), _) => eased(s, motion::dur::CONTENT, now),
-                _ => 1.,
-            },
         };
         let cards = self.card_models(step);
         // Only the rows near the viewport are built (T-092): the current
@@ -1641,7 +1571,7 @@ impl AppView {
                 return 1.;
             };
             if h.approved && h.collapsed {
-                motion::lerp(APPROVED_DIM, 1., h.focus_mix)
+                if h.focus_mix > 0. { 1. } else { APPROVED_DIM }
             } else {
                 1.
             }
@@ -1661,15 +1591,11 @@ impl AppView {
         };
         let head = cards
             .get(top_card)
-            .map(|card| diffview::header(t, card, &cx).opacity(enter * status_dim(card)));
+            .map(|card| diffview::header(t, card, &cx).opacity(status_dim(card)));
         // A folded row outlines itself (T-124); the frame around the table
         // must not outline too, or the two borders overlap (T-129).
         let focus = cards.get(top_card).map_or(0., |card| {
-            if card.hunks.len() == 1
-                && states
-                    .get(card.hunks[0])
-                    .is_some_and(|h| h.collapsed && h.body.is_none())
-            {
+            if card.hunks.len() == 1 && states.get(card.hunks[0]).is_some_and(|h| h.collapsed) {
                 return 0.;
             }
             card.hunks
@@ -1687,11 +1613,12 @@ impl AppView {
             .enumerate()
             .map(|(c, card)| {
                 let dim = status_dim(card);
-                div()
-                    .relative()
-                    .top(px((1. - enter) * 48.))
-                    .opacity(enter * dim)
-                    .child(diffview::file_card(t, card, &cx, windows[c].clone()))
+                div().relative().opacity(dim).child(diffview::file_card(
+                    t,
+                    card,
+                    &cx,
+                    windows[c].clone(),
+                ))
             })
             .collect();
         StepCards {
@@ -1771,7 +1698,7 @@ impl AppView {
                 .id(id)
                 .px(px(8.))
                 .py(px(2.))
-                .rounded(px(crate::settings::rr(5.)))
+                .rounded(px(6.))
                 .text_size(crate::components::fs(12.))
                 .when(on, |d| {
                     d.bg(rgba(t.colors.glass_hover))
@@ -1793,7 +1720,7 @@ impl AppView {
                 .items_center()
                 .p(px(2.))
                 .gap(px(2.))
-                .rounded(px(crate::settings::rr(7.)))
+                .rounded(px(9.))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .child(segment("view-unified", "Unified", !split))
@@ -1801,42 +1728,22 @@ impl AppView {
         )
     }
 
-    pub(super) fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_changes(
+        &self,
+        step: usize,
+        has_footer: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         Self::measure_note_font(cx);
         let t = &self.theme;
         let now = Instant::now();
-        // M7: the step's content rises and fades in after a short beat.
-        let enter = self.fx.step_enter.map_or(1., |start| {
-            let since = now.saturating_duration_since(start);
-            if since < STEP_ENTER_DELAY {
-                0.
-            } else {
-                eased(start + STEP_ENTER_DELAY, STEP_ENTER, now)
-            }
-        });
-        let header_in = self
-            .fx
-            .step_enter
-            .map_or(1., |start| eased(start, motion::dur::MICRO, now));
         let Some(st) = self.s.steps.get(step) else {
             return self
                 .card()
                 .p_4()
                 .child("Nothing to review — the diff is empty.");
         };
-        let cards = self.step_cards(step, Some(self.hunk_cur), enter, now);
-        // M7: the previous step's cards fade out over the new ones.
-        let leaving = self.fx.step_exit.and_then(|(prev, start)| {
-            let p = eased(start, STEP_ENTER_DELAY, now);
-            (p < 1.).then_some((prev, 1. - p))
-        });
-        let (_, next_in) = match self.fx.all_good {
-            Some((s, start)) if s == step => (
-                eased(start, motion::dur::CONTENT, now),
-                eased_after(start, NEXT_STEP_DELAY, motion::dur::CONTENT, now),
-            ),
-            _ => (1., 1.),
-        };
+        let cards = self.step_cards(step, Some(self.hunk_cur));
         let StepCards {
             cards,
             head,
@@ -1848,7 +1755,7 @@ impl AppView {
         // measured. T-124 measured last frame's viewport to decide, and that
         // feedback loop flickered. Only the bottom edge's *style* depends on
         // the size, and only roughly: short code gets a closed, rounded frame.
-        let fit = leaving.is_none() && content_h < 520.;
+        let fit = content_h < 520.;
         // T-120: one fixed frame under the step header. Its top row names
         // the file at the top of the view; only the code below it scrolls,
         // so nothing shows through the frame's rounded corners.
@@ -1857,10 +1764,6 @@ impl AppView {
             components::with_alpha(t.colors.accent_border, 0xff),
             focus,
         );
-        // The keys and the Ask button sit in the frame's own footer, under
-        // the code, not over it (UI review 2026-12-15, B).
-        let footer = self.diff_footer(cx);
-        let has_footer = footer.is_some();
         let mut pill = self.bottom_pill(now);
         let status = if !self.toast_error {
             pill.take().map(|(p, _)| p)
@@ -1940,11 +1843,10 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .text_size(crate::components::fs(19.))
-                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_size(components::fs(21.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .line_clamp(2)
                                     .text_ellipsis()
-                                    .opacity(header_in)
                                     .child(step_title(&st.title)),
                             )
                             .child({
@@ -1969,12 +1871,11 @@ impl AppView {
                                     .items_start()
                                     .gap(px(2.))
                                     .pt(px(3.))
-                                    .opacity(header_in)
                                     .child(
                                         div()
                                             .id("step-instruction")
                                             .w_full()
-                                            .text_size(crate::components::fs(16.))
+                                            .text_size(components::fs(14.))
                                             .line_height(crate::components::fs(23.))
                                             .text_color(rgb(t.colors.muted))
                                             .when(!open, |d| {
@@ -2073,10 +1974,9 @@ impl AppView {
                                             .flex_col()
                                             .children(cards)
                                             // Every change reviewed: a summary and the way on (T-171).
-                                            .when_some(
-                                                self.render_step_done(step, next_in, cx),
-                                                |d, s| d.child(s),
-                                            )
+                                            .when_some(self.render_step_done(step, cx), |d, s| {
+                                                d.child(s)
+                                            })
                                             // Room under the last card for the floating bars
                                             // (T-167); a frame that fits its content is
                                             // short and clear of them.
@@ -2088,30 +1988,13 @@ impl AppView {
                                                 )
                                             }),
                                     )
-                                    .when_some(leaving, |d, (prev, alpha)| {
-                                        d.child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .left_0()
-                                                .size_full()
-                                                .overflow_hidden()
-                                                .flex()
-                                                .flex_col()
-                                                .opacity(alpha)
-                                                .children(
-                                                    self.step_cards(prev, None, 1., now).cards,
-                                                ),
-                                        )
-                                    })
                                     // With the key bar docked, toasts float just
                                     // above it, over the code: from the column's
                                     // foot they covered it when the code was short.
                                     .when_some(inner_pill, |d, (pill, left)| {
                                         d.child(place_pill(pill, left, 10.))
                                     }),
-                            )
-                            .children(footer),
+                            ),
                     )
                     .when_some(outer_pill, |d, (pill, left)| {
                         d.child(place_pill(pill, left, 16.))
@@ -2122,7 +2005,7 @@ impl AppView {
     /// The diff frame's footer: the keys the diff answers to, as they are
     /// bound now (T-136), on the left, as many as fit; "Ask" on the right.
     /// While a comment is being written, the composer's keys instead.
-    fn diff_footer(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(super) fn diff_footer(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let t = &self.theme;
         if !self.in_composer() && self.visual.is_none() && self.search().is_some() {
             return self
@@ -2133,7 +2016,6 @@ impl AppView {
         let ask = !(self.s.pr.is_some() && self.progress().is_complete() && self.win_w < 720.)
             && self.agent_available()
             && !self.ask_open
-            && self.fx.ask_dock.is_none()
             && !self.in_composer()
             && self.visual.is_none();
         if !keys && !ask {
@@ -2162,12 +2044,7 @@ impl AppView {
             .min_w_0()
             .overflow_hidden();
         if self.visual.is_some() {
-            let p = self
-                .fx
-                .visual_in
-                .map_or(1., |s| eased(s, motion::dur::MICRO, Instant::now()));
             row = row
-                .opacity(p)
                 .child(self.key_btn(
                     "range-comment",
                     &k(KeyAction::Comment),
@@ -2335,8 +2212,6 @@ impl AppView {
                 .items_center()
                 .justify_between()
                 .gap(px(12.))
-                .border_t_1()
-                .border_color(rgba(t.colors.hairline))
                 .text_size(crate::components::fs(13.))
                 .child(row)
                 .when(ask, |d| {
@@ -2344,7 +2219,6 @@ impl AppView {
                         div()
                             .relative()
                             .flex_none()
-                            .child(crate::transitions::probe(&self.pill_spot))
                             .id("ask-pill")
                             .cursor_pointer()
                             // A button, not a hint: asking is the app's core
@@ -2394,19 +2268,9 @@ impl AppView {
             (Icon::Check, t.colors.success, TOAST)
         };
         let since = now.saturating_duration_since(*at);
-        // In: 140 ms rise and fade. Out: the last 150 ms fade (T-127).
-        let enter = eased(*at, motion::dur::MICRO, now);
-        let left = up.saturating_sub(since);
-        let exit = if motion::reduced_motion() {
-            1.
-        } else {
-            (left.as_secs_f32() / 0.15).min(1.)
-        };
         (since < up).then(|| {
             let shown = |d: gpui::Div| {
                 d.relative()
-                    .top(px(6. * (1. - enter)))
-                    .opacity(enter * exit)
                     .max_w(px(720.))
                     // It may shrink below its text's width: the text wraps.
                     .min_w_0()
@@ -2497,9 +2361,10 @@ impl AppView {
         let cards = self.card_models(self.nav.step);
         let (c, y) = rows::cursor_offset_at(&cards, self.hunk_cur, self.cursor_stop())?;
         // A collapsed hunk is drawn as its header only: the cursor is the card.
-        let collapsed = self.step_hunks().get(self.hunk_cur).is_some_and(|&k| {
-            self.collapsed(k) && !self.fx.collapse.contains_key(&self.s.hunks[k].id)
-        });
+        let collapsed = self
+            .step_hunks()
+            .get(self.hunk_cur)
+            .is_some_and(|&k| self.collapsed(k));
         Some(self.card_top(c)? + if collapsed { 0. } else { y })
     }
 
