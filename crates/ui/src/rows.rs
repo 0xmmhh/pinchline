@@ -70,6 +70,22 @@ const BODY_SLACK: f32 = 1.04;
 /// One text line of a note card (13 px text).
 pub const NOTE_LINE_H: f32 = 18.;
 
+/// The row above the latest of several comments on one line that shows or
+/// folds the earlier ones (UI review 2026-12-16, option A).
+pub const EARLIER_H: f32 = 30.;
+
+/// The key of the "earlier comments" row of line `line` of
+/// `Session::hunks[k]`: its focus and whether it is open.
+pub fn earlier_key(k: usize, line: usize) -> String {
+    format!("earlier{k}:{line}")
+}
+
+/// The (`Session::hunks` index, line) an [`earlier_key`] names.
+pub fn parse_earlier_key(key: &str) -> Option<(usize, usize)> {
+    let (k, line) = key.strip_prefix("earlier")?.split_once(':')?;
+    Some((k.parse().ok()?, line.parse().ok()?))
+}
+
 /// A comment card: drawn like a note; a resolved thread shows its header
 /// only (`lines` 0).
 pub fn comment_height(lines: u8) -> f32 {
@@ -117,10 +133,10 @@ pub fn note_overflows(text: &str, width: f32) -> bool {
 
 fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
     use crate::markdown::{Block, parse, plain};
-    // The renderer's measure is at most 720 px. Around the text: 10 px
-    // either side of the card, its 2 px bar, 12 + 10 px padding, and the
-    // diff frame's own 20.
-    let room = (width - 64.).clamp(100., 720.);
+    // The renderer's measure is at most 720 px. Around the text: the card's
+    // 16 px padding either side, the diff frame's own 20, and a few px
+    // spare.
+    let room = (width - 56.).clamp(100., 720.);
     // Greedy word wrap, as the text is drawn: a word that does not fit
     // starts a new line, and the end of the line before stays empty (a
     // long identifier left whole lines short, so a note was cut off).
@@ -294,6 +310,19 @@ pub enum Row {
         /// Shown whole ("Show more" pressed).
         expanded: bool,
     },
+    /// Above the latest of several comments on one line: "3 earlier
+    /// comments", or "Show only the latest" once they are shown.
+    Earlier {
+        hunk: usize,
+        body: usize,
+        /// [`earlier_key`] of the line.
+        key: String,
+        /// Comments before the latest one.
+        count: usize,
+        open: bool,
+        /// Too narrow for the key hint.
+        narrow: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -382,6 +411,7 @@ impl Row {
             Row::Comment { lines, card, .. } => {
                 comment_height(*lines) + card.replies.iter().map(Reply::height).sum::<f32>()
             }
+            Row::Earlier { .. } => EARLIER_H,
         }
     }
 }
@@ -532,7 +562,12 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
         while !matches!(row, Row::Composer { .. })
             && matches!(
                 card.rows.get(at),
-                Some(Row::Comment { .. } | Row::Composer { .. } | Row::Note { .. })
+                Some(
+                    Row::Comment { .. }
+                        | Row::Composer { .. }
+                        | Row::Note { .. }
+                        | Row::Earlier { .. }
+                )
             )
         {
             at += 1;
@@ -998,6 +1033,7 @@ mod tests {
                 Row::Composer { .. } => "composer".into(),
                 Row::Comment { card, .. } => card.key.clone(),
                 Row::Note { idx, .. } => format!("note{idx}"),
+                Row::Earlier { key, .. } => key.clone(),
             })
             .collect()
     }

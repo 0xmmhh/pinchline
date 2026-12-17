@@ -153,6 +153,131 @@ pub fn button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let (frame, fg) = button_frame(t, id, kind, leading);
+    frame
+        .flex_none()
+        .child(label.to_string())
+        .when_some(key, |d, k| d.child(button_key(t, kind, k, fg)))
+}
+
+/// A [`button`] for a row that stays on one line as the window narrows
+/// (UI review 2026-12-16): past its first two words, which stay together,
+/// the label gives way to an ellipsis. The tooltip has it whole.
+pub fn fitted_button(
+    cx: &App,
+    t: &Theme,
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    leading: Option<Icon>,
+    label: &str,
+    key: Option<&str>,
+) -> Stateful<Div> {
+    let (head, rest) = match label.match_indices(' ').nth(1) {
+        Some((at, _)) => label.split_at(at),
+        None => (label, ""),
+    };
+    let size = fs(scale::text("md").0);
+    let gap = scale::spacing(1.5);
+    let ellipsis = text_width(cx, "…", size, FontWeight::MEDIUM);
+    // The narrowest it gets: padding, icon, the first two words and an
+    // ellipsis, the key, and the border of a filled one.
+    let min = 2. * scale::CONTROL_PADDING
+        + leading.map_or(0., |_| scale::ICON_SM + gap)
+        + text_width(cx, head, size, FontWeight::MEDIUM)
+        + if rest.is_empty() { 0. } else { ellipsis }
+        + key.map_or(0., |k| gap + keycap_width(cx, k))
+        + 2.;
+    let (frame, fg) = button_frame(t, id, kind, leading);
+    frame
+        .flex_shrink(1.)
+        .min_w(px(min.ceil()))
+        .overflow_hidden()
+        .tooltip(tooltip(t, label, key))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(head.to_string()),
+                )
+                .when(!rest.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .min_w(px(ellipsis))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(rest.to_string()),
+                    )
+                }),
+        )
+        .when_some(key, |d, k| d.child(button_key(t, kind, k, fg)))
+}
+
+/// The key chip of a [`button`].
+fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
+    match kind {
+        ButtonKind::Card => keycap_in(t, key.to_string(), fg),
+        _ => keycap(t, key.to_string()),
+    }
+}
+
+/// A [`keycap`]'s width for `key`.
+fn keycap_width(cx: &App, key: &str) -> f32 {
+    let text = shell::platform::key_text(key);
+    let w = text_width(cx, &text, fs(scale::text("sm").0), FontWeight::MEDIUM);
+    (w + 2. * scale::spacing(1.) + 2.).max(KEYCAP_HEIGHT)
+}
+
+/// The interface font at `weight`, as text is drawn.
+fn ui_font(weight: FontWeight) -> gpui::Font {
+    let family = crate::settings::ui_font().unwrap_or_else(|| ".SystemUIFont".into());
+    gpui::Font {
+        weight,
+        ..gpui::font(family)
+    }
+}
+
+/// How wide `text` is drawn in the interface font.
+pub fn text_width(cx: &App, text: &str, size: gpui::Pixels, weight: FontWeight) -> f32 {
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&ui_font(weight));
+    text.chars()
+        .filter_map(|c| ts.advance(id, size, c).ok())
+        .map(|a| f32::from(a.width))
+        .sum()
+}
+
+/// The line height that puts text of `size` on the baseline of `lead` text
+/// drawn `lead_lh` tall, when both boxes share a top edge. GPUI has no
+/// baseline alignment: aligned at the bottom, smaller text sat lower than a
+/// title beside it (UI review 2026-12-16).
+pub fn baseline_line_height(
+    cx: &App,
+    size: gpui::Pixels,
+    weight: FontWeight,
+    lead: (gpui::Pixels, FontWeight, gpui::Pixels),
+) -> gpui::Pixels {
+    let ts = cx.text_system();
+    let (lead_size, lead_weight, lead_lh) = lead;
+    let base = ts.baseline_offset(ts.resolve_font(&ui_font(lead_weight)), lead_size, lead_lh);
+    let id = ts.resolve_font(&ui_font(weight));
+    // baseline = (lh - ascent - descent) / 2 + ascent, solved for lh.
+    base * 2. - ts.ascent(id, size) + ts.descent(id, size)
+}
+
+/// A button's body without its label: the fill, border, hover, the leading
+/// icon; and the colour of its text.
+fn button_frame(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    leading: Option<Icon>,
+) -> (Stateful<Div>, u32) {
     let c = &t.colors;
     let (bg, hover, fg, border) = match kind {
         ButtonKind::Primary => (
@@ -172,9 +297,8 @@ pub fn button(
             None,
         ),
     };
-    div()
+    let frame = div()
         .id(id)
-        .flex_none()
         .h(px(scale::CONTROL_MD))
         .px(px(scale::CONTROL_PADDING))
         .flex()
@@ -188,12 +312,8 @@ pub fn button(
         .when_some(bg, |d, bg| d.bg(bg))
         .when_some(border, |d, b| d.border_1().border_color(b))
         .hover(move |s| s.bg(hover))
-        .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)))
-        .child(label.to_string())
-        .when_some(key, |d, k| match kind {
-            ButtonKind::Card => d.child(keycap_in(t, k.to_string(), fg)),
-            _ => d.child(keycap(t, k.to_string())),
-        })
+        .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)));
+    (frame, fg)
 }
 
 /// `color` pushed 40% towards the extreme (white or black) that stands out
