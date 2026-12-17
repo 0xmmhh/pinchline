@@ -20,8 +20,6 @@ impl AppView {
         self.center_note = 4;
         self.composer_from = from.filter(|&f| f < self.line_cur);
         self.composer_lines = 0;
-        self.fx.composer_out = None;
-        self.fx.composer_in = Some(Instant::now());
         self.clear_comment = true;
         self.composing = Some(Field::Comment);
         self.focus_field = Some(Some(Field::Comment));
@@ -65,7 +63,6 @@ impl AppView {
         if self.composer_at.is_none() {
             return;
         }
-        self.fx.composer_in = None;
         self.close_composer();
     }
 
@@ -73,7 +70,6 @@ impl AppView {
         // An answer "Ask omp" is still writing goes nowhere now.
         self.suggest_gen += 1;
         self.suggest_busy = false;
-        self.fx.composer_out = None;
         self.suggesting = false;
         self.suggest_rows = 0;
         self.composer_at = None;

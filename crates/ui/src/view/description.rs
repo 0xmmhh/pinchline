@@ -67,7 +67,6 @@ impl AppView {
             error: None,
             write: false,
             text: String::new(),
-            born: Vec::new(),
         });
         self.fill_desc = Some(String::new());
         self.desc_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -126,7 +125,7 @@ impl AppView {
                     // page follows it down unless you scrolled up (T-115).
                     if now.len() != shown || result.is_some() {
                         shown = now.len();
-                        draft.show(agent::describe::clean(&now), Instant::now());
+                        draft.text = agent::describe::clean(&now);
                         if matches!(view.nav.screen, Screen::Description { .. })
                             && matches!(&view.open, Some(Target::Pr(open)) if *open == pr)
                         {
@@ -137,7 +136,6 @@ impl AppView {
                             }
                         }
                     }
-                    // Also keeps the "writing…" shimmer moving.
                     cx.notify();
                     let Some(result) = result else {
                         return false;
@@ -179,8 +177,7 @@ impl AppView {
             .unwrap_or_default();
         if let Some(d) = self.desc_draft.as_mut() {
             d.write = false;
-            d.born.clear();
-            d.show(text, Instant::now());
+            d.text = text;
         }
         self.composing = None;
         self.focus_field = Some(None);
@@ -286,8 +283,7 @@ impl AppView {
                             .text_size(crate::components::fs(30.))
                             .line_height(crate::components::fs(38.))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child(s.branch.clone())
-                            .child(crate::transitions::probe(&self.desc_title_spot)),
+                            .child(s.branch.clone()),
                     )
                     .child(div().text_color(rgb(t.colors.muted)).child(format!(
                         "{}, {}",
@@ -300,8 +296,7 @@ impl AppView {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(16. - self.bar_in(Instant::now()).1))
-                    .opacity(self.bar_in(Instant::now()).0)
+                    .bottom(px(16.))
                     .left_0()
                     .w_full()
                     // Measured: the card above keeps clear of it (T-217).
@@ -522,7 +517,6 @@ impl AppView {
         let t = &self.theme;
         let draft = self.desc_draft.as_ref().filter(|d| d.pr == *pr)?;
         let agent = agent_name();
-        let now = Instant::now();
         let status = if draft.writing {
             self.ai_activity(format!("{agent} is writing…"))
         } else if draft.saving {
@@ -582,15 +576,10 @@ impl AppView {
                         .w(gpui::relative(w))
                         .rounded(px(crate::settings::rr(6.)))
                         .bg(rgba(t.colors.glass_hover))
-                        .opacity(0.4 + 0.6 * shimmer(now))
                 }),
             )
         } else {
-            let born = &draft.born;
-            self.render_markdown_with(&markdown::parse(&draft.text), t.colors.muted, |i| {
-                born.get(i)
-                    .map_or(1., |b| eased(*b, motion::dur::CONTENT, now))
-            })
+            self.render_markdown(&markdown::parse(&draft.text))
         };
         Some(
             div()
@@ -917,8 +906,7 @@ impl AppView {
                                     .text_size(crate::components::fs(26.))
                                     .line_height(crate::components::fs(33.))
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .child(title)
-                                    .child(crate::transitions::probe(&self.desc_title_spot)),
+                                    .child(title),
                             )
                             // State, author, when it was opened, branches, size.
                             .child(
@@ -1018,8 +1006,7 @@ impl AppView {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(16. - self.bar_in(Instant::now()).1))
-                    .opacity(self.bar_in(Instant::now()).0)
+                    .bottom(px(16.))
                     .left_0()
                     .w_full()
                     // Measured: the card above keeps clear of it (T-217).
@@ -1138,41 +1125,6 @@ impl AppView {
                         }
                     }),
             )
-    }
-
-    /// Markdown blocks in the description's style.
-    /// M3: the PR title on its way from the description into the sidebar.
-    pub(super) fn render_hero(&self, now: Instant) -> Option<gpui::Div> {
-        use crate::transitions as tr;
-        let h = self.fx.hero.as_ref()?;
-        let to = self.side_title_spot.get().map(|b| gpui::Bounds {
-            // The sidebar title's text sits inside 6 px of padding.
-            origin: gpui::point(b.origin.x + px(6.), b.origin.y),
-            size: gpui::size(b.size.width - px(12.), b.size.height),
-        });
-        let p = h
-            .start
-            .map_or(0., |s| eased_after(s, Duration::ZERO, tr::HERO, now));
-        let b = to.map_or(h.from, |to| tr::lerp_bounds(h.from, to, p));
-        let root = self
-            .root_spot
-            .get()
-            .map_or(gpui::point(px(0.), px(0.)), |r| r.origin);
-        Some(
-            div()
-                .absolute()
-                .left(b.origin.x - root.x)
-                .top(b.origin.y - root.y)
-                .w(b.size.width)
-                // A long title is clipped to the box it flies into (T-124).
-                .h(b.size.height)
-                .overflow_hidden()
-                .text_size(px(tr::lerp(tr::FROM_TEXT.0, tr::TO_TEXT.0, p)))
-                .line_height(px(tr::lerp(tr::FROM_TEXT.1, tr::TO_TEXT.1, p)))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(self.theme.colors.ink))
-                .child(h.text.clone()),
-        )
     }
 
     fn render_checks_card(&self, pr: &PrRef) -> Option<gpui::Div> {

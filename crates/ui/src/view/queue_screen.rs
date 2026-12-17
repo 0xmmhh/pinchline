@@ -307,7 +307,7 @@ impl AppView {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(crate::components::fs(30.))
+                            .text_size(crate::components::fs(24.))
                             .line_height(crate::components::fs(36.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Review queue"),
@@ -470,7 +470,7 @@ impl AppView {
                         gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
                         self.queue.is_selected(&row),
                         // The author's GitHub picture.
-                        self.user_avatar(&it.author, if split { 24. } else { 30. }),
+                        self.user_avatar(&it.author, 30.),
                         queue::plain_title(&it.title),
                         if split {
                             (it.pr.repo.clone(), format!(" #{}", it.pr.number))
@@ -513,7 +513,7 @@ impl AppView {
         let filter_box = (filtering || split).then(|| {
             div()
                 .id("queue-filter-box")
-                .h(px(if split { 36. } else { 40. }))
+                .h(px(40.))
                 .px(px(12.))
                 .flex()
                 .items_center()
@@ -667,7 +667,7 @@ impl AppView {
                 .relative()
                 .flex()
                 .flex_col()
-                .pt(px(42.))
+                .pt(px(self.workspace_top_inset() + 6.))
                 .px(px(16.))
                 .gap(px(12.))
                 .child(
@@ -686,6 +686,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .flex_none()
+                                        .font_family("OpenMono")
                                         .text_size(title.0)
                                         .line_height(title_lh)
                                         .font_weight(title.1)
@@ -747,9 +748,9 @@ impl AppView {
                                 .rounded(px(card_radius()))
                                 .bg(rgba(t.colors.glass_surface))
                                 .border_1()
-                                .border_color(rgba(t.colors.hairline_strong))
+                                .border_color(rgba(t.colors.hairline))
                                 .overflow_hidden()
-                                .child(div().flex_none().p(px(8.)).children(filter_box))
+                                .child(div().flex_none().p(px(12.)).children(filter_box))
                                 .children(placeholder)
                                 .child(
                                     div()
@@ -758,8 +759,8 @@ impl AppView {
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()
-                                        .px(px(6.))
-                                        .pb(px(8.))
+                                        .px(px(12.))
+                                        .pb(px(12.))
                                         .when(has_rows, |d| d.child(rows_box)),
                                 ),
                         )
@@ -775,7 +776,7 @@ impl AppView {
             .items_center()
             // Same top margin as the description sheet, so the column
             // clears the window buttons and floats evenly (T-146).
-            .pt(px(42.))
+            .pt(px(self.workspace_top_inset() + 6.))
             .child(
                 div()
                     .id("queue-scroll")
@@ -808,7 +809,7 @@ impl AppView {
                                 .rounded(px(card_radius()))
                                 .bg(rgba(t.colors.glass_surface))
                                 .border_1()
-                                .border_color(rgba(t.colors.hairline_strong))
+                                .border_color(rgba(t.colors.hairline))
                                 .child(rows_box),
                         )
                     }),
@@ -820,7 +821,6 @@ impl AppView {
     /// 2026-12-15, B). Never wider than the window: in a narrow one the
     /// hints wrap onto a second line instead of running off the edge.
     fn queue_key_bar(&self, split: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let t = &self.theme;
         div()
             .flex_none()
             .w_full()
@@ -829,7 +829,9 @@ impl AppView {
             .pb(px(10.))
             .flex()
             .child(
-                components::glass_bar(t)
+                div()
+                    .flex()
+                    .items_center()
                     .flex_wrap()
                     .gap_y(px(6.))
                     .gap(px(16.))
@@ -923,18 +925,11 @@ impl AppView {
         let t = &self.theme;
         let whole = format!("{title}\n{}{}", meta.0, meta.1);
         let id: gpui::ElementId = id.into();
-        let key = format!("{id:?}");
-        let fill = match &self.fx.row_hover {
-            Some((k, start)) if *k == key && !selected => {
-                let p = eased(*start, motion::dur::MICRO, Instant::now());
-                let c = t.colors.glass_subtle;
-                (c & !0xff) | (((c & 0xff) as f32 * p) as u32)
-            }
-            _ => 0,
-        };
         div().child(
             components::list_row_with(t, id, false, false)
-                .bg(rgba(fill))
+                .when(!selected, |d| {
+                    d.hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
@@ -945,26 +940,18 @@ impl AppView {
                         }
                     }
                 }))
-                .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
-                    if *hov {
-                        this.fx.row_hover = Some((key.clone(), Instant::now()));
-                    } else if this.fx.row_hover.as_ref().is_some_and(|(k, _)| *k == key) {
-                        this.fx.row_hover = None;
-                    }
-                    cx.notify();
-                }))
                 .when(can_be_cut(&whole), |d| {
                     d.tooltip(components::tooltip(t, &whole, None))
                 })
-                .rounded(px(crate::settings::rr(if compact { 8. } else { 12. })))
+                .rounded(px(crate::settings::rr(if compact { 10. } else { 12. })))
                 .px(px(if compact { 10. } else { 12. }))
-                .py(px(if compact { 7. } else { 10. }))
+                .py(px(if compact { 12. } else { 10. }))
                 .gap(px(if compact { 10. } else { 14. }))
                 .border_1()
                 .border_color(rgba(0))
                 .when(selected, |d| {
                     d.bg(rgba(t.colors.glass_hover))
-                        .border_color(rgba(t.colors.hairline_strong))
+                        .border_color(rgba(t.colors.hairline))
                 })
                 .child(avatar)
                 .child(
@@ -978,7 +965,8 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(crate::components::fs(if compact { 14. } else { 16. }))
+                                .text_size(components::fs(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1005,7 +993,8 @@ impl AppView {
                         .child(
                             div()
                                 .flex()
-                                .text_size(crate::components::fs(if compact { 12. } else { 14. }))
+                                .font_family("OpenMono")
+                                .text_size(components::fs(12.))
                                 .text_color(rgb(t.colors.muted))
                                 .whitespace_nowrap()
                                 .child(

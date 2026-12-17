@@ -21,7 +21,7 @@ impl AppView {
     /// Time spent on the review open now.
     pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let ev = self.pc_keys(ev);
-        motion::for_key(|| self.on_key_inner(&ev, cx));
+        self.on_key_inner(&ev, cx);
     }
 
     /// Off a Mac, a Ctrl key that stands for ⌘ arrives as ⌘ (T-176,
@@ -359,7 +359,6 @@ impl AppView {
                     self.composing = None;
                     self.focus_field = Some(None);
                     self.ask_open = false;
-                    self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
@@ -368,7 +367,6 @@ impl AppView {
                     self.composing = None;
                     self.focus_field = Some(None);
                     self.ask_open = false;
-                    self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
                 }
@@ -391,13 +389,11 @@ impl AppView {
                 tab: Tab::Changes, ..
             } if self.note_key(action, cx) => {}
             Screen::Workspace { .. } => {
-                let (before, step) = (self.hunk_cur, self.nav.step);
                 // `⌘I` opens and closes the Ask panel, like `d` the sidebar.
                 if action == KeyAction::AskAgent && self.ask_open {
                     self.ask_open = false;
                     self.composing = None;
                     self.focus_field = Some(None);
-                    self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
                 } else if matches!(
@@ -414,9 +410,6 @@ impl AppView {
                     self.open_suggestion(None, cx);
                 } else {
                     self.workspace_key(action);
-                }
-                if self.hunk_cur != before && self.nav.step == step {
-                    self.fx.focus = Some((before, Instant::now()));
                 }
             }
         }
@@ -607,7 +600,6 @@ impl AppView {
                 self.composing = None;
                 self.focus_field = Some(None);
                 self.ask_open = false;
-                self.fx.ask_dock = Some((false, Instant::now()));
             }
             "escape" => {
                 self.composing = None;
@@ -1002,10 +994,7 @@ impl AppView {
             KeyAction::VisualLine => {
                 self.visual = match self.visual {
                     Some(_) => None,
-                    None => {
-                        self.fx.visual_in = Some(Instant::now());
-                        Some((self.hunk_cur, self.line_cur))
-                    }
+                    None => Some((self.hunk_cur, self.line_cur)),
                 };
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
@@ -1193,14 +1182,8 @@ impl AppView {
             KeyAction::Comment => self.open_composer(),
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
-                    let step = self.nav.step;
-                    let before = self.step_fraction(step);
                     self.s.set_approved(&id, false);
-                    if self.approved.remove(&id) {
-                        let now = Instant::now();
-                        self.fx.collapse.insert(id, (false, now));
-                        self.fx.bar_from.insert(step, (before, now));
-                    }
+                    self.approved.remove(&id);
                 }
             }
             // Handled in `dispatch` (it needs the context for the "no agent" toast).
@@ -1208,7 +1191,6 @@ impl AppView {
             // esc closes the Ask panel first.
             KeyAction::Cancel if self.ask_open => {
                 self.ask_open = false;
-                self.fx.ask_dock = Some((false, Instant::now()));
             }
             KeyAction::Cancel | KeyAction::BackToQueue => {
                 if matches!(

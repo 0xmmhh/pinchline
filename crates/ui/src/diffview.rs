@@ -154,16 +154,8 @@ pub struct HunkState<'a> {
     pub category: Option<&'a str>,
     /// Shown as its one-line header (approved or categorised, not unfolded).
     pub collapsed: bool,
-    /// M4: how far the focus border has faded in (0..=1).
+    /// Selected change.
     pub focus_mix: f32,
-    /// M5: the newest `above_new` / `below_new` revealed lines fade in to
-    /// their dimmed opacity with progress `reveal_p`.
-    pub above_new: usize,
-    pub below_new: usize,
-    pub reveal_p: f32,
-    /// M6: body height factor while collapsing into / out of "Looks good"
-    /// (1 = full card, 0 = header only). `None` = at rest.
-    pub body: Option<f32>,
     /// Changed since your last review (T-117).
     pub new_since: bool,
 }
@@ -220,8 +212,6 @@ pub struct Ctx<'a> {
     pub hidden: HashMap<(usize, usize), Vec<Hidden>>,
     /// A click on a row's key (approve, comment, show more lines, …).
     pub on_row: Option<RowHandler>,
-    /// M10: how far the composer has opened (0…1); lines below move down.
-    pub composer_open: f32,
     /// The unified view's sideways scroll, px (T-124).
     pub hscroll: f32,
     /// Characters a unified row shows; a longer line fades at the right
@@ -595,8 +585,6 @@ fn line_cell(
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     let opacity = match reveal {
-        Some(Reveal::Above(rank)) if *rank < st.above_new => DIM * st.reveal_p,
-        Some(Reveal::Below(rank)) if *rank < st.below_new => DIM * st.reveal_p,
         Some(_) => DIM,
         None => 1.,
     };
@@ -943,8 +931,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
             )
     });
     div()
-        .h(px(full * cx.composer_open))
-        .opacity(cx.composer_open)
+        .h(px(full))
         .overflow_hidden()
         .flex_none()
         .px(px(14.))
@@ -1662,8 +1649,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
 pub fn card_height(card: &CardModel, hunks: &[HunkState]) -> f32 {
     let only = (card.hunks.len() == 1).then(|| &hunks[card.hunks[0]]);
     let body = match only {
-        Some(s) if s.collapsed && s.body.is_none() => 0.,
-        Some(HunkState { body: Some(f), .. }) => card.body_height() * f,
+        Some(s) if s.collapsed => 0.,
         _ => card.body_height(),
     };
     card.header_h() + body
@@ -1683,7 +1669,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
             )
         });
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
-    let folded = only.is_some_and(|s| s.collapsed && s.body.is_none());
+    let folded = only.is_some_and(|s| s.collapsed);
     if folded {
         return shell;
     }
@@ -1755,14 +1741,5 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
             })
         })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
-    match only.and_then(|s| s.body) {
-        Some(f) => shell.child(
-            div()
-                .h(px(card.body_height() * f))
-                .overflow_hidden()
-                .opacity(f)
-                .child(body),
-        ),
-        None => shell.child(body),
-    }
+    shell.child(body)
 }

@@ -171,9 +171,7 @@ impl AppView {
         let blocks = markdown::parse(text);
         let ink = self.theme.colors.ink;
         if full {
-            return self
-                .render_markdown_with(&blocks, ink, |_| 1.)
-                .into_any_element();
+            return self.render_markdown_with(&blocks, ink).into_any_element();
         }
         let plain = |s: String| Run {
             text: s,
@@ -229,7 +227,7 @@ impl AppView {
                 }
             }
         }
-        self.render_markdown_with(&[Block::Paragraph(runs)], ink, |_| 1.)
+        self.render_markdown_with(&[Block::Paragraph(runs)], ink)
             .into_any_element()
     }
 
@@ -300,16 +298,13 @@ impl AppView {
     }
 
     pub(super) fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
-        self.render_markdown_with(blocks, self.theme.colors.muted, |_| 1.)
+        self.render_markdown_with(blocks, self.theme.colors.muted)
     }
 
-    /// Markdown whose block `i` shows at `alpha(i)` (fading in from a
-    /// little below).
     pub(super) fn render_markdown_with(
         &self,
         blocks: &[markdown::Block],
         prose_color: u32,
-        alpha: impl Fn(usize) -> f32,
     ) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
@@ -495,8 +490,7 @@ impl AppView {
         // Consecutive list items form one tight list.
         let mut groups: Vec<gpui::Div> = Vec::new();
         let mut list: Option<gpui::Div> = None;
-        for (i, b) in blocks.iter().enumerate() {
-            let a = alpha(i);
+        for b in blocks {
             // Prose keeps a readable measure (~80 characters, T-122); code
             // and a suggested change take the whole width, like the card
             // they sit in (UI review 2026-12-15, P).
@@ -505,11 +499,6 @@ impl AppView {
                 Block::Suggestion { .. } | Block::Code(_) | Block::Table { .. }
             );
             let el = block(b).when(!wide, |d| d.max_w(px(720.)));
-            let el = if a < 1. {
-                el.relative().top(px(6. * (1. - a))).opacity(a)
-            } else {
-                el
-            };
             if matches!(b, Block::Item { .. }) {
                 let l = list
                     .take()

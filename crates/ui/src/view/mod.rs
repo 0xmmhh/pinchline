@@ -79,7 +79,7 @@ impl History {
     }
 }
 
-/// Corner radius of cards: round for glass, nearly square for Solid.
+/// Shared panel radius across themes.
 fn card_radius() -> f32 {
     crate::settings::rr(14.)
 }
@@ -163,21 +163,8 @@ fn keep_in_view(scroll: &ScrollHandle, row: gpui::Bounds<gpui::Pixels>) {
     scroll.set_offset(offset);
 }
 
-/// M9: the "Thinking…" pulse, 0.45…1 over a 1.2 s loop.
-fn shimmer(now: Instant) -> f32 {
-    if motion::reduced_motion() {
-        return 1.;
-    }
-    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let t = now
-        .saturating_duration_since(*EPOCH.get_or_init(Instant::now))
-        .as_secs_f32();
-    let wave = (t / 1.2 * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-    0.45 + 0.55 * wave
-}
-
-/// Width of the collapsed sidebar (clears the traffic lights).
-const RAIL_W: f32 = 84.;
+/// Width of the collapsed sidebar below the title bar.
+const RAIL_W: f32 = 60.;
 
 /// Width of the docked Ask panel, its padding included.
 const ASK_W: f32 = 440.;
@@ -187,8 +174,8 @@ const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
 /// The sidebar's width range: it narrows with the window (a quarter of
 /// it) between these, and below `NARROW_W` gives way to the rail (T-120).
-const SIDEBAR_MIN_W: f32 = 280.;
-const SIDEBAR_MAX_W: f32 = 460.;
+const SIDEBAR_MIN_W: f32 = 240.;
+const SIDEBAR_MAX_W: f32 = 320.;
 /// Below this window width the sidebar gives way to the rail (T-115).
 const NARROW_W: f32 = 860.;
 /// A pause longer than this does not count as time spent reviewing.
@@ -257,27 +244,11 @@ pub struct AppView {
     /// Changes not yet reviewed that `space` folded to their header row.
     folded: HashSet<HunkId>,
     scroll: ScrollHandle,
-    /// Eased scrolling of the diff column (MOTION.md M4).
-    smooth: motion::SmoothScroll,
     /// Bring the cursor line into the comfort band on the next frame.
     follow: bool,
-    /// In-flight transitions (MOTION.md M4–M7).
-    fx: Fx,
-    /// Where the hero title takes off and lands, and the root's origin
-    /// (T-103).
-    desc_title_spot: crate::transitions::Spot,
-    side_title_spot: crate::transitions::Spot,
-    root_spot: crate::transitions::Spot,
-    /// The tab shown last frame (M12 notices switches here) and where each
-    /// sidebar tab and their strip were laid out.
-    last_tab: Option<Tab>,
-    /// Whether the full sidebar showed last frame (T-124).
-    last_side: Option<bool>,
     /// The sidebar open over the diff, from the rail, when the window has no
     /// room for it beside the diff (T-134).
     side_overlay: bool,
-    /// Whether an overlay (settings, setup, keys) showed last frame (T-127).
-    last_overlay: bool,
     /// `⇧N`: the agent notes are hidden from the diff for now. Not saved;
     /// Settings → AI notes turns them off for good.
     notes_hidden: bool,
@@ -291,8 +262,6 @@ pub struct AppView {
     confirm_delete: Option<u64>,
     /// Frames left to keep a jumped-to note in the middle of the diff.
     center_note: u8,
-    /// The workspace and the Ask pill, for the M8 morph (T-104).
-    ws_spot: crate::transitions::Spot,
     /// The description's floating start bar, measured (T-217).
     desc_bar_spot: crate::transitions::Spot,
     /// The folder tabs' box, measured: the Ask panel starts below it.
@@ -300,7 +269,6 @@ pub struct AppView {
     /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
     /// `None` until then: shown when the window is wide enough.
     key_bar: Option<bool>,
-    pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
     /// Whether the queue is fetched from GitHub (off for `--demo`).
@@ -680,20 +648,6 @@ struct DescDraft {
     write: bool,
     /// The text the preview shows: the stream, then the last edit.
     text: String,
-    /// When each preview block appeared, for its fade-in (T-115).
-    born: Vec<Instant>,
-}
-
-impl DescDraft {
-    /// Show `text`; blocks that are new fade in from now.
-    fn show(&mut self, text: String, now: Instant) {
-        let n = markdown::parse(&text).len();
-        self.born.truncate(n);
-        while self.born.len() < n {
-            self.born.push(now);
-        }
-        self.text = text;
-    }
 }
 
 // Tab and shift-tab: gpui-component's Root binds them to focus cycling, so
@@ -796,197 +750,6 @@ fn prepare_pr(detail: &PrDetail) -> Result<(std::path::PathBuf, Vec<Hunk>), Stri
     Ok((worktree, diff::parse_unified_diff(&patch)))
 }
 
-/// Start times of the transitions that are playing.
-#[derive(Default)]
-struct Fx {
-    /// The queue row under the pointer and when it got there: its hover fill
-    /// fades in (T-137).
-    row_hover: Option<(String, Instant)>,
-    /// M4: focus left step-local hunk `.0` at `.1`.
-    focus: Option<(usize, Instant)>,
-    /// M5: newly revealed lines above/below a hunk fading in.
-    reveal: HashMap<HunkId, (usize, usize, Instant)>,
-    /// M6: a hunk collapsing into (`true`) or out of (`false`) "Looks good".
-    collapse: HashMap<HunkId, (bool, Instant)>,
-    /// M7: the step's cards entering.
-    step_enter: Option<Instant>,
-    /// M7: the previous step's cards fading out.
-    step_exit: Option<(usize, Instant)>,
-    /// M6: the step that just became complete ("all good" slides in).
-    all_good: Option<(usize, Instant)>,
-    /// M6: a sidebar step bar animating from this fraction.
-    bar_from: HashMap<usize, (f32, Instant)>,
-    /// M7: the sidebar highlight leaving this step.
-    step_change: Option<(usize, Instant)>,
-    /// M10: the comment composer opening.
-    composer_in: Option<Instant>,
-    /// M10 backwards: the composer folding away after esc / Cancel (T-114).
-    composer_out: Option<Instant>,
-    /// M11: the VISUAL LINE pill appearing.
-    visual_in: Option<Instant>,
-    /// M12: the workspace tab content entering.
-    tab_change: Option<Instant>,
-    /// The sidebar folding into the rail or opening again (T-124).
-    side_slide: Option<Instant>,
-    /// Settings, setup or the key sheet opening (T-127).
-    overlay_in: Option<Instant>,
-    verdict_in: Option<Instant>,
-    /// M9: when each tool line of the Ask log first appeared.
-    tool_in: RefCell<HashMap<String, Instant>>,
-    /// M8: the Ask pill morphing into the docked panel (`true`) or back.
-    ask_dock: Option<(bool, Instant)>,
-    /// M2: queue → description (the queue fades, the sheet drops in).
-    sheet: Option<Instant>,
-    /// M3: description → workspace (the sidebar builds in) and the title
-    /// flying into the sidebar.
-    ws_enter: Option<Instant>,
-    hero: Option<crate::transitions::Hero>,
-}
-
-/// Eased progress of a transition that started at `start`.
-fn eased(start: Instant, dur: Duration, now: Instant) -> f32 {
-    if motion::reduced_motion() {
-        return 1.;
-    }
-    motion::ease_out_quint(now.saturating_duration_since(start).as_secs_f32() / dur.as_secs_f32())
-}
-
-/// Eased progress of a screen transition piece (T-103): it starts `delay`
-/// after `start` and takes `dur`.
-fn eased_after(start: Instant, delay: Duration, dur: Duration, now: Instant) -> f32 {
-    if motion::reduced_motion() {
-        return 1.;
-    }
-    motion::ease_out_quint(crate::transitions::progress(start, delay, dur, now))
-}
-
-/// M6: the sidebar step bar fills; "all good" then "Next step" slide in.
-const BAR_FILL: Duration = Duration::from_millis(300);
-const NEXT_STEP_DELAY: Duration = Duration::from_millis(80);
-/// M12: the Verdict donut and bars grow on first show.
-const DONUT_IN: Duration = Duration::from_millis(300);
-const ALL_GOOD_IN: Duration = Duration::from_millis(250);
-
-/// M6 and M7 timings measured from the videos.
-const COLLAPSE: Duration = Duration::from_millis(300);
-// T-137: a step change should not make the reviewer wait (was 90 + 380 ms).
-const STEP_ENTER_DELAY: Duration = Duration::from_millis(40);
-const STEP_ENTER: Duration = motion::dur::CONTENT;
-
-/// The sidebar opens over the layout time and folds away quicker (T-137).
-fn side_slide_dur(opening: bool) -> Duration {
-    if opening {
-        motion::dur::LAYOUT
-    } else {
-        motion::dur::CONTENT
-    }
-}
-
-impl Fx {
-    /// Whether anything is still moving at `now` (prunes finished entries).
-    fn active(&mut self, now: Instant) -> bool {
-        let live = |start: Instant, d: Duration| now.saturating_duration_since(start) < d;
-        self.reveal.retain(|_, v| live(v.2, motion::dur::CONTENT));
-        self.collapse.retain(|_, v| live(v.1, COLLAPSE));
-        if self.focus.is_some_and(|f| !live(f.1, motion::dur::MICRO)) {
-            self.focus = None;
-        }
-        if self
-            .step_enter
-            .is_some_and(|s| !live(s, STEP_ENTER_DELAY + STEP_ENTER))
-        {
-            self.step_enter = None;
-        }
-        if self
-            .step_exit
-            .is_some_and(|(_, s)| !live(s, STEP_ENTER_DELAY))
-        {
-            self.step_exit = None;
-        }
-        let done = |f: &mut Option<Instant>, d: Duration| {
-            if f.is_some_and(|s| !live(s, d)) {
-                *f = None;
-            }
-        };
-        done(&mut self.composer_in, motion::dur::CONTENT);
-        done(&mut self.visual_in, motion::dur::MICRO);
-        done(&mut self.verdict_in, DONUT_IN);
-        done(&mut self.side_slide, motion::dur::LAYOUT);
-        done(&mut self.overlay_in, motion::dur::CONTENT);
-        if self
-            .tab_change
-            .is_some_and(|s| !live(s, motion::dur::CONTENT))
-        {
-            self.tab_change = None;
-        }
-        let tools_moving = self
-            .tool_in
-            .borrow()
-            .values()
-            .any(|&s| live(s, motion::dur::MICRO));
-        if self
-            .ask_dock
-            .is_some_and(|(_, s)| !live(s, motion::dur::LAYOUT))
-        {
-            self.ask_dock = None;
-        }
-        self.bar_from.retain(|_, v| live(v.1, BAR_FILL));
-        if self.all_good.is_some_and(|(_, s)| !live(s, ALL_GOOD_IN)) {
-            self.all_good = None;
-        }
-        if self
-            .step_change
-            .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
-        {
-            self.step_change = None;
-        }
-        {
-            use crate::transitions as tr;
-            if self
-                .sheet
-                .is_some_and(|s| !live(s, tr::BAR_DELAY + motion::dur::CONTENT + tr::SHEET_IN))
-            {
-                self.sheet = None;
-            }
-            let stagger_end = tr::STAGGER * 8 + tr::BLOCK_IN;
-            if self.ws_enter.is_some_and(|s| !live(s, stagger_end)) {
-                self.ws_enter = None;
-            }
-            if self
-                .hero
-                .as_ref()
-                .is_some_and(|h| h.start.is_some_and(|s| !live(s, tr::HERO)))
-            {
-                self.hero = None;
-            }
-        }
-        self.focus.is_some()
-            || self
-                .row_hover
-                .as_ref()
-                .is_some_and(|(_, s)| live(*s, motion::dur::MICRO))
-            || tools_moving
-            || self.composer_in.is_some()
-            || self.composer_out.is_some()
-            || self.visual_in.is_some()
-            || self.verdict_in.is_some()
-            || self.tab_change.is_some()
-            || self.side_slide.is_some()
-            || self.overlay_in.is_some()
-            || self.ask_dock.is_some()
-            || !self.bar_from.is_empty()
-            || self.all_good.is_some()
-            || self.step_change.is_some()
-            || self.sheet.is_some()
-            || self.ws_enter.is_some()
-            || self.hero.is_some()
-            || self.step_enter.is_some()
-            || self.step_exit.is_some()
-            || !self.reveal.is_empty()
-            || !self.collapse.is_empty()
-    }
-}
-
 impl AppView {
     pub fn new(s: Session, opts: Options, cx: &mut Context<Self>) -> Self {
         let status = if opts.github {
@@ -1029,20 +792,11 @@ impl AppView {
             unfolded: HashSet::new(),
             folded: HashSet::new(),
             scroll: ScrollHandle::new(),
-            smooth: motion::SmoothScroll::default(),
             follow: false,
-            fx: Fx::default(),
-            desc_title_spot: Default::default(),
-            side_title_spot: Default::default(),
-            root_spot: Default::default(),
-            ws_spot: Default::default(),
             desc_bar_spot: Default::default(),
             tabs_spot: Default::default(),
             key_bar: None,
-            last_tab: None,
-            last_side: None,
             side_overlay: false,
-            last_overlay: false,
             notes_hidden: false,
             expanded_notes: HashSet::new(),
             annotation: None,
@@ -1050,7 +804,6 @@ impl AppView {
             expanded_comments: HashSet::new(),
             confirm_delete: None,
             center_note: 0,
-            pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
             open: None,

@@ -9,7 +9,7 @@ impl AppView {
         icon: Icon,
         on: bool,
         d: isize,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
         chrome::no_drag(
@@ -50,7 +50,7 @@ impl AppView {
 
     /// Room for the full sidebar beside the diff (and the Ask panel).
     pub(super) fn sidebar_room(&self) -> bool {
-        let ask = self.ask_open || self.fx.ask_dock.is_some() || self.summary_open;
+        let ask = self.ask_open || self.summary_open;
         !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
     }
 
@@ -92,7 +92,7 @@ impl AppView {
 
     /// The sidebar's width for this window (T-120).
     pub(super) fn sidebar_w(&self) -> f32 {
-        (self.win_w * 0.27).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+        (self.win_w * 0.22).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
     }
 
     /// `login`'s GitHub picture, or the letter avatar until it is downloaded.
@@ -103,33 +103,6 @@ impl AppView {
                 .size(px(size))
                 .child(gpui::img(path).size(px(size)).rounded_full()),
             None => components::avatar(&self.theme, login, size, queue::repo_color(login)),
-        }
-    }
-
-    /// `login` as a rounded square: the GitHub picture, or two letters on a
-    /// neutral tile until it is downloaded.
-    pub(super) fn user_tile(&self, login: &str, size: f32) -> gpui::Div {
-        let t = &self.theme;
-        let radius = crate::settings::rr(10.);
-        match self.avatars.path(login) {
-            Some(path) => div()
-                .flex_none()
-                .size(px(size))
-                .child(gpui::img(path).size(px(size)).rounded(px(radius))),
-            None => div()
-                .flex_none()
-                .size(px(size))
-                .rounded(px(radius))
-                .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
-                .bg(rgba(t.colors.glass_hover))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px((size * 0.38).round()))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(t.colors.muted))
-                .child(login.chars().take(2).collect::<String>().to_uppercase()),
         }
     }
 
@@ -164,7 +137,6 @@ impl AppView {
     /// tabs, step count, the step list and the "From" footer.
     pub(super) fn render_sidebar(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let now = Instant::now();
         let prog = self.progress();
         let steps = self
             .s
@@ -177,29 +149,10 @@ impl AppView {
                 let complete = done == total && total > 0;
                 let (files_done, files) = self.step_files_done(i);
                 let marks = self.step_marks(i);
-                // M7: the highlight cross-fades from the old step to the new one.
-                let hl = match self.fx.step_change {
-                    Some((prev, start)) => {
-                        let p = eased(start, motion::dur::CONTENT, now);
-                        if cur {
-                            p
-                        } else if i == prev {
-                            1. - p
-                        } else {
-                            0.
-                        }
-                    }
-                    None => f32::from(u8::from(cur)),
-                };
+                let hl = f32::from(u8::from(cur));
                 let fade =
                     |c: u32, a: f32| (c & 0xffff_ff00) | ((c & 0xff) as f32 * a).round() as u32;
-                // M6: the bar fills from where it was.
-                let frac = match self.fx.bar_from.get(&i) {
-                    Some(&(from, start)) => {
-                        motion::lerp(from, self.step_fraction(i), eased(start, BAR_FILL, now))
-                    }
-                    None => self.step_fraction(i),
-                };
+                let frac = self.step_fraction(i);
                 div()
                     .id(("step", i))
                     .cursor_pointer()
@@ -214,11 +167,13 @@ impl AppView {
                     .pb(px(8.))
                     .rounded(px(crate::settings::rr(10.)))
                     .border_1()
-                    .bg(rgba(fade(t.colors.glass_subtle, hl)))
-                    .border_color(rgba(fade(t.colors.hairline_strong, hl)))
+                    .bg(rgba(fade(
+                        components::with_alpha(t.colors.accent, 0x30),
+                        hl,
+                    )))
+                    .border_color(rgba(fade(t.colors.hairline, hl)))
                     .child(
                         div()
-                            .mt(px(6.))
                             .size(px(22.))
                             .flex_none()
                             // Slightly rounded like the app's buttons, not a
@@ -256,16 +211,17 @@ impl AppView {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(6.))
                             .child(
                                 div().flex().items_center().gap(px(8.)).child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .overflow_hidden()
-                                        .whitespace_nowrap()
+                                        .line_clamp(2)
                                         .text_ellipsis()
-                                        .text_size(crate::components::fs(16.))
+                                        .text_size(components::fs(14.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
                                         .child(step_title(&st.title)),
                                 ),
                             )
@@ -332,23 +288,28 @@ impl AppView {
             .flex()
             .flex_col()
             .bg(rgba(t.colors.panel))
-            .border_r_1()
-            .border_color(rgba(t.colors.hairline))
-            // The row beside the traffic lights: sidebar toggle (⌘B), then
-            // back and forward through the screens visited.
-            .child({
-                let can_back = self.history.target(-1, &self.open).is_some();
-                let can_fwd = self.history.target(1, &self.open).is_some();
+            .child(
                 div()
-                    .h(px(chrome::TITLEBAR_HEIGHT + 6.))
-                    // Room for the traffic lights, which only a Mac has.
-                    .pl(px(if cfg!(target_os = "macos") { 86. } else { 12. }))
-                    .pr(px(12.))
+                    .mt(px(self.workspace_top_inset()))
+                    .h(px(32.))
+                    .flex_none()
+                    .px(px(12.))
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(self.history_button("nav-back", Icon::ArrowLeft, can_back, -1, cx))
-                    .child(self.history_button("nav-forward", Icon::ArrowRight, can_fwd, 1, cx))
+                    .child(
+                        div()
+                            .id("queue-return")
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(components::fs(13.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(components::icon(Icon::ArrowLeft, 15., t.colors.muted))
+                            .child("Review queue")
+                            .on_click(cx.listener(|this, _, _, cx| this.go_to_queue(cx))),
+                    )
                     .child(div().flex_1())
                     .child(chrome::no_drag(
                         components::icon_button(t, "collapse-sidebar", Icon::ChevronLeft, false)
@@ -362,8 +323,8 @@ impl AppView {
                                 cx.notify();
                             })),
                     ))
-                    .child(self.hide_sidebar_button("hide-sidebar", cx))
-            })
+                    .child(self.hide_sidebar_button("hide-sidebar", cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -371,26 +332,13 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .px(px(6.))
+                    .px(px(12.))
                     .pt(px(4.))
                     .pb(px(8.))
-                    .children(self.sidebar_intro().into_iter().enumerate().map(|(i, d)| {
-                        let (o, dy) = self.ws_block(i, now);
-                        let d = d.relative().top(px(dy)).opacity(o);
-                        // The title: the hero lands here (M3) and stands
-                        // in for it until then.
-                        if i == 1 {
-                            d.when(self.fx.hero.is_some(), |d| d.opacity(0.))
-                                .child(crate::transitions::probe(&self.side_title_spot))
-                        } else {
-                            d
-                        }
-                    }))
+                    .children(self.sidebar_intro())
                     .child(
                         div()
                             .relative()
-                            .top(px(self.ws_block(4, now).1))
-                            .opacity(self.ws_block(4, now).0)
                             .px(px(6.))
                             .flex()
                             .items_center()
@@ -437,8 +385,6 @@ impl AppView {
                         div()
                             .id("steps")
                             .relative()
-                            .top(px(self.ws_block(5, now).1))
-                            .opacity(self.ws_block(5, now).0)
                             .track_scroll(&self.steps_scroll)
                             .flex_1()
                             .min_h_0()
@@ -449,30 +395,24 @@ impl AppView {
                             .children(steps),
                     ),
             )
-            // Who you are, under a line: a small picture and the name. The name
-            // will become a button (account, sign out) later.
             .child(
                 div()
                     .flex_none()
-                    .border_t_1()
-                    .border_color(rgba(t.colors.hairline))
                     .px(px(14.))
                     .py(px(10.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .when_some(self.viewer.clone(), |d, me| {
-                        d.child(self.user_tile(&me, 26.)).child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(crate::components::fs(14.))
-                                .text_color(rgb(t.colors.ink))
-                                .child(me),
-                        )
+                    .justify_center()
+                    .when(self.s.pr.is_some(), |d| {
+                        d.child(self.key_btn(
+                            "sidebar-file",
+                            &self.keymap.label(KeyAction::FindFile),
+                            "Go to file",
+                            KeyAction::FindFile,
+                            cx,
+                        ))
                     })
-                    .when(self.viewer.is_none() && self.s.pr.is_none(), |d| {
+                    .when(self.s.pr.is_none(), |d| {
                         d.child(
                             div()
                                 .flex_1()
@@ -548,11 +488,9 @@ impl AppView {
             .flex_col()
             .items_center()
             .gap(px(10.))
-            .pt(px(chrome::TITLEBAR_HEIGHT + 10.))
+            .pt(px(self.workspace_top_inset()))
             .pb(px(12.))
             .bg(rgba(t.colors.panel))
-            .border_r_1()
-            .border_color(rgba(t.colors.hairline))
             .child(
                 div()
                     .flex()
@@ -639,7 +577,7 @@ impl AppView {
                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                 .text_size(crate::components::fs(13.))
                 .child(if ai {
-                    components::agent_icon(t, &agent_name(), 14.)
+                    components::icon(Icon::Sparkles, 16., t.colors.brand).into_any_element()
                 } else {
                     components::icon(Icon::MessageSquare, 14., t.colors.muted).into_any_element()
                 })
@@ -676,7 +614,8 @@ impl AppView {
             let text = text.replace('/', "/\u{2060}");
             div()
                 .px(px(6.))
-                .text_size(crate::components::fs(20.))
+                .font_family("OpenMono")
+                .text_size(components::fs(17.))
                 .line_height(crate::components::fs(25.))
                 .font_weight(gpui::FontWeight::BOLD)
                 // A 256-character title would push the step list off the

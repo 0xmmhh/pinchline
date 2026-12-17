@@ -5,7 +5,6 @@ impl AppView {
     pub(super) fn render_step_done(
         &self,
         step: usize,
-        alpha: f32,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let t = &self.theme;
@@ -59,7 +58,6 @@ impl AppView {
         Some(
             div()
                 .flex_none()
-                .opacity(alpha)
                 .flex()
                 .flex_col()
                 .gap(px(12.))

@@ -671,11 +671,9 @@ impl AppView {
                 .child(queue::relative_time(&e.created_at, now))
         };
         let body = |e: &git::Entry| {
-            div().min_w_0().child(self.render_markdown_with(
-                &markdown::parse(&e.body),
-                t.colors.ink,
-                |_| 1.,
-            ))
+            div()
+                .min_w_0()
+                .child(self.render_markdown_with(&markdown::parse(&e.body), t.colors.ink))
         };
         // The left column: a 32 px marker over the timeline's thread.
         let marker = |inner: gpui::Div| {
@@ -760,7 +758,7 @@ impl AppView {
                             .child(when(e))
                             .children(self.delete_control(e)),
                     )
-                    .child(div().px(px(14.)).py(px(10.)).child(body(e))),
+                    .child(div().px(px(17.)).py(px(13.)).child(body(e))),
             ),
             Item::Review(e) => {
                 let state = match &e.kind {
@@ -793,7 +791,7 @@ impl AppView {
                                 .child(when(e)),
                         )
                         .when(!e.body.trim().is_empty(), |d| {
-                            d.child(bubble().child(div().px(px(14.)).py(px(10.)).child(body(e))))
+                            d.child(bubble().child(div().px(px(17.)).py(px(13.)).child(body(e))))
                         }),
                 )
             }
@@ -1165,8 +1163,8 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(20.))
-                    .py(px(18.))
+                    .px(px(if self.win_w > 1000. { 32. } else { 16. }))
+                    .py(px(22.))
                     .text_size(crate::components::fs(15.))
                     .line_height(crate::components::fs(22.))
                     .flex()

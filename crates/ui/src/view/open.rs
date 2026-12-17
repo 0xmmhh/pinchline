@@ -144,9 +144,6 @@ impl AppView {
 
     /// The description sheet is only used for explicit preview launches.
     pub(super) fn open_target(&mut self, target: Target, cx: &mut Context<Self>) {
-        if self.nav.screen == Screen::Queue && !self.start_when_ready {
-            self.fx.sheet = Some(Instant::now());
-        }
         let number = match &target {
             Target::Local => 0,
             Target::Pr(pr) => pr.number,
@@ -178,8 +175,7 @@ impl AppView {
     /// navigation state must never enter history or animate a description.
     pub(super) fn open_and_start(&mut self, target: Target, cx: &mut Context<Self>) {
         self.start_when_ready = true;
-        self.fx.sheet = None;
-        self.desc_title_spot.set(None);
+
         self.error_details_open = false;
         self.composing = None;
         self.focus_field = Some(None);
@@ -336,7 +332,7 @@ impl AppView {
             if self.nav.total_steps > 0 {
                 self.nav.total_steps = self.s.steps.len();
                 self.nav.step = self.nav.step.min(self.s.steps.len().saturating_sub(1));
-                self.fx = Fx::default();
+
                 self.reset_cursor();
             }
             self.show_toast(msg, cx);
@@ -575,71 +571,12 @@ impl AppView {
     /// `Enter` on the description: a freshly prepared PR starts its review,
     /// the one already under review resumes at its step (T-060).
     pub(super) fn confirm_description(&mut self) {
-        let title = self.description_title();
-        let from = self.desc_title_spot.get();
         match (&self.prepare, &self.open) {
             (Prepare::Ready(p, _), Some(Target::Pr(open))) if p == open => self.start_pr_review(),
             _ if self.can_resume() => self.nav.resume_review(),
             (_, Some(Target::Local)) => self.start_review(),
             _ => {}
         }
-        // M3: the title flies into the sidebar while the workspace builds in.
-        if matches!(self.nav.screen, Screen::Workspace { .. }) {
-            let now = Instant::now();
-            self.side_title_spot.set(None);
-            // Off unless "Animate the title" is on (user, 2026-12-06).
-            let from = from.filter(|_| crate::settings::title_motion());
-            self.fx.hero = from.map(|from| crate::transitions::Hero {
-                text: title,
-                from,
-                start: None,
-            });
-            self.fx.ws_enter = Some(now);
-            self.fx.step_enter = Some(now + crate::transitions::MAIN_DELAY);
-            self.fx.step_exit = None;
-        }
-    }
-
-    /// The big title of the description screen.
-    pub(super) fn description_title(&self) -> String {
-        match &self.open {
-            Some(Target::Pr(pr)) => self
-                .detail
-                .as_ref()
-                .filter(|d| &d.pr == pr)
-                .map(|d| d.title.clone())
-                .or_else(|| self.queue.item(pr).map(|it| it.title.clone()))
-                .unwrap_or_else(|| pr.key()),
-            _ => self.s.branch.clone(),
-        }
-    }
-
-    /// M3: sidebar block `i` fading and rising in, one after another.
-    pub(super) fn ws_block(&self, i: usize, now: Instant) -> (f32, f32) {
-        let Some(start) = self.fx.ws_enter else {
-            return (1., 0.);
-        };
-        let p = eased_after(
-            start,
-            crate::transitions::STAGGER * i as u32,
-            crate::transitions::BLOCK_IN,
-            now,
-        );
-        (p, 6. * (1. - p))
-    }
-
-    /// M2: the start bar, after the sheet landed: (opacity, rise left).
-    pub(super) fn bar_in(&self, now: Instant) -> (f32, f32) {
-        let Some(start) = self.fx.sheet else {
-            return (1., 0.);
-        };
-        let p = eased_after(
-            start,
-            crate::transitions::BAR_DELAY,
-            motion::dur::CONTENT,
-            now,
-        );
-        (p, crate::transitions::BAR_RISE * (1. - p))
     }
 
     /// Whether the open description belongs to the review in the workspace.
@@ -697,31 +634,6 @@ impl AppView {
         self.expand_below.clear();
         self.unfolded.clear();
         self.folded.clear();
-        self.fx = Fx::default();
-    }
-
-    /// An overlay as it opens (T-127): fades in over 250 ms while rising
-    /// 8 px (`--duration-fast`, `--distance-base`). Nothing once it is open.
-    pub(super) fn overlay_in(&self, overlay: gpui::Div) -> gpui::Div {
-        match self.fx.overlay_in {
-            Some(start) => {
-                let p = eased(start, motion::dur::CONTENT, Instant::now());
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .opacity(p)
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(8. * (1. - p)))
-                            .size_full()
-                            .child(overlay),
-                    )
-            }
-            None => overlay,
-        }
     }
 
     /// The local working-tree review, wherever it currently is.
