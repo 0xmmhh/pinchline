@@ -271,7 +271,7 @@ const INSTALL: &[(&str, &str)] = &[
         "npm install -g @zed-industries/claude-code-acp",
     ),
     ("Gemini", "npm install -g @google/gemini-cli"),
-    ("Codex", "npm install -g @zed-industries/codex-acp"),
+    ("Codex", "npm install -g @agentclientprotocol/codex-acp"),
     ("OpenCode", "npm install -g opencode-ai"),
 ];
 
@@ -684,16 +684,18 @@ fn agent_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 "AI agent",
                 div().child(format!(
                     "{name} over ACP, {}",
-                    agent_label(&cmd_now).split_once(" with ").map_or(
-                        "its default model".to_string(),
-                        |(_, m)| {
-                            if m == "its default model" {
-                                m.to_string()
-                            } else {
-                                format!("model {m}")
+                    crate::settings::agent_model()
+                        .map(|m| format!("model {m}"))
+                        .unwrap_or_else(|| agent_label(&cmd_now).split_once(" with ").map_or(
+                            "its default model".to_string(),
+                            |(_, m)| {
+                                if m == "its default model" {
+                                    m.to_string()
+                                } else {
+                                    format!("model {m}")
+                                }
                             }
-                        }
-                    )
+                        ))
                 )),
                 Some(settings(on)),
             ),

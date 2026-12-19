@@ -82,7 +82,9 @@ impl AppView {
                     crate::permits::policy(&cwd),
                 )
                 .map_err(|e| e.0)?;
-                let session = client.new_session(&cwd).map_err(|e| e.0)?;
+                let session = client
+                    .session_with_model(&cwd, crate::settings::agent_model().as_deref())
+                    .map_err(|e| e.0)?;
                 if let Ok(mut c) = cancel.lock() {
                     *c = Some(client.canceller(&session));
                 }

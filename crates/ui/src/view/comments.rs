@@ -472,7 +472,13 @@ impl AppView {
                 cx.new(|cx| TextareaState::new(window, cx).placeholder("The code you suggest"));
             cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    let rows = this.code_rows(f.read(cx).value().as_ref());
+                    let text = f.read(cx).value();
+                    let changed = !text.trim().is_empty() && text.as_ref() != this.suggest_original;
+                    if changed != this.suggest_changed {
+                        this.suggest_changed = changed;
+                        cx.notify()
+                    }
+                    let rows = this.code_rows(text.as_ref());
                     if rows != this.suggest_rows {
                         this.suggest_rows = rows;
                         this.center_note = 4;
@@ -497,7 +503,7 @@ impl AppView {
                 ))
             });
             let hint = if self.suggesting {
-                "Explain why you suggest this change…".to_string()
+                "Comment (optional)".to_string()
             } else {
                 format!(
                     "Leave a comment on {}",
@@ -512,6 +518,7 @@ impl AppView {
         if let Some(f) = self.suggest_field.clone()
             && let Some(code) = self.fill_suggest.take()
         {
+            self.suggest_changed = !code.trim().is_empty() && code != self.suggest_original;
             f.update(cx, |r, cx| r.set_value(code, window, cx));
             self.center_note = 4;
         }

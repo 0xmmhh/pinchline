@@ -182,6 +182,7 @@ pub fn parse_plan(answer: &str, req: &PlanRequest) -> Result<Plan, String> {
 /// Blocks until the agent is done (minutes for a big PR).
 pub fn run(
     cmd: &str,
+    model: Option<&str>,
     cwd: &std::path::Path,
     path: Option<&str>,
     req: &PlanRequest,
@@ -189,7 +190,7 @@ pub fn run(
 ) -> Result<Plan, String> {
     use crate::acp::{AcpClient, Update};
     let client = AcpClient::spawn(cmd, cwd, path, policy).map_err(|e| e.0)?;
-    let session = client.new_session(cwd).map_err(|e| e.0)?;
+    let session = client.session_with_model(cwd, model).map_err(|e| e.0)?;
     let mut answer = String::new();
     client
         .prompt(&session, &plan_prompt(req), |u| {

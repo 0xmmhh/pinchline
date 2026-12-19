@@ -29,6 +29,131 @@ impl AppView {
         } else {
             16.
         };
+        if workspace && self.compact_review() {
+            let step = self.nav.step;
+            let total = self.s.steps.len();
+            let disabled = self.composing.is_some();
+            let name = self.s.pr.as_ref().map_or_else(
+                || self.s.repo_name.clone(),
+                |d| format!("{} #{}", d.pr.repo, d.pr.number),
+            );
+            let steps =
+                |id: &'static str, icon: Icon, label: &'static str, delta: isize, enabled: bool| {
+                    chrome::no_drag(
+                        components::icon_button(t, id, icon, false)
+                            .tooltip(components::tooltip(t, label, None))
+                            .when(!enabled || disabled, |d| d.opacity(0.35))
+                            .when(enabled && !disabled, |d| {
+                                d.on_click(cx.listener(move |v, _, _, cx| {
+                                    v.close_overlay_ask();
+                                    v.go_step(delta);
+                                    cx.notify()
+                                }))
+                            }),
+                    )
+                };
+            return div()
+                .absolute()
+                .top_0()
+                .left(px(left))
+                .right(px(right))
+                .h(px(self.workspace_top_inset() - 2.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(chrome::no_drag(
+                    div()
+                        .id("compact-home")
+                        .cursor_pointer()
+                        .tooltip(components::tooltip(t, "Review queue", None))
+                        .child(gpui::img("AppIcon.svg").size(px(28.)))
+                        .when(!disabled, |d| {
+                            d.on_click(cx.listener(|v, _, _, cx| v.go_to_queue(cx)))
+                        }),
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .font_family("OpenMono")
+                        .text_size(components::fs(12.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(name),
+                )
+                .when(
+                    !matches!(
+                        self.nav.screen,
+                        Screen::Workspace {
+                            tab: Tab::Changes,
+                            ..
+                        }
+                    ),
+                    |d| {
+                        d.child(action(
+                            "compact-code",
+                            Icon::ArrowLeft,
+                            "Back to code",
+                            KeyAction::Cancel,
+                        ))
+                    },
+                )
+                .when(total > 0, |d| {
+                    d.child(chrome::no_drag(
+                        div()
+                            .id("compact-steps")
+                            .flex_none()
+                            .flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .cursor_pointer()
+                            .px(px(7.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                            .child(components::icon(Icon::ChevronsUpDown, 14., t.colors.muted))
+                            .text_size(components::fs(13.))
+                            .child(format!("Steps {}/{}", step + 1, total))
+                            .when(!disabled, |d| {
+                                d.on_click(cx.listener(|v, _, _, cx| {
+                                    v.toggle_picker(picker::PickerMode::Steps, cx);
+                                    cx.notify()
+                                }))
+                            }),
+                    ))
+                })
+                .child(steps(
+                    "previous-step",
+                    Icon::ChevronLeft,
+                    "Previous step",
+                    -1,
+                    step > 0,
+                ))
+                .child(steps(
+                    "next-step",
+                    Icon::ChevronRight,
+                    "Next step",
+                    1,
+                    step + 1 < total,
+                ))
+                .child(chrome::no_drag(
+                    div()
+                        .id("compact-menu")
+                        .cursor_pointer()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(7.))
+                        .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                        .tooltip(components::tooltip(t, "Review actions", None))
+                        .child("•••")
+                        .when(!disabled, |d| {
+                            d.on_click(cx.listener(|v, _, _, cx| {
+                                v.toggle_picker(picker::PickerMode::Review, cx);
+                                cx.notify()
+                            }))
+                        }),
+                ));
+        }
         div()
             .absolute()
             .top_0()
@@ -297,6 +422,9 @@ impl AppView {
             )
             .on_action(
                 cx.listener(|this, _: &diffview::SuggestWithAi, _w, cx| this.suggest_with_ai(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &diffview::UndoSuggestion, _, cx| this.undo_suggestion(cx)),
             )
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_inline(cx);

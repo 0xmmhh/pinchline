@@ -275,6 +275,7 @@ impl AppView {
             let policy = crate::permits::policy(&cwd);
             agent::planning::run(
                 &crate::settings::agent_cmd(),
+                crate::settings::agent_model().as_deref(),
                 &cwd,
                 login_path(),
                 &req,

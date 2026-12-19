@@ -928,6 +928,29 @@ impl AppView {
         let Some(panel) = self.settings.as_ref() else {
             return false;
         };
+        if let Some(c) = &panel.choices {
+            let n = panel.choices_len(c.item);
+            match k.key.as_str() {
+                "escape" | "q" => self.settings_event(Event::Back, cx),
+                "enter" if n > 0 => self.settings_event(Event::Pick(c.selected), cx),
+                "j" | "k" | "up" | "down" if n > 0 => {
+                    let index = (c.selected
+                        + if matches!(k.key.as_str(), "up" | "k") {
+                            n - 1
+                        } else {
+                            1
+                        })
+                        % n;
+                    if let Some(c) = self.settings.as_mut().and_then(|p| p.choices.as_mut()) {
+                        c.selected = index
+                    }
+                    self.settings_scroll.scroll_to_item(index);
+                    cx.notify()
+                }
+                _ => {}
+            }
+            return true;
+        }
         let sel = panel.sel;
         let s = crate::settings::get();
         // The search box takes the letters (T-139).

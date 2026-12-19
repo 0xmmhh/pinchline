@@ -10,6 +10,8 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickerMode {
     All,
+    Steps,
+    Review,
     Files,
     Themes,
 }
@@ -24,6 +26,7 @@ pub(super) struct Picker {
 /// What a row does when it is run.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Pick {
+    Code,
     Command(KeyAction),
     Step(usize),
     File {
@@ -115,12 +118,17 @@ impl AppView {
         if mode == PickerMode::Files && !matches!(self.nav.screen, Screen::Workspace { .. }) {
             return self.show_toast("Open a review to go to its files".into(), cx);
         }
+        let sel = if mode == PickerMode::Steps {
+            self.nav.step
+        } else {
+            0
+        };
         self.picker = Some(Picker {
             query: String::new(),
-            sel: 0,
+            sel,
             mode,
         });
-        self.picker_scroll.scroll_to_item(0);
+        self.picker_scroll.scroll_to_item(sel);
     }
 
     /// Close the palette; a theme only being shown goes back.
@@ -151,7 +159,64 @@ impl AppView {
             }
             return rows;
         }
-        if in_review && mode == PickerMode::All {
+        if mode == PickerMode::Review {
+            rows.push(PickRow {
+                pick: Pick::Code,
+                kind: "View",
+                text: "Code".into(),
+                detail: String::new(),
+                key: None,
+            });
+            for (action, label) in [
+                (KeyAction::ConversationTab, "Conversation"),
+                (KeyAction::VerdictTab, "Finish review"),
+                (KeyAction::AskAgent, "Ask agent"),
+                (KeyAction::SuggestChange, "Suggest change"),
+                (KeyAction::Comment, "Comment"),
+                (KeyAction::ToggleSplit, "Unified / split"),
+                (KeyAction::FindFile, "Go to file"),
+                (KeyAction::Filter, "Search changes"),
+                (KeyAction::ToggleSidebar, "Toggle sidebar"),
+                (KeyAction::Settings, "Settings"),
+                (KeyAction::Help, "All keys"),
+                (KeyAction::BackToQueue, "Review queue"),
+            ] {
+                if self.s.pr.is_none()
+                    && matches!(action, KeyAction::ConversationTab | KeyAction::VerdictTab)
+                {
+                    continue;
+                }
+                if matches!(
+                    action,
+                    KeyAction::SuggestChange
+                        | KeyAction::Comment
+                        | KeyAction::ToggleSplit
+                        | KeyAction::Filter
+                ) && !matches!(
+                    self.nav.screen,
+                    Screen::Workspace {
+                        tab: Tab::Changes,
+                        ..
+                    }
+                ) {
+                    continue;
+                }
+                let text = if action == KeyAction::AskAgent {
+                    format!("Ask {}", agent_name())
+                } else {
+                    label.into()
+                };
+                rows.push(PickRow {
+                    pick: Pick::Command(action),
+                    kind: "Review",
+                    text,
+                    detail: String::new(),
+                    key: Some(self.kl(action)),
+                });
+            }
+            return rows;
+        }
+        if in_review && matches!(mode, PickerMode::All | PickerMode::Steps) {
             for (i, s) in self.s.steps.iter().enumerate() {
                 let files: std::collections::BTreeSet<&str> = s
                     .hunks
@@ -169,6 +234,9 @@ impl AppView {
                     key: None,
                 });
             }
+        }
+        if mode == PickerMode::Steps {
+            return rows;
         }
         if in_review {
             // Each file once, where the review first shows it.
@@ -440,6 +508,19 @@ impl AppView {
                 }
                 self.close_picker();
             }
+            Pick::Code => {
+                self.close_picker();
+                self.select_tab(Tab::Changes);
+            }
+            Pick::Command(KeyAction::BackToQueue)
+                if self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|p| p.mode == PickerMode::Review) =>
+            {
+                self.close_picker();
+                self.go_to_queue(cx);
+            }
             Pick::Command(action) => {
                 self.close_picker();
                 self.dispatch(action, cx);
@@ -476,6 +557,8 @@ impl AppView {
         let matches = self.picker_matches();
         let placeholder = match p.mode {
             PickerMode::All => "Type a command, step, file or theme",
+            PickerMode::Steps => "Jump to a review step",
+            PickerMode::Review => "Review actions",
             PickerMode::Files => "Go to a file",
             PickerMode::Themes => "Pick a theme (esc goes back)",
         };
@@ -655,8 +738,17 @@ impl AppView {
                                     )
                                 })
                                 .when(!empty, |d| {
-                                    d.child(components::hint(t, "↑ ↓", "pick"))
-                                        .child(components::hint(t, "↵", "run"))
+                                    d.child(components::hint(t, "↑ ↓", "pick")).child(
+                                        components::hint(
+                                            t,
+                                            "↵",
+                                            match p.mode {
+                                                PickerMode::Steps => "go to step",
+                                                PickerMode::Files => "open file",
+                                                _ => "run",
+                                            },
+                                        ),
+                                    )
                                 })
                                 .child(components::hint(t, "esc", "close")),
                         ),

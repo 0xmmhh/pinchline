@@ -113,7 +113,9 @@ impl AppView {
                                 )
                                 .map_err(|e| e.0)?,
                             );
-                            let s = c.new_session(&cwd).map_err(|e| e.0)?;
+                            let s = c
+                                .session_with_model(&cwd, crate::settings::agent_model().as_deref())
+                                .map_err(|e| e.0)?;
                             *slot = Some((key.clone(), c.clone(), s.clone()));
                             (c, s, true)
                         }
@@ -200,7 +202,7 @@ impl AppView {
     /// The Ask panel lies over the diff: even beside the rail the diff
     /// would be too narrow to read.
     pub(super) fn ask_overlays(&self) -> bool {
-        self.win_w - (if self.sidebar_hidden { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
+        self.win_w - (if self.compact_review() { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
     }
 
     pub(super) fn render_ask(&self) -> gpui::Div {

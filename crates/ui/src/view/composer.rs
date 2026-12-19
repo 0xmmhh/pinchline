@@ -46,7 +46,12 @@ impl AppView {
         if self.suggesting
             && let Some(code) = self.suggest_field.as_ref().map(|f| f.read(cx).value())
         {
-            let code: Vec<&str> = code.trim_end_matches('\n').lines().collect();
+            if self.suggest_busy || code.trim().is_empty() || code.as_ref() == self.suggest_original
+            {
+                return None;
+            }
+            let restored = restore_indent(&code, &self.suggest_indent);
+            let code: Vec<&str> = restored.lines().collect();
             let block = suggestion_block(&code);
             text = if text.is_empty() {
                 block
@@ -72,6 +77,9 @@ impl AppView {
         self.suggest_busy = false;
         self.suggesting = false;
         self.suggest_rows = 0;
+        self.suggest_undo = None;
+        self.suggest_changed = false;
+        self.fill_suggest = None;
         self.composer_at = None;
         self.composer_from = None;
         self.composer_lines = 0;
@@ -196,6 +204,8 @@ impl AppView {
     pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
         if self.suggesting {
             self.suggesting = false;
+            self.suggest_gen += 1;
+            self.suggest_busy = false;
             self.suggest_rows = 0;
             self.composing = Some(Field::Comment);
             self.focus_field = Some(Some(Field::Comment));
@@ -239,7 +249,11 @@ impl AppView {
                 cx,
             );
         };
-        let text = code.join("\n");
+        let (indent, text) = editor_code(&code);
+        self.suggest_original = text.clone();
+        self.suggest_indent = indent;
+        self.suggest_undo = None;
+        self.suggest_changed = false;
         self.set_stop(i, rows::Stop::Body(last));
         self.composer_at = Some((step, i, last));
         self.center_note = 4;
@@ -250,6 +264,14 @@ impl AppView {
         self.composing = Some(Field::Suggest);
         self.focus_field = Some(Some(Field::Suggest));
         cx.notify();
+    }
+
+    pub(super) fn undo_suggestion(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.suggest_undo.take() {
+            self.suggest_rows = self.code_rows(&text);
+            self.fill_suggest = Some(text);
+            cx.notify();
+        }
     }
 
     /// "Lines 14–15" / "Line 14": what the suggestion replaces, as the new
@@ -289,6 +311,15 @@ impl AppView {
             .as_ref()
             .map(|f| f.read(cx).value().trim().to_string())
             .unwrap_or_default();
+        let before = self
+            .fill_suggest
+            .clone()
+            .or_else(|| {
+                self.suggest_field
+                    .as_ref()
+                    .map(|f| f.read(cx).value().to_string())
+            })
+            .unwrap_or_default();
         let path = self.s.hunks[k].path.clone();
         let prompt = ai_suggest_prompt(&path, &self.suggest_label(), &code.join("\n"), &note);
         let (key, cwd) = (self.s.key.clone(), self.s.repo.clone());
@@ -310,14 +341,18 @@ impl AppView {
                             )
                             .map_err(|e| e.0)?,
                         );
-                        let s = c.new_session(&cwd).map_err(|e| e.0)?;
+                        let s = c
+                            .session_with_model(&cwd, crate::settings::agent_model().as_deref())
+                            .map_err(|e| e.0)?;
                         *slot = Some((key.clone(), c.clone(), s));
                         c
                     }
                 }
             };
             // Its own session: the request stays out of the Ask history.
-            let session = client.new_session(&cwd).map_err(|e| e.0)?;
+            let session = client
+                .session_with_model(&cwd, crate::settings::agent_model().as_deref())
+                .map_err(|e| e.0)?;
             let mut answer = String::new();
             client
                 .prompt(&session, &prompt, |u| {
@@ -338,6 +373,20 @@ impl AppView {
                 view.suggest_busy = false;
                 match result.map(|a| extract_code(&a)) {
                     Ok(Some(code)) if view.suggesting => {
+                        if view
+                            .suggest_field
+                            .as_ref()
+                            .is_some_and(|f| f.read(cx).value().as_ref() != before)
+                        {
+                            view.show_toast(
+                                "Your edits were kept. Request a new suggestion to try again."
+                                    .into(),
+                                cx,
+                            );
+                            return;
+                        }
+                        let code = strip_indent(&code, &view.suggest_indent);
+                        view.suggest_undo = Some(before);
                         view.suggest_rows = view.code_rows(&code);
                         view.fill_suggest = Some(code);
                     }
@@ -353,6 +402,38 @@ impl AppView {
         .detach();
         cx.notify();
     }
+}
+
+fn strip_indent(code: &str, indent: &str) -> String {
+    code.split('\n')
+        .map(|l| l.strip_prefix(indent).unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn editor_code(lines: &[String]) -> (String, String) {
+    let mut prefix = lines.iter().find(|l| !l.trim().is_empty()).map_or("", |l| {
+        &l[..l.len() - l.trim_start_matches([' ', '\t']).len()]
+    });
+    for l in lines.iter().filter(|l| !l.is_empty()) {
+        while !l.starts_with(prefix) {
+            prefix = &prefix[..prefix.len() - 1];
+        }
+    }
+    (prefix.into(), strip_indent(&lines.join("\n"), prefix))
+}
+
+fn restore_indent(code: &str, indent: &str) -> String {
+    code.lines()
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{indent}{l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What the agent is asked for "Suggest with AI".
@@ -435,7 +516,7 @@ impl AppView {
     pub(super) fn composer_height(&self) -> f32 {
         rows::composer_h(self.composer_lines)
             + if self.suggesting {
-                rows::suggest_box_h(self.suggest_rows)
+                rows::suggest_box_h(self.suggest_rows, self.suggest_original.lines().count())
             } else {
                 0.
             }
@@ -461,6 +542,15 @@ fn chrono_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestion_keeps_relative_indent_and_blank_lines() {
+        let src = "\tif ok {\n\t  run();\n\n\t}";
+        let (indent, shown) = editor_code(&src.lines().map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(shown, "if ok {\n  run();\n\n}");
+        assert_eq!(restore_indent(&shown, &indent), src);
+        assert_eq!(strip_indent("    changed();", "    "), "changed();");
+    }
 
     #[test]
     fn the_code_is_the_first_fenced_block_or_the_whole_answer() {
