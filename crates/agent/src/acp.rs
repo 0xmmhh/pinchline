@@ -157,6 +157,41 @@ fn next_line<R: BufRead>(r: &mut R) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// A provider option. IDs are protocol data, never shell arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+}
+
+fn model_options(response: &Value) -> (Option<&str>, Vec<Model>) {
+    let config = response["configOptions"].as_array().and_then(|items| {
+        items
+            .iter()
+            .find(|c| (c["category"] == "model" || c["id"] == "model") && c["type"] == "select")
+    });
+    let (key, items, field) = match config {
+        Some(c) => (c["id"].as_str(), &c["options"], "value"),
+        None => (None, &response["models"]["availableModels"], "modelId"),
+    };
+    let mut models = vec![];
+    for group in items.as_array().into_iter().flatten() {
+        let options = group["options"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(group));
+        for opt in options {
+            if let Some(id) = opt[field].as_str().filter(|s| !s.is_empty()) {
+                models.push(Model {
+                    id: id.into(),
+                    name: opt["name"].as_str().unwrap_or(id).into(),
+                });
+            }
+        }
+    }
+    (key, models)
+}
+
 /// A running agent and its stdio.
 pub struct AcpClient {
     child: Child,
@@ -305,17 +340,60 @@ impl AcpClient {
         }
     }
 
-    /// Open a session rooted at `cwd`; returns its id.
+    /// Discover models without sending a prompt. Older adapters expose
+    /// the choices only in their session creation response.
+    pub fn models(cmd: &str, cwd: &Path, path: Option<&str>) -> Result<Vec<Model>, AgentError> {
+        let timeout = Duration::from_secs(20);
+        let (client, info) = Self::spawn_within(cmd, cwd, path, timeout, Policy::reading(cwd))?;
+        let method = if info
+            .pointer("/agentCapabilities/sessionCapabilities/options")
+            .is_some_and(Value::is_object)
+        {
+            "session/options"
+        } else {
+            "session/new"
+        };
+        let response = client.request(method, json!({"cwd": cwd, "mcpServers":[]}), timeout)?;
+        Ok(model_options(&response).1)
+    }
+
     pub fn new_session(&self, cwd: &Path) -> Result<String, AgentError> {
-        let r = self.request(
-            "session/new",
-            json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
-            Duration::from_secs(120),
-        )?;
-        r.get("sessionId")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| AgentError("session/new without a sessionId".into()))
+        self.session_with_model(cwd, None)
+    }
+
+    pub fn session_with_model(
+        &self,
+        cwd: &Path,
+        model: Option<&str>,
+    ) -> Result<String, AgentError> {
+        let timeout = Duration::from_secs(120);
+        let r = self.request("session/new", json!({"cwd":cwd, "mcpServers":[]}), timeout)?;
+        let session = r["sessionId"]
+            .as_str()
+            .ok_or_else(|| AgentError("session/new without a sessionId".into()))?;
+        if let Some(id) = model {
+            let (key, models) = model_options(&r);
+            if !models.iter().any(|m| m.id == id) {
+                return Err(AgentError(
+                    "This agent no longer offers the selected model. Choose another in Settings."
+                        .into(),
+                ));
+            }
+            if let Some(key) = key {
+                self.request(
+                    "session/set_config_option",
+                    json!({"sessionId":session,"configId":key,"value":id}),
+                    timeout,
+                )?;
+            } else {
+                self.request(
+                    "session/set_model",
+                    json!({"sessionId":session,"modelId":id}),
+                    timeout,
+                )?;
+            }
+        }
+        Ok(session.to_owned())
     }
 
     /// Ask `text` in `session`, calling `on` for every update as it streams.
@@ -527,6 +605,19 @@ fn error_text(e: &Value) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn provider_models_include_grouped_and_legacy_options_only() {
+        let r = json!({"configOptions":[{"type":"select","id":"mode","options":[{"value":"ignored"}]},
+          {"id":"engine","category":"model","type":"select","options":[{"group":"a","options":[{"value":"a/b","name":"B"}]},{"value":"c"}]}]});
+        let (key, options) = model_options(&r);
+        assert_eq!(key, Some("engine"));
+        assert_eq!(options[0].name, "B");
+        assert_eq!(options[1].id, "c");
+        let legacy = json!({"models":{"availableModels":[{"modelId":"old"}]}});
+        assert_eq!(model_options(&legacy).1[0].id, "old");
+        assert!(model_options(&Value::Null).1.is_empty());
+    }
+
+    #[test]
     fn an_error_gives_the_agents_reason_not_internal_error() {
         let e = serde_json::json!({"code": -32603, "message": "Internal error",
             "data": {"details": "No API key found for experiential.\n\nUse /login"}});
@@ -618,6 +709,34 @@ read l
                 Update::Text("lo refused".into()),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_selects_only_a_model_offered_by_the_agent() {
+        let script = r#"
+read init
+echo '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read new
+echo '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"review","configOptions":[{"type":"select","id":"engine","category":"model","options":[{"value":"vendor/one"}]}]}}'
+read choice
+for token in 'session/set_config_option' '"configId":"engine"' '"sessionId":"review"' '"value":"vendor/one"'; do
+    case "$choice" in
+        *"$token"*) ;;
+        *) echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"unexpected request"}}'; exit ;;
+    esac
+done
+echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+read done
+"#;
+        let cmd = format!("sh -c '{}'", script.replace('\'', r"'\''"));
+        let cwd = Path::new(".");
+        let start = || AcpClient::spawn(&cmd, cwd, None, Policy::reading(cwd)).unwrap();
+        assert_eq!(
+            start().session_with_model(cwd, Some("vendor/one")).unwrap(),
+            "review"
+        );
+        assert!(start().session_with_model(cwd, Some("absent")).is_err());
     }
 
     #[test]

@@ -335,6 +335,10 @@ pub struct AppView {
     suggesting: bool,
     /// Rows of the code box; the code to put in it at the next frame.
     suggest_rows: u8,
+    suggest_original: String,
+    suggest_indent: String,
+    suggest_undo: Option<String>,
+    suggest_changed: bool,
     fill_suggest: Option<String>,
     /// "Suggest with AI" is waiting for the agent.
     suggest_busy: bool,
@@ -575,12 +579,7 @@ struct StepCards {
 
 /// The agent's display name: the command's first word (`omp`).
 fn agent_name() -> String {
-    crate::settings::agent_cmd()
-        .split_whitespace()
-        .next()
-        .and_then(|w| w.rsplit('/').next())
-        .unwrap_or("agent")
-        .to_string()
+    crate::settings::agent_label(&crate::settings::agent_cmd())
 }
 
 /// The login shell's `PATH`, looked up once (the agent lives in `~/.local/bin`).
@@ -851,6 +850,10 @@ impl AppView {
             suggest_field: None,
             suggesting: false,
             suggest_rows: 0,
+            suggest_original: String::new(),
+            suggest_indent: String::new(),
+            suggest_undo: None,
+            suggest_changed: false,
             fill_suggest: None,
             suggest_busy: false,
             suggest_gen: 0,

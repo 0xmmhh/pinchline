@@ -7,6 +7,14 @@ impl AppView {
     pub(super) fn row_action(&mut self, a: diffview::RowAction, cx: &mut Context<Self>) {
         use diffview::RowAction as R;
         let (h, key) = match a {
+            R::Review(h, approved) => (
+                h,
+                if approved {
+                    KeyAction::UndoApprove
+                } else {
+                    KeyAction::Approve
+                },
+            ),
             R::Toggle(h) => (h, KeyAction::ToggleFold),
             R::GapAbove(h) => (h, KeyAction::ExpandAbove),
             R::GapBelow(h) => (h, KeyAction::ExpandBelow),
@@ -38,6 +46,10 @@ impl AppView {
             Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
             Tab::Verdict => self.workspace_key(KeyAction::VerdictTab),
         }
+    }
+
+    pub(super) fn compact_review(&self) -> bool {
+        self.narrow || self.sidebar_hidden || !self.sidebar
     }
 
     /// Shared top edge for the workspace and the Ask card, below Windows chrome.
@@ -136,7 +148,7 @@ impl AppView {
             .flex()
             .size_full()
             .map(|d| {
-                if self.sidebar_hidden {
+                if self.compact_review() {
                     return d;
                 }
                 let shown = self.sidebar_shown();
@@ -152,7 +164,7 @@ impl AppView {
                     .min_w_0()
                     .h_full()
                     .pb(px(if footer.is_some() { 2. } else { 12. }))
-                    .px(px(12.))
+                    .px(px(if self.compact_review() { 6. } else { 12. }))
                     .pt(px(self.workspace_top_inset()))
                     .flex()
                     .flex_col()
@@ -160,7 +172,7 @@ impl AppView {
                         div()
                             .relative()
                             .flex_none()
-                            .child(tabs)
+                            .when(!self.compact_review(), |d| d.child(tabs))
                             .child(crate::transitions::probe(&self.tabs_spot)),
                     )
                     .child(

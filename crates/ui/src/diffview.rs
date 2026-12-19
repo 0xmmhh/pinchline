@@ -50,6 +50,7 @@ gpui::actions!(
         AddToReview,
         CommentNow,
         CancelComment,
+        UndoSuggestion,
         SuggestChange,
         SuggestWithAi
     ]
@@ -137,6 +138,7 @@ pub type CommentHandler = std::rc::Rc<dyn Fn(&str, NoteAct, &mut gpui::App)>;
 pub enum RowAction {
     /// Fold or expand the change.
     Toggle(usize),
+    Review(usize, bool),
     /// Show more lines of a gap: 20 above the hunk below it, or 20 below the
     /// hunk above it.
     GapAbove(usize),
@@ -171,8 +173,9 @@ pub struct SearchMark<'a> {
 /// The open composer: its fields and what its buttons show.
 pub struct ComposerUi<'a> {
     pub field: &'a gpui::Entity<gpui_component::input::TextareaState>,
-    /// A suggested change: its code field, the lines it replaces
-    /// ("line 14") and its rows.
+    pub changed: bool,
+    pub undo: bool,
+    /// Replacement editor, original code and visible line count.
     pub suggest: Option<(
         &'a gpui::Entity<gpui_component::input::TextareaState>,
         String,
@@ -192,6 +195,7 @@ pub enum Hidden {
 
 /// Everything the cards of one step share.
 pub struct Ctx<'a> {
+    pub compact: bool,
     pub s: &'a Session,
     pub hunks: &'a [HunkState<'a>],
     /// Step-local hunk and line of the cursor; `None` while the step leaves.
@@ -801,7 +805,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                     tool(
                         "comment-ai-tool",
                         Some(Icon::Sparkles),
-                        "Suggest with AI".into(),
+                        format!("Suggest with {}", cx.agent),
                         &format!("{} suggests the change", cx.agent),
                         "^⇧G",
                         t.colors.brand,
@@ -825,152 +829,153 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                     .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
             )
     };
-    // The suggestion: what it replaces, then the code to edit.
-    let suggestion = ui.suggest.as_ref().map(|(code, place, rows)| {
+    let suggestion = ui.suggest.as_ref().map(|(code, original, rows)| {
+        let n = original.lines().count();
+        let preview = if n > 3 {
+            format!(
+                "{}\n… {} more lines",
+                original.lines().take(2).collect::<Vec<_>>().join("\n"),
+                n - 2
+            )
+        } else {
+            original.clone()
+        };
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(7.))
             .child(
                 div()
-                    .h(px(crate::rows::SUGGEST_LABEL_H))
+                    .h(px(26.))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_color(rgb(t.colors.ink))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Replacement code"),
-                    )
+                    .justify_between()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(rgb(t.colors.muted))
-                            .child(place.clone()),
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(components::fs(14.))
+                            .child("Suggested change"),
                     )
                     .when(ui.busy, |d| {
-                        d.child(components::spinner())
-                            .child(
-                                div()
-                                    .text_size(components::fs(12.))
-                                    .text_color(rgb(t.colors.brand))
-                                    .child("Writing code…"),
+                        d.child(
+                            tool(
+                                "stop-suggest",
+                                Some(Icon::X),
+                                "Stop".into(),
+                                "Stop generating",
+                                "esc",
+                                t.colors.ink,
                             )
-                            .child(
-                                tool(
-                                    "stop-suggest",
-                                    Some(Icon::X),
-                                    "Stop".into(),
-                                    "Stop generating",
-                                    "esc",
-                                    t.colors.ink,
-                                )
-                                .on_click(|_, w, cx| {
-                                    crate::chrome::send(w, Box::new(CancelComment), cx)
-                                }),
-                            )
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(CancelComment), cx)
+                            }),
+                        )
                     })
                     .when(ui.ai && !ui.busy, |d| {
                         d.child(
                             tool(
                                 "comment-ai",
                                 Some(Icon::Sparkles),
-                                "Rewrite".into(),
-                                &format!("{} rewrites the change", cx.agent),
+                                format!("Suggest with {}", cx.agent),
+                                "Generate replacement code",
                                 "^⇧G",
                                 t.colors.brand,
                             )
+                            .bg(rgba(components::with_alpha(t.colors.brand, 0x20)))
                             .on_click(|_, w, cx| {
                                 crate::chrome::send(w, Box::new(SuggestWithAi), cx)
-                            }),
-                        )
-                    })
-                    .when(!ui.busy, |d| {
-                        d.child(
-                            tool(
-                                "comment-unsuggest",
-                                Some(Icon::X),
-                                "Remove".into(),
-                                "Remove the suggested change",
-                                "^G",
-                                t.colors.muted,
-                            )
-                            .on_click(|_, w, cx| {
-                                crate::chrome::send(w, Box::new(SuggestChange), cx)
                             }),
                         )
                     }),
             )
             .child(
                 div()
-                    .h(px(crate::rows::suggest_code_h(*rows)))
+                    .rounded(px(8.))
+                    .overflow_hidden()
                     .font_family(mono())
-                    // The code's own size, which the rows are counted in.
+                    .text_size(code_px())
+                    .line_height(px(20.))
                     .child(
-                        gpui_component::input::Textarea::new(code)
-                            .h_full()
-                            .text_size(code_px()),
+                        div()
+                            .id("original-code")
+                            .tooltip(components::tooltip(t, original, None))
+                            .flex()
+                            .items_start()
+                            .h(px(crate::rows::original_h(n)))
+                            .py(px(6.))
+                            .bg(rgb(t.diff.del_bg))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .w(px(25.))
+                                    .flex_none()
+                                    .pl(px(8.))
+                                    .text_color(rgb(t.diff.del_rail))
+                                    .child("−"),
+                            )
+                            .child(
+                                div().flex_1().min_w_0().overflow_hidden().children(
+                                    preview
+                                        .split('\n')
+                                        .map(|l| div().h(px(20.)).truncate().child(l.to_string())),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .bg(rgb(t.diff.add_bg))
+                            .h(px(crate::rows::suggest_code_h(*rows)))
+                            .child(
+                                div()
+                                    .pl(px(8.))
+                                    .pt(px(8.))
+                                    .text_color(rgb(t.diff.add_rail))
+                                    .child("+"),
+                            )
+                            .child(
+                                div().flex_1().min_w_0().h_full().child(
+                                    gpui_component::input::Textarea::new(code)
+                                        .appearance(false)
+                                        .h_full()
+                                        .text_size(code_px()),
+                                ),
+                            ),
                     ),
             )
-            // What happens to it, for someone suggesting the first time.
-            .child(
-                div()
-                    .h(px(crate::rows::SUGGEST_HINT_H))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(components::fs(13.))
-                    .text_color(rgb(t.colors.muted))
-                    .child("The author can apply this code in one click."),
-            )
     });
+    let enabled = ui.changed && !ui.busy;
     div()
         .h(px(full))
         .overflow_hidden()
         .flex_none()
-        .px(px(14.))
-        .py(px(10.))
+        .px(px(12.))
+        .py(px(8.))
         .child(
-            // A fixed-height card the row reveals like a drawer: nothing
-            // inside squashes while it opens (T-116).
             div()
-                .flex_none()
-                .h(px(full - 20.))
-                .rounded(px(crate::settings::rr(12.)))
-                .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
+                .h_full()
+                .rounded(px(10.))
                 .bg(rgba(t.colors.glass_subtle))
                 .p(px(10.))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .when(ui.suggest.is_some(), |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .h(px(20.))
-                            .text_size(components::fs(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(t.colors.ink))
-                            .child("Review comment (optional)"),
-                    )
-                })
+                .children(suggestion)
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .rounded(px(crate::settings::rr(8.)))
+                        .rounded(px(8.))
                         .border_1()
-                        .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
-                        .bg(rgba(t.colors.glass_subtle))
+                        .border_color(rgba(t.colors.hairline_strong))
+                        .bg(rgb(t.colors.sunken))
                         .child(
                             div().flex_1().min_h_0().child(
                                 gpui_component::input::Textarea::new(ui.field)
@@ -989,7 +994,70 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             )
                         }),
                 )
-                .children(suggestion),
+                .when(ui.suggest.is_some(), |d| {
+                    d.child(
+                        div()
+                            .h(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .when(ui.undo && !ui.busy, |d| {
+                                d.child(
+                                    div()
+                                        .id("undo-suggestion")
+                                        .cursor_pointer()
+                                        .text_color(rgb(t.colors.brand))
+                                        .child("Undo")
+                                        .on_click(|_, w, cx| {
+                                            crate::chrome::send(w, Box::new(UndoSuggestion), cx)
+                                        }),
+                                )
+                            })
+                            .child(div().flex_1())
+                            .child(
+                                tool(
+                                    "cancel-suggestion",
+                                    None,
+                                    "Cancel".into(),
+                                    "Cancel",
+                                    "esc",
+                                    t.colors.muted,
+                                )
+                                .on_click(|_, w, cx| {
+                                    crate::chrome::send(w, Box::new(CancelComment), cx)
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .id("add-suggestion")
+                                    .h(px(24.))
+                                    .px(px(9.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(crate::settings::rr(6.)))
+                                    .text_size(components::fs(12.))
+                                    .child("Add suggestion")
+                                    .when(!enabled, |d| {
+                                        d.bg(rgb(t.colors.sunken2)).text_color(rgb(t.colors.muted))
+                                    })
+                                    .when(enabled, |d| {
+                                        d.cursor_pointer()
+                                            .tooltip(components::tooltip(
+                                                t,
+                                                "Add suggestion to review",
+                                                Some("⌘↵"),
+                                            ))
+                                            .bg(rgb(t.colors.accent))
+                                            .text_color(rgb(t.colors.brand_fg))
+                                            .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                            .on_click(|_, w, cx| {
+                                                crate::chrome::send(w, Box::new(AddToReview), cx)
+                                            })
+                                    }),
+                            ),
+                    )
+                }),
         )
 }
 
@@ -1622,9 +1690,75 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     ),
             )
         })
+        .when(cx.compact, |d| {
+            let (mut adds, mut dels) = (0, 0);
+            for &i in &card.hunks {
+                for l in &cx.s.hunks[cx.hunks[i].k].lines {
+                    match l.kind {
+                        diff::LineKind::Add => adds += 1,
+                        diff::LineKind::Del => dels += 1,
+                        _ => {}
+                    }
+                }
+            }
+            let reviewed = cx.hunks[target].approved;
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(components::fs(12.))
+                    .child(
+                        div()
+                            .text_color(rgb(t.diff.add_rail))
+                            .child(format!("+{adds}")),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(t.diff.del_rail))
+                            .child(format!("−{dels}")),
+                    )
+                    .when_some(cx.on_row.clone().filter(|_| !cx.typing), |d, on| {
+                        d.child(
+                            div()
+                                .id(("compact-reviewed", target))
+                                .cursor_pointer()
+                                .flex()
+                                .gap(px(5.))
+                                .items_center()
+                                .px(px(6.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                                .text_color(rgb(if reviewed {
+                                    t.colors.success
+                                } else {
+                                    t.colors.muted
+                                }))
+                                .child(components::icon(
+                                    Icon::Check,
+                                    14.,
+                                    if reviewed {
+                                        t.colors.success
+                                    } else {
+                                        t.colors.muted
+                                    },
+                                ))
+                                .child(if reviewed {
+                                    "Reviewed"
+                                } else {
+                                    "Mark reviewed"
+                                })
+                                .on_click(move |_, _, app| {
+                                    on(RowAction::Review(target, reviewed), app)
+                                }),
+                        )
+                    }),
+            )
+        })
         // A state, not buttons: the keys for this change are in the footer
         // (user, 2026-12-15: the header's buttons repeated them).
-        .when(approved, |d| {
+        .when(approved && !cx.compact, |d| {
             d.child(
                 div()
                     .flex_none()

@@ -14,6 +14,7 @@ use std::sync::{OnceLock, RwLock};
 pub struct Settings {
     /// The ACP agent to start (`PINCHLINE_AGENT_CMD`).
     pub agent_cmd: Option<String>,
+    pub agent_model: Option<String>,
     /// Opacity of the dark tint over the blurred desktop, 0–255
     /// (`PINCHLINE_GLASS_TINT`, hex).
     pub glass_tint: Option<u8>,
@@ -86,6 +87,7 @@ impl Settings {
     pub fn defaults() -> Self {
         Self {
             agent_cmd: Some(agent::acp::DEFAULT_AGENT_CMD.to_string()),
+            agent_model: None,
             glass_tint: Some(crate::chrome::GLASS_TINT),
             backdrop: Some("solid".into()),
             workspace: None,
@@ -199,6 +201,30 @@ fn resolve<T>(env: Option<T>, file: Option<T>, default: T) -> T {
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+}
+
+pub fn agent_model() -> Option<String> {
+    if env("PINCHLINE_AGENT_CMD").is_some() {
+        None
+    } else {
+        get().agent_model
+    }
+}
+
+pub fn agent_label(cmd: &str) -> String {
+    let base = with_model(cmd, "");
+    AGENTS
+        .iter()
+        .find(|(_, c)| *c == base)
+        .map(|(name, _)| name.to_string())
+        .unwrap_or_else(|| {
+            let first = cmd.split_whitespace().next().unwrap_or("agent");
+            std::path::Path::new(first)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("agent")
+                .to_string()
+        })
 }
 
 pub fn agent_cmd() -> String {

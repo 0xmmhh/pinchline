@@ -25,15 +25,13 @@ pub fn composer_h(rows: u8) -> f32 {
     COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
 }
 
-/// The composer's suggested-change box with `code` rows of code: its label
-/// row, the field (padding 16) and the hint under it, with their gaps and
-/// the gap above; less the comment row it saves (the comment, only a reason
-/// then, gets two rows instead of three).
-pub fn suggest_box_h(code: u8) -> f32 {
-    SUGGEST_LABEL_H + 6. + suggest_code_h(code) + 6. + SUGGEST_HINT_H + 8. - LINE_H
+/// Reserve room for the original, the replacement and the two action rows.
+pub fn suggest_box_h(code: u8, original: usize) -> f32 {
+    8. + suggest_code_h(code) + original_h(original)
 }
-pub const SUGGEST_HINT_H: f32 = 18.;
-pub const SUGGEST_LABEL_H: f32 = 24.;
+pub fn original_h(lines: usize) -> f32 {
+    12. + lines.clamp(1, 3) as f32 * LINE_H
+}
 pub fn suggest_code_h(code: u8) -> f32 {
     f32::from(code.max(1)) * LINE_H + 16.
 }

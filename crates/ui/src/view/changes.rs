@@ -1444,6 +1444,7 @@ impl AppView {
             })
             .collect();
         let cx = diffview::Ctx {
+            compact: self.compact_review(),
             s: &self.s,
             hunks: &states,
             cursor: cur.map(|h| {
@@ -1485,7 +1486,9 @@ impl AppView {
                         .suggesting
                         .then_some(self.suggest_field.as_ref())
                         .flatten()
-                        .map(|f| (f, self.suggest_label(), self.suggest_rows)),
+                        .map(|f| (f, self.suggest_original.clone(), self.suggest_rows)),
+                    changed: self.suggest_changed,
+                    undo: self.suggest_undo.is_some(),
                     busy: self.suggest_busy,
                     ai: self.agent_available(),
                 }),
@@ -1784,8 +1787,8 @@ impl AppView {
                     .flex_none()
                     .w_full()
                     .overflow_hidden()
-                    .px(px(16.))
-                    .py(px(8.))
+                    .px(px(if self.compact_review() { 8. } else { 16. }))
+                    .py(px(if self.compact_review() { 3. } else { 8. }))
                     .flex()
                     .flex_col()
                     .child(
@@ -1795,55 +1798,66 @@ impl AppView {
                             .gap(px(3.))
                             .flex_1()
                             .min_w_0()
+                            .when(!self.compact_review() || status.is_some(), |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .h(px(32.))
+                                        .child({
+                                            // The step's changed lines, green and
+                                            // red as in the diff (user, 2026-12-07).
+                                            let (added, deleted) = self.step_lines(step);
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(10.))
+                                                .text_size(crate::components::fs(12.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .child(div().text_color(rgb(t.colors.brand)).child(
+                                                    format!(
+                                                        "Step {} of {}",
+                                                        step + 1,
+                                                        self.nav.total_steps
+                                                    ),
+                                                ))
+                                                .child(
+                                                    div().text_color(rgb(t.diff.add_rail)).child(
+                                                        format!("+{}", queue::count(added as u64)),
+                                                    ),
+                                                )
+                                                .child(
+                                                    div().text_color(rgb(t.diff.del_rail)).child(
+                                                        format!(
+                                                            "−{}",
+                                                            queue::count(deleted as u64)
+                                                        ),
+                                                    ),
+                                                )
+                                        })
+                                        .children(status)
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .when(!self.sidebar_shown(), |d| {
+                                                    d.child(self.summary_button())
+                                                })
+                                                .child(self.view_switch(cx)),
+                                        ),
+                                )
+                            })
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .h(px(32.))
-                                    .child({
-                                        // The step's changed lines, green and
-                                        // red as in the diff (user, 2026-12-07).
-                                        let (added, deleted) = self.step_lines(step);
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.))
-                                            .text_size(crate::components::fs(12.))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .child(div().text_color(rgb(t.colors.brand)).child(
-                                                format!(
-                                                    "Step {} of {}",
-                                                    step + 1,
-                                                    self.nav.total_steps
-                                                ),
-                                            ))
-                                            .child(
-                                                div().text_color(rgb(t.diff.add_rail)).child(
-                                                    format!("+{}", queue::count(added as u64)),
-                                                ),
-                                            )
-                                            .child(div().text_color(rgb(t.diff.del_rail)).child(
-                                                format!("−{}", queue::count(deleted as u64)),
-                                            ))
-                                    })
-                                    .children(status)
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .when(!self.sidebar_shown(), |d| {
-                                                d.child(self.summary_button())
-                                            })
-                                            .child(self.view_switch(cx)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(components::fs(21.))
+                                    .text_size(components::fs(if self.compact_review() {
+                                        17.
+                                    } else {
+                                        21.
+                                    }))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .line_clamp(2)
                                     .text_ellipsis()
@@ -1914,7 +1928,11 @@ impl AppView {
                             }),
                     ),
             )
-            .child(div().h(px(CARD_GAP)).flex_none())
+            .child(
+                div()
+                    .h(px(if self.compact_review() { 6. } else { CARD_GAP }))
+                    .flex_none(),
+            )
             .child(
                 div()
                     .relative()
@@ -2011,6 +2029,22 @@ impl AppView {
             return self
                 .search_bar(cx)
                 .map(|d| d.flex_none().h(px(FOOTER_H)).overflow_hidden());
+        }
+        if self.compact_review() && !self.in_composer() && self.visual.is_none() {
+            let p = self.progress();
+            return Some(
+                div()
+                    .flex_none()
+                    .h(px(38.))
+                    .flex()
+                    .px(px(10.))
+                    .items_center()
+                    .justify_between()
+                    .text_size(components::fs(13.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(format!("{} of {} changes reviewed", p.approved, p.total))
+                    .child(self.summary_button()),
+            );
         }
         let keys = self.key_bar_shown() || self.visual.is_some();
         let ask = !(self.s.pr.is_some() && self.progress().is_complete() && self.win_w < 720.)

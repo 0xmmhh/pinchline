@@ -1,7 +1,7 @@
 //! The settings panel (T-090): `⌘,` (or the gear in the queue) opens it
 //! over any screen. `j`/`k` pick a row, `h`/`l` (or ←/→, or a click on the
 //! arrows) change its value, which applies and is saved at once. `↵` on a
-//! text row (agent command, model, instructions) edits it. The model here is
+//! text row edits it. Agent and model open choice lists. The model here is
 //! pure; `view/` owns the text field and the keys.
 
 use crate::assets::Icon;
@@ -13,21 +13,17 @@ use shell::Theme;
 use std::rc::Rc;
 
 impl Item {
-    /// Rows edited as text (↵); the agent row also cycles presets.
+    /// Rows edited as text (↵).
     pub fn is_text(self) -> bool {
-        matches!(
-            self,
-            Item::Agent | Item::Model | Item::Instructions | Item::DescInstructions
-        )
+        matches!(self, Item::Instructions | Item::DescInstructions)
     }
 
     /// What the text field starts with when editing this row.
     pub fn text(self, s: &Settings) -> String {
         match self {
-            Item::Model => settings::model_of(&value(s, Item::Agent)).unwrap_or_default(),
             Item::Instructions => s.instructions.clone().unwrap_or_default(),
             Item::DescInstructions => s.desc_instructions.clone().unwrap_or_default(),
-            _ => value(s, Item::Agent),
+            _ => String::new(),
         }
     }
 
@@ -35,8 +31,6 @@ impl Item {
     pub fn set_text(self, s: &mut Settings, text: &str) {
         let text = text.trim();
         match self {
-            Item::Agent => s.agent_cmd = (!text.is_empty()).then(|| text.to_string()),
-            Item::Model => s.agent_cmd = Some(settings::with_model(&value(s, Item::Agent), text)),
             Item::Instructions => s.instructions = (!text.is_empty()).then(|| text.to_string()),
             Item::DescInstructions => {
                 s.desc_instructions = (!text.is_empty()).then(|| text.to_string())
@@ -161,7 +155,7 @@ const TINT_STEP: i32 = 16;
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
-            Item::Agent => "Agent",
+            Item::Agent => "Review agent",
             Item::Model => "Model",
             Item::Strictness => "Review strictness",
             Item::Explain => "Explain for",
@@ -187,8 +181,10 @@ impl Item {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Item::Agent => "Pick an installed agent (‹ ›), or ↵ to type a command",
-            Item::Model => "Passed as --model; empty = the agent's default",
+            Item::Agent => {
+                "Creates review steps, answers your questions and suggests code changes."
+            }
+            Item::Model => "Choose a model offered by the review agent or use its default.",
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
             Item::Explain => {
                 "How the AI summary and steps are written: Plain, Junior or Expert. Same content"
@@ -222,7 +218,17 @@ impl Item {
     }
 }
 
+pub struct Choices {
+    pub item: Item,
+    pub selected: usize,
+    pub models: Vec<agent::acp::Model>,
+    pub message: String,
+    pub request: std::sync::Arc<()>,
+}
+
 pub struct Panel {
+    pub choices: Option<Choices>,
+    pub model_name: Option<String>,
     pub sel: usize,
     /// Interface fonts to cycle through; `None` = the system font.
     pub ui_fonts: Vec<Option<String>>,
@@ -257,6 +263,8 @@ impl Panel {
                 .collect(),
             code_fonts,
             agents,
+            choices: None,
+            model_name: None,
             editing: None,
             error: None,
             query: String::new(),
@@ -315,6 +323,7 @@ impl Panel {
                 }
                 // Compare without the model: switching agents drops it.
                 let cur = settings::with_model(&value(s, Item::Agent), "");
+                s.agent_model = None;
                 s.agent_cmd = Some(cycle(&cmds, &cur.as_str(), d).to_string());
                 true
             }
@@ -471,9 +480,11 @@ pub fn value(s: &Settings, item: Item) -> String {
             .agent_cmd
             .clone()
             .unwrap_or_else(|| agent::acp::DEFAULT_AGENT_CMD.into()),
-        Item::Model => {
-            settings::model_of(&value(s, Item::Agent)).unwrap_or_else(|| "Agent's default".into())
-        }
+        Item::Model => s
+            .agent_model
+            .clone()
+            .or_else(|| settings::model_of(&value(s, Item::Agent)))
+            .unwrap_or_else(|| "Agent's default".into()),
         Item::Explain => s
             .explain
             .as_deref()
@@ -557,6 +568,9 @@ pub fn value(s: &Settings, item: Item) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Select(usize),
+    Choose(Item),
+    Pick(usize),
+    Back,
     Change(usize, i32),
     /// Edit the text row at this index.
     Edit(usize),
@@ -613,6 +627,138 @@ fn footer_btn(
         .child(components::hint(t, cap, label))
 }
 
+impl Panel {
+    pub fn choices_len(&self, item: Item) -> usize {
+        if item == Item::Agent {
+            self.agents.len()
+        } else {
+            self.choices.as_ref().map_or(1, |c| c.models.len() + 1)
+        }
+    }
+
+    pub fn apply_choice(&mut self, s: &mut Settings, index: usize) -> bool {
+        let Some(c) = self.choices.as_ref() else {
+            return false;
+        };
+        if c.item == Item::Agent {
+            let Some((_, cmd)) = self.agents.get(index) else {
+                return false;
+            };
+            if settings::with_model(&value(s, Item::Agent), "") == *cmd {
+                return false;
+            }
+            s.agent_cmd = Some(cmd.to_string());
+            s.agent_model = None;
+            self.model_name = None;
+        } else {
+            if index > c.models.len() {
+                return false;
+            }
+            let choice = index.checked_sub(1).map(|i| &c.models[i]);
+            if let Some(cmd) = &s.agent_cmd
+                && settings::model_of(cmd).is_some()
+            {
+                s.agent_cmd = Some(settings::with_model(cmd, ""));
+            }
+            s.agent_model = choice.map(|m| m.id.clone());
+            self.model_name = choice.map(|m| m.name.clone());
+        }
+        true
+    }
+}
+
+fn choice_list(
+    t: &Theme,
+    panel: &Panel,
+    choices: &Choices,
+    scroll: &gpui::ScrollHandle,
+    on: &Handler,
+) -> gpui::Div {
+    let back = on.clone();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
+        .occlude()
+        .p(px(16.))
+        .child(
+            div()
+                .w(px(440.))
+                .max_w_full()
+                .max_h_full()
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(14.))
+                .bg(rgb(t.colors.surface))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(choices.item.label()),
+                        )
+                        .child(
+                            div()
+                                .id("back-settings")
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| back(Event::Back, cx))
+                                .child(components::hint(t, "esc", "back")),
+                        ),
+                )
+                .when(!choices.message.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(components::fs(13.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(choices.message.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .id("agent-choices")
+                        .track_scroll(scroll)
+                        .min_h_0()
+                        .max_h(px(430.))
+                        .overflow_y_scroll()
+                        .children((0..panel.choices_len(choices.item)).map(|i| {
+                            let pick = on.clone();
+                            let label = if choices.item == Item::Agent {
+                                panel.agents[i].0.to_string()
+                            } else if i == 0 {
+                                "Agent default".into()
+                            } else {
+                                choices.models[i - 1].name.clone()
+                            };
+                            div()
+                                .id(("agent-option", i))
+                                .cursor_pointer()
+                                .px(px(12.))
+                                .py(px(9.))
+                                .rounded(px(8.))
+                                .when(i == choices.selected, |d| {
+                                    d.bg(rgba(t.colors.glass_hover))
+                                        .text_color(rgb(t.colors.brand))
+                                })
+                                .hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                                .on_click(move |_, _, cx| pick(Event::Pick(i), cx))
+                                .child(label)
+                        })),
+                ),
+        )
+}
+
 pub fn render(
     t: &Theme,
     panel: &Panel,
@@ -621,6 +767,9 @@ pub fn render(
     scroll: &gpui::ScrollHandle,
     on: &Handler,
 ) -> gpui::Div {
+    if let Some(choices) = &panel.choices {
+        return choice_list(t, panel, choices, scroll, on);
+    }
     let mut field = field;
     let shown_rows = panel.visible(s);
     let rows = ITEMS
@@ -636,6 +785,22 @@ pub fn render(
                     .flex_1()
                     .min_w_0()
                     .children(field.take())
+                    .into_any_element()
+            } else if matches!(item, Item::Agent | Item::Model) {
+                let shown = if item == Item::Agent {
+                    settings::agent_label(&value(s, item))
+                } else {
+                    panel.model_name.clone().unwrap_or_else(|| value(s, item))
+                };
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(div().min_w_0().truncate().child(shown))
+                    .child(components::icon(Icon::ChevronsUpDown, 15., t.colors.muted))
                     .into_any_element()
             } else if item.is_text() {
                 let mono = !matches!(item, Item::Instructions | Item::DescInstructions);
@@ -660,10 +825,6 @@ pub fn render(
                                     .text_size(crate::components::fs(13.))
                             })
                             .child(shown)
-                    })
-                    .when(item == Item::Agent && panel.agents.len() > 1, |d| {
-                        d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
-                            .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
                     })
                     .child(arrow(t, ("set-edit", i), "Edit", Event::Edit(i), on))
                     .into_any_element()
@@ -696,7 +857,11 @@ pub fn render(
                 .justify_between()
                 .gap(px(16.))
                 .px(px(14.))
-                .py(px(7.))
+                .py(px(if matches!(item, Item::Agent | Item::Model) {
+                    18.
+                } else {
+                    7.
+                }))
                 .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(0))
@@ -704,7 +869,19 @@ pub fn render(
                     d.bg(rgba(t.colors.glass_hover))
                         .border_color(rgba(t.colors.hairline_strong))
                 })
-                .on_click(move |_, _, cx| select(Event::Select(i), cx))
+                .when(matches!(item, Item::Agent | Item::Model), |d| {
+                    d.cursor_pointer()
+                })
+                .on_click(move |_, _, cx| {
+                    select(
+                        if matches!(item, Item::Agent | Item::Model) {
+                            Event::Choose(item)
+                        } else {
+                            Event::Select(i)
+                        },
+                        cx,
+                    )
+                })
                 .child(
                     div()
                         .flex()
@@ -733,7 +910,11 @@ pub fn render(
                         .rounded(px(8.))
                         .bg(rgb(t.colors.sunken))
                         .px(px(8.))
-                        .py(px(4.))
+                        .py(px(if matches!(item, Item::Agent | Item::Model) {
+                            11.
+                        } else {
+                            4.
+                        }))
                         .text_size(crate::components::fs(14.))
                         .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                         .child(value),
@@ -1072,9 +1253,23 @@ mod tests {
         p.change(&mut s, Item::Agent, 1);
         assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
         assert_eq!(value(&s, Item::Model), "Agent's default");
-        Item::Model.set_text(&mut s, "gpt-5");
-        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp --model gpt-5"));
-        assert_eq!(Item::Model.text(&s), "gpt-5");
+        assert!(!Item::Model.is_text() && !Item::Agent.is_text());
+        let mut p = p;
+        p.choices = Some(Choices {
+            item: Item::Model,
+            selected: 0,
+            models: vec![agent::acp::Model {
+                id: "provider/model".into(),
+                name: "Example".into(),
+            }],
+            message: String::new(),
+            request: Default::default(),
+        });
+        assert!(p.apply_choice(&mut s, 1));
+        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
+        assert_eq!(s.agent_model.as_deref(), Some("provider/model"));
+        assert!(p.change(&mut s, Item::Agent, 1));
+        assert_eq!(s.agent_model, None);
 
         p.change(&mut s, Item::Strictness, 1);
         assert_eq!(value(&s, Item::Strictness), "Strict");
