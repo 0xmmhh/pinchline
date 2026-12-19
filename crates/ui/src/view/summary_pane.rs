@@ -1,30 +1,25 @@
-//! The AI summary beside the code (user, 2026-12-15, D1 in
-//! `notes-summary-mock.html`): `d` opens it where Ask opens, so the code
-//! stays in view. Two tabs, the agent's summary with its notes as a list,
-//! and the PR's description. In it `j/k` move through the notes, `↵` goes
-//! to one (the pane stays open and the keys go back to the code), `⇥`
-//! switches the tabs, `esc` closes it; `d` gives it the keys again, or
-//! closes it when it has them.
+//! Summary and private notes replace the review steps while open.
 
 use super::changes::{note_group, note_headline};
 use super::*;
 
 impl AppView {
-    /// `d`: open the pane with the keys, give it the keys back, or close it.
+    /// Toggle between the summary and review steps.
     pub(super) fn toggle_summary(&mut self) {
         self.side_overlay = false;
         if !self.summary_open {
             self.summary_open = true;
+            self.summary_desc =
+                self.s.pr.is_some() && self.s.summary.trim().is_empty() && self.s.notes.is_empty();
+            self.summary_scroll.set_offset(gpui::Point::default());
             self.summary_keys = true;
             self.summary_cur = 0;
-            // One pane on the right at a time.
+            // Return keyboard focus from chat to the summary.
             if self.ask_open {
                 self.ask_open = false;
                 self.composing = None;
                 self.focus_field = Some(None);
             }
-        } else if !self.summary_keys {
-            self.summary_keys = true;
         } else {
             self.close_summary();
         }
@@ -62,7 +57,7 @@ impl AppView {
         }
         let notes = self.summary_notes();
         match a {
-            KeyAction::NextTab | KeyAction::PrevTab => {
+            KeyAction::NextTab | KeyAction::PrevTab if self.s.pr.is_some() => {
                 self.summary_desc = !self.summary_desc;
                 self.summary_cur = 0;
                 self.summary_scroll.set_offset(gpui::Point::default());
@@ -86,7 +81,7 @@ impl AppView {
             | KeyAction::GoBottom => scroll_by(&self.summary_scroll, a),
             KeyAction::Confirm if !self.summary_desc => {
                 if let Some(&(index, ..)) = notes.get(self.summary_cur) {
-                    self.summary_keys = false;
+                    self.close_summary();
                     self.open_ai_note(index, cx);
                 }
             }
@@ -102,151 +97,50 @@ impl AppView {
 
     pub(super) fn render_summary_pane(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let name = agent_name();
-        let tab = |id: &'static str, label: &'static str, on: bool, desc: bool| {
-            div()
-                .id(id)
-                .cursor_pointer()
-                .px(px(10.))
-                .py(px(3.))
-                .rounded(px(crate::settings::rr(6.)))
-                .text_size(crate::components::fs(13.))
-                .when(on, |d| {
-                    d.bg(rgba(t.colors.glass_hover))
-                        .text_color(rgb(t.colors.ink))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                })
-                .when(!on, |d| d.text_color(rgb(t.colors.muted)))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.summary_desc = desc;
-                    this.summary_keys = true;
-                    this.summary_scroll.set_offset(gpui::Point::default());
-                    cx.notify();
-                }))
-        };
-        let header = div()
-            .px(px(14.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .border_b_1()
-            .border_color(rgba(t.colors.hairline))
-            .child(components::agent_icon(t, &name, 18.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .p(px(2.))
-                    .gap(px(2.))
-                    .rounded(px(crate::settings::rr(8.)))
-                    .border_1()
-                    .border_color(rgba(t.colors.hairline_strong))
-                    .child(tab("summary-tab", "Summary", !self.summary_desc, false))
-                    .child(tab(
-                        "summary-desc-tab",
-                        "Description",
-                        self.summary_desc,
-                        true,
-                    )),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("summary-close")
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(crate::components::fs(13.))
-                    .text_color(rgb(t.colors.muted))
-                    .child("Close")
-                    .child(self.keycap(&self.keymap.label(KeyAction::ReadDescription)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_summary();
-                        cx.notify();
-                    })),
-            );
         let body = if self.summary_desc {
             self.summary_description()
         } else {
             self.summary_body(cx)
         };
-        let hints: Vec<(String, &str)> = if !self.summary_keys {
-            vec![(self.keymap.label(KeyAction::ReadDescription), "keys here")]
-        } else if self.summary_desc {
-            vec![
-                (
-                    format!(
-                        "{} {}",
-                        self.keymap.label(KeyAction::MoveDown),
-                        self.keymap.label(KeyAction::MoveUp)
-                    ),
-                    "scroll",
-                ),
-                ("⇥".into(), "summary"),
-                ("esc".into(), "close"),
-            ]
-        } else {
-            vec![
-                (
-                    format!(
-                        "{} {}",
-                        self.keymap.label(KeyAction::MoveDown),
-                        self.keymap.label(KeyAction::MoveUp)
-                    ),
-                    "move",
-                ),
-                ("↵".into(), "go to the note"),
-                ("⇥".into(), "description"),
-                ("esc".into(), "close"),
-            ]
-        };
-        let footer = div()
-            .px(px(14.))
-            .h(px(40.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .border_t_1()
-            .border_color(rgba(t.colors.hairline))
-            .children(hints.iter().map(|(cap, label)| self.hint(cap, label)));
         div()
-            .w(px(ASK_W))
-            .flex_none()
-            .h_full()
-            .pt(px(self.ask_top()))
-            .pr(px(12.))
-            .pb(px(12.))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
             .child(
-                self.card()
-                    .size_full()
+                div()
+                    .id("summary-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&self.summary_scroll)
+                    .overflow_y_scroll()
+                    .px(px(4.))
                     .flex()
                     .flex_col()
-                    // The pane has the keys: its frame says so.
-                    .when(self.summary_keys, |d| {
-                        d.border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
-                    })
-                    .child(header)
-                    .child(
-                        div()
-                            .id("summary-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .track_scroll(&self.summary_scroll)
-                            .overflow_y_scroll()
-                            .px(px(18.))
-                            .py(px(18.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .text_size(crate::components::fs(14.))
-                            .children(body),
-                    )
-                    .child(footer),
+                    .gap(px(6.))
+                    .text_size(components::fs(13.))
+                    .children(body),
             )
+            .when(self.s.pr.is_some(), |d| {
+                d.child(
+                    div()
+                        .id("summary-description")
+                        .cursor_pointer()
+                        .text_color(rgb(t.colors.muted))
+                        .text_size(components::fs(12.))
+                        .child(if self.summary_desc {
+                            "Show summary"
+                        } else {
+                            "PR description"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.summary_keys = true;
+                            this.summary_key(KeyAction::NextTab, cx);
+                            cx.notify()
+                        })),
+                )
+            })
     }
 
     /// The summary and the notes, one child a row (`summary_key` scrolls to
@@ -340,6 +234,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.summary_cur = row;
                         this.summary_keys = false;
+                        this.close_summary();
                         this.open_ai_note(index, cx);
                     }))
                     .into_any_element(),

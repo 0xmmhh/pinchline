@@ -507,14 +507,9 @@ impl AppView {
         true
     }
 
-    /// Escape stops generation first, preserving the comment.
+    /// Closing the editor also invalidates a pending request.
     pub(super) fn cancel_inline(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.suggest_busy {
-            self.suggest_busy = false;
-            self.suggest_gen += 1;
-        } else {
-            self.cancel_composer();
-        }
+        self.cancel_composer();
         cx.notify();
         true
     }

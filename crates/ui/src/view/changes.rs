@@ -1527,7 +1527,7 @@ impl AppView {
                     } else {
                         !field.read(app).value().trim().is_empty()
                     },
-                    undo: self.suggest_undo.is_some(),
+                    proposal: self.suggest_proposal.as_ref(),
                     busy: self.suggest_busy,
                     ai: self.agent_available(),
                 }),
@@ -1725,8 +1725,7 @@ impl AppView {
                 Some(&key),
             ))
             .child(components::icon(Icon::Sparkles, 13., t.colors.brand))
-            .child("AI Summary")
-            .child(components::keycap(t, key))
+            .child("AI summary")
             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
     }
 
@@ -1883,9 +1882,10 @@ impl AppView {
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(8.))
-                                                .when(!self.sidebar_shown(), |d| {
-                                                    d.child(self.summary_button())
-                                                })
+                                                .when(
+                                                    !self.sidebar_shown() && !self.compact_review(),
+                                                    |d| d.child(self.summary_button()),
+                                                )
                                                 .child(self.view_switch(cx)),
                                         ),
                                 )
@@ -2089,8 +2089,8 @@ impl AppView {
                     .justify_between()
                     .text_size(components::fs(13.))
                     .text_color(rgb(t.colors.muted))
-                    .child(format!("{} of {} changes reviewed", p.approved, p.total))
-                    .child(self.summary_button()),
+                    .child(format!("{} of {} reviewed", p.approved, p.total))
+                    .when(!self.summary_open, |d| d.child(self.summary_button())),
             );
         }
         let keys = self.key_bar_shown() || self.visual.is_some();
@@ -2147,7 +2147,7 @@ impl AppView {
                 )
                 .child(self.act_btn("visual-esc", "esc", "cancel", || Box::new(VisualEscAct)));
         } else if self.in_composer() && self.suggest_busy {
-            row = row.child(self.act_btn("dock-stop", "esc", "stop suggestion", || {
+            row = row.child(self.act_btn("dock-stop", "esc", "cancel suggestion", || {
                 Box::new(CancelAct)
             }));
         } else if keys && self.in_composer() {

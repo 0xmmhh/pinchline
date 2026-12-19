@@ -35,6 +35,7 @@ pub struct Settings {
     /// The interface's text size in px (everything but code, T-156);
     /// 14 is the size the layout was drawn for.
     pub ui_size: Option<u8>,
+    pub pane_style: Option<String>,
     /// "unified" (default) or "split" (T-106).
     pub diff_view: Option<String>,
     /// Wrap long lines instead of scrolling them sideways (T-124).
@@ -97,6 +98,7 @@ impl Settings {
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
             ui_size: Some(DEFAULT_UI_SIZE),
+            pane_style: Some("inset".into()),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
             ai_notes: Some(true),
@@ -219,11 +221,15 @@ pub fn agent_label(cmd: &str) -> String {
         .map(|(name, _)| name.to_string())
         .unwrap_or_else(|| {
             let first = cmd.split_whitespace().next().unwrap_or("agent");
-            std::path::Path::new(first)
+            let stem = std::path::Path::new(first)
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or("agent")
-                .to_string()
+                .unwrap_or("agent");
+            if stem.eq_ignore_ascii_case("codex-acp") {
+                "Codex".into()
+            } else {
+                stem.to_owned()
+            }
         })
 }
 

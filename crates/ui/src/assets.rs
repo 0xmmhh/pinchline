@@ -24,6 +24,7 @@ pub enum Icon {
     GitPullRequest,
     Github,
     House,
+    List,
     Inbox,
     MessageSquare,
     PanelLeft,
@@ -54,6 +55,7 @@ impl Icon {
             Icon::GitPullRequest => "icons/git-pull-request.svg",
             Icon::Github => "icons/github.svg",
             Icon::House => "icons/house.svg",
+            Icon::List => "icons/list.svg",
             Icon::Inbox => "icons/inbox.svg",
             Icon::MessageSquare => "icons/message-square.svg",
             Icon::PanelLeft => "icons/panel-left.svg",
@@ -86,6 +88,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/git-pull-request.svg" => include_bytes!("../assets/icons/git-pull-request.svg"),
         "icons/github.svg" => include_bytes!("../assets/icons/github.svg"),
         "icons/house.svg" => include_bytes!("../assets/icons/house.svg"),
+        "icons/list.svg" => include_bytes!("../assets/icons/list.svg"),
         "icons/inbox.svg" => include_bytes!("../assets/icons/inbox.svg"),
         "icons/message-square.svg" => include_bytes!("../assets/icons/message-square.svg"),
         "icons/panel-left.svg" => include_bytes!("../assets/icons/panel-left.svg"),
@@ -97,6 +100,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/undo-2.svg" => include_bytes!("../assets/icons/undo-2.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
         // Agent logos, drawn in their own colours with `img`.
+        "logos/codex.svg" => include_bytes!("../assets/logos/codex.svg"),
         "logos/claude.svg" => include_bytes!("../assets/logos/claude.svg"),
         "logos/omp.svg" => include_bytes!("../assets/logos/omp.svg"),
         // For light palettes: the white bar vanished on them (UI review F).
@@ -138,6 +142,7 @@ pub const ALL_ICONS: &[Icon] = &[
     Icon::GitPullRequest,
     Icon::Github,
     Icon::House,
+    Icon::List,
     Icon::Inbox,
     Icon::MessageSquare,
     Icon::PanelLeft,
@@ -169,7 +174,12 @@ mod tests {
             }
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
-        for logo in ["logos/claude.svg", "logos/omp.svg", "logos/omp-light.svg"] {
+        for logo in [
+            "logos/codex.svg",
+            "logos/claude.svg",
+            "logos/omp.svg",
+            "logos/omp-light.svg",
+        ] {
             assert!(Assets.load(logo).unwrap().is_some(), "{logo}");
         }
         assert_eq!(Assets.list("icons/").unwrap().len(), ALL_ICONS.len());

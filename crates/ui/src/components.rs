@@ -27,9 +27,44 @@ pub fn fs(v: f32) -> gpui::Pixels {
     px((v * crate::settings::ui_scale()).round())
 }
 
-/// Keep the busy indicator static during background work.
+fn prefers_reduced_motion() -> bool {
+    use std::sync::OnceLock;
+    static SYSTEM: OnceLock<bool> = OnceLock::new();
+    *SYSTEM.get_or_init(|| {
+        // Tests must not depend on the machine's accessibility setting
+        // (the CI runner has "Reduce motion" on).
+        !cfg!(test)
+            && cfg!(target_os = "macos")
+            && shell::platform::command("defaults")
+                .args(["read", "com.apple.universalaccess", "reduceMotion"])
+                .output()
+                .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+    })
+}
+static SPINNER_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The waiting animation: a braille spinner frame, the same everywhere. It
+/// turns with the clock, so every spinner on screen is in step. Drawing one
+/// marks the frame, and the view asks for the next (`take_spinner_seen`).
 pub fn spinner() -> &'static str {
-    "…"
+    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    // A spinner says "busy", it is not decoration: it turns even with
+    // Animations off, unless the reviewer asked for reduced motion.
+    if prefers_reduced_motion() {
+        return "…";
+    }
+    SPINNER_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    let ms = EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as usize;
+    FRAMES[ms / 90 % FRAMES.len()]
+}
+
+/// Whether a spinner was drawn since the last call.
+pub fn take_spinner_seen() -> bool {
+    SPINNER_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
@@ -426,6 +461,14 @@ pub fn avatar(_t: &Theme, label: &str, size: f32, color: u32) -> Div {
 /// robot outline.
 pub fn agent_icon(t: &Theme, agent: &str, size: f32) -> gpui::AnyElement {
     let name = agent.to_ascii_lowercase();
+    if name.contains("codex") {
+        return svg()
+            .path("logos/codex.svg")
+            .flex_none()
+            .size(px(size))
+            .text_color(rgb(t.colors.ink))
+            .into_any_element();
+    }
     let logo = if name.contains("claude") {
         Some("logos/claude.svg")
     } else if name == "omp" || name.contains("oh-my-pi") {

@@ -106,7 +106,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(components::icon(Icon::Bot, 16., c.brand))
+                            .child(components::agent_icon(t, &agent_name(), 16.))
                             .child(
                                 div()
                                     .text_color(rgb(c.ink))

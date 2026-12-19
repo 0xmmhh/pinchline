@@ -50,7 +50,8 @@ gpui::actions!(
         AddToReview,
         CommentNow,
         CancelComment,
-        UndoSuggestion,
+        ApplySuggestion,
+        DismissSuggestion,
         SuggestChange,
         SuggestWithAi
     ]
@@ -175,7 +176,7 @@ pub struct SearchMark<'a> {
 pub struct ComposerUi<'a> {
     pub field: &'a gpui::Entity<gpui_component::input::TextareaState>,
     pub changed: bool,
-    pub undo: bool,
+    pub proposal: Option<&'a (String, String)>,
     /// Replacement editor, original code and visible line count.
     pub suggest: Option<(
         &'a gpui::Entity<gpui_component::input::TextareaState>,
@@ -776,6 +777,9 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 .text_color(rgb(color))
                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                 .tooltip(components::tooltip(t, tip, Some(key)))
+                .when(id == "comment-ai", |d| {
+                    d.child(components::agent_icon(t, cx.agent, 15.))
+                })
                 .children(icon.map(|i| components::icon(i, 13., color)))
                 .child(label)
         };
@@ -794,10 +798,11 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(7.))
             .child(
                 div()
-                    .h(px(26.))
+                    .px(px(10.))
+                    .h(px(36.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -815,8 +820,8 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                             tool(
                                 "stop-suggest",
                                 Some(Icon::X),
-                                "Stop".into(),
-                                "Stop generating",
+                                format!("{} Generating…", components::spinner()),
+                                "Cancel suggestion",
                                 "esc",
                                 t.colors.ink,
                             )
@@ -829,13 +834,13 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                         d.child(
                             tool(
                                 "comment-ai",
-                                Some(Icon::Sparkles),
+                                None,
                                 format!("Suggest with {}", cx.agent),
-                                "Generate replacement code",
+                                "Preview replacement code",
                                 "^⇧G",
-                                t.colors.brand,
+                                t.colors.ink,
                             )
-                            .bg(rgba(components::with_alpha(t.colors.brand, 0x20)))
+                            .bg(rgb(t.colors.sunken2))
                             .on_click(|_, w, cx| {
                                 crate::chrome::send(w, Box::new(SuggestWithAi), cx)
                             }),
@@ -844,7 +849,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
             )
             .child(
                 div()
-                    .rounded(px(8.))
+                    .flex_none()
                     .overflow_hidden()
                     .font_family(mono())
                     .text_size(code_px())
@@ -904,27 +909,111 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
         .h(px(full))
         .overflow_hidden()
         .flex_none()
-        .px(px(12.))
-        .py(px(8.))
+        .when(ui.suggest.is_none(), |d| d.px(px(12.)).py(px(8.)))
         .child(
             div()
                 .h_full()
-                .rounded(px(10.))
+                .when(ui.suggest.is_none(), |d| {
+                    d.rounded(px(10.)).p(px(6.)).gap(px(8.))
+                })
                 .bg(rgba(t.colors.glass_subtle))
-                .p(px(if ui.suggest.is_some() { 10. } else { 6. }))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
                 .children(suggestion)
+                .when_some(ui.proposal, |d, (code, why)| {
+                    d.child(
+                        div()
+                            .h(px(crate::rows::proposal_h(code)))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("proposal-scroll")
+                                    .overflow_y_scroll()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(
+                                        div()
+                                            .px(px(10.))
+                                            .py(px(5.))
+                                            .text_size(components::fs(13.))
+                                            .child(format!("{} proposal  {}", cx.agent, why)),
+                                    )
+                                    .child(
+                                        div()
+                                            .bg(rgb(t.diff.add_bg))
+                                            .px(px(10.))
+                                            .py(px(5.))
+                                            .font_family(mono())
+                                            .text_size(code_px())
+                                            .line_height(px(20.))
+                                            .child(code.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .h(px(34.))
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_end()
+                                    .px(px(10.))
+                                    .gap(px(6.))
+                                    .child(
+                                        tool(
+                                            "dismiss-suggestion",
+                                            None,
+                                            "Dismiss".into(),
+                                            "Keep my draft",
+                                            "",
+                                            t.colors.muted,
+                                        )
+                                        .on_click(
+                                            |_, w, cx| {
+                                                crate::chrome::send(
+                                                    w,
+                                                    Box::new(DismissSuggestion),
+                                                    cx,
+                                                )
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        tool(
+                                            "apply-suggestion",
+                                            None,
+                                            "Use change".into(),
+                                            "Replace draft code",
+                                            "",
+                                            t.colors.brand_fg,
+                                        )
+                                        .bg(rgb(t.colors.accent))
+                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .on_click(
+                                            |_, w, cx| {
+                                                crate::chrome::send(
+                                                    w,
+                                                    Box::new(ApplySuggestion),
+                                                    cx,
+                                                )
+                                            },
+                                        ),
+                                    ),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgba(t.colors.hairline_strong))
+                        .when(ui.suggest.is_none(), |d| {
+                            d.rounded(px(8.))
+                                .border_1()
+                                .border_color(rgba(t.colors.hairline_strong))
+                        })
                         .bg(rgb(t.colors.sunken))
                         .child(
                             div().flex_1().min_h_0().child(
@@ -956,18 +1045,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                 }),
                             )
                         })
-                        .when(ui.undo && !ui.busy, |d| {
-                            d.child(
-                                div()
-                                    .id("undo-suggestion")
-                                    .cursor_pointer()
-                                    .text_color(rgb(t.colors.brand))
-                                    .child("Undo")
-                                    .on_click(|_, w, cx| {
-                                        crate::chrome::send(w, Box::new(UndoSuggestion), cx)
-                                    }),
-                            )
-                        })
+                        .when(ui.suggest.is_some(), |d| d.px(px(8.)).h(px(36.)))
                         .child(div().flex_1())
                         .child(
                             tool(

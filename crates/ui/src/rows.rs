@@ -23,9 +23,13 @@ pub fn composer_h(rows: u8) -> f32 {
     COMPOSER_H + f32::from(rows.saturating_sub(1)) * LINE_H
 }
 
+/// Keep long proposals scrollable without reserving blank lines for short ones.
+pub fn proposal_h(code: &str) -> f32 {
+    74. + LINE_H * code.lines().count().clamp(1, 4) as f32
+}
 /// Reserve room for the original, the replacement and the two action rows.
 pub fn suggest_box_h(code: u8, original: usize) -> f32 {
-    52. + suggest_code_h(code) + original_h(original)
+    12. + suggest_code_h(code) + original_h(original)
 }
 pub fn original_h(lines: usize) -> f32 {
     12. + lines.clamp(1, 3) as f32 * LINE_H
