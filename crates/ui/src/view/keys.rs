@@ -312,7 +312,7 @@ impl AppView {
                     self.focus_field = Some(Some(Field::Filter));
                 }
                 KeyAction::Cancel if !self.queue.filter.is_empty() => self.drop_filter(),
-                KeyAction::BackToQueue => cx.quit(),
+                KeyAction::BackToQueue => self.nav.back(),
                 _ => {}
             },
             Screen::Description { .. } => match action {

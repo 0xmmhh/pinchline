@@ -433,7 +433,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
                 "Command palette: commands, steps, files, themes",
             ),
             (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
-            (KeyAction::BackToQueue, "Back one level / quit"),
+            (KeyAction::BackToQueue, "Back one level"),
             (
                 KeyAction::ReviewFirst,
                 "Start with the first PR waiting for you",
@@ -1365,7 +1365,7 @@ mod tests {
                     ("?", "All keys"),
                     ("⌘⇧P", "Command palette: commands, steps, files, themes"),
                     ("H", "Show or hide the key bar"),
-                    ("q", "Back one level / quit"),
+                    ("q", "Back one level"),
                     ("p", "Start with the first PR waiting for you"),
                     ("a", "Generate the AI summary of this PR"),
                     ("r", "Refresh from GitHub"),
