@@ -475,6 +475,9 @@ impl AppView {
             cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     let text = f.read(cx).value();
+                    if this.suggest_proposal.take().is_some() {
+                        cx.notify();
+                    }
                     let changed = !text.trim().is_empty() && text.as_ref() != this.suggest_original;
                     if changed != this.suggest_changed {
                         this.suggest_changed = changed;

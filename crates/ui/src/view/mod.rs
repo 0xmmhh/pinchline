@@ -131,9 +131,7 @@ fn step_title(title: &str) -> String {
     }
 }
 
-/// A step row's second line: how many of its files are reviewed, as
-/// "0/1 file reviewed", "2/3 files reviewed" (user, 2026-12-07: no file
-/// name, files rather than changes).
+/// Progress for a step that spans multiple files.
 fn step_subtitle(done: u32, total: u32) -> String {
     let files = if total == 1 { "file" } else { "files" };
     format!("{done}/{total} {files} reviewed")
@@ -178,7 +176,7 @@ const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
 /// The sidebar's width range: it narrows with the window (a quarter of
 /// it) between these, and below `NARROW_W` gives way to the rail (T-120).
-const SIDEBAR_MIN_W: f32 = 240.;
+const SIDEBAR_MIN_W: f32 = 276.;
 const SIDEBAR_MAX_W: f32 = 320.;
 /// Below this window width the sidebar gives way to the rail (T-115).
 const NARROW_W: f32 = 860.;
@@ -341,7 +339,7 @@ pub struct AppView {
     suggest_rows: u8,
     suggest_original: String,
     suggest_indent: String,
-    suggest_undo: Option<String>,
+    suggest_proposal: Option<(String, String)>,
     suggest_changed: bool,
     fill_suggest: Option<String>,
     /// "Suggest with AI" is waiting for the agent.
@@ -863,7 +861,7 @@ impl AppView {
             suggest_rows: 0,
             suggest_original: String::new(),
             suggest_indent: String::new(),
-            suggest_undo: None,
+            suggest_proposal: None,
             suggest_changed: false,
             fill_suggest: None,
             suggest_busy: false,

@@ -2,7 +2,11 @@ use super::*;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_frame(window, cx)
+        let frame = self.render_frame(window, cx).into_any_element();
+        if components::take_spinner_seen() {
+            window.request_animation_frame();
+        }
+        frame
     }
 }
 
@@ -111,7 +115,7 @@ impl AppView {
                             .py(px(5.))
                             .rounded(px(7.))
                             .hover(|s| s.bg(rgba(t.colors.glass_hover)))
-                            .child(components::icon(Icon::ChevronsUpDown, 14., t.colors.muted))
+                            .child(components::icon(Icon::List, 15., t.colors.muted))
                             .text_size(components::fs(13.))
                             .child(format!("Steps {}/{}", step + 1, total))
                             .when(!disabled, |d| {
@@ -152,6 +156,50 @@ impl AppView {
                                 cx.notify()
                             }))
                         }),
+                ));
+        }
+        if workspace && self.sidebar_shown() {
+            return div()
+                .absolute()
+                .top_0()
+                .left(px(left))
+                .right(px(right))
+                .h(px(self.workspace_top_inset() - 4.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(action(
+                    "title-sidebar",
+                    Icon::PanelLeft,
+                    "Toggle sidebar",
+                    KeyAction::ToggleSidebar,
+                ))
+                .child(div().flex_1())
+                .child(self.history_button(
+                    "title-back",
+                    Icon::ArrowLeft,
+                    self.history.target(-1, &self.open).is_some(),
+                    -1,
+                    cx,
+                ))
+                .child(self.history_button(
+                    "title-forward",
+                    Icon::ArrowRight,
+                    self.history.target(1, &self.open).is_some(),
+                    1,
+                    cx,
+                ))
+                .child(action(
+                    "title-commands",
+                    Icon::Command,
+                    "Command palette",
+                    KeyAction::CommandPalette,
+                ))
+                .child(action(
+                    "title-help",
+                    Icon::Help,
+                    "All keys",
+                    KeyAction::Help,
                 ));
         }
         div()
@@ -313,6 +361,15 @@ impl AppView {
         self.win_w = f32::from(viewport.width);
         self.win_h = f32::from(viewport.height);
         self.narrow = self.win_w < NARROW_W;
+        if self.suggesting
+            && self.fill_suggest.is_none()
+            && let Some(field) = &self.suggest_field
+        {
+            let code = field.read(cx).value();
+            self.suggest_rows = self.code_rows(&code);
+            self.suggest_changed =
+                !code.trim().is_empty() && code.as_ref() != self.suggest_original;
+        }
         if self.sidebar_room() || !matches!(self.nav.screen, Screen::Workspace { .. }) {
             self.side_overlay = false;
         }
@@ -424,8 +481,12 @@ impl AppView {
                 cx.listener(|this, _: &diffview::SuggestWithAi, _w, cx| this.suggest_with_ai(cx)),
             )
             .on_action(
-                cx.listener(|this, _: &diffview::UndoSuggestion, _, cx| this.undo_suggestion(cx)),
+                cx.listener(|this, _: &diffview::ApplySuggestion, _, cx| this.apply_suggestion(cx)),
             )
+            .on_action(cx.listener(|this, _: &diffview::DismissSuggestion, _, cx| {
+                this.suggest_proposal = None;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_inline(cx);
             }))

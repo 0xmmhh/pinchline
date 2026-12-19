@@ -57,6 +57,7 @@ pub enum Item {
     Palette,
     UiFont,
     CodeFont,
+    PaneStyle,
     UiSize,
     CodeSize,
     Glass,
@@ -65,7 +66,7 @@ pub enum Item {
     WebAccess,
 }
 
-pub const ITEMS: [Item; 21] = [
+pub const ITEMS: [Item; 22] = [
     Item::Agent,
     Item::Model,
     Item::WebAccess,
@@ -82,6 +83,7 @@ pub const ITEMS: [Item; 21] = [
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
+    Item::PaneStyle,
     Item::UiSize,
     Item::CodeSize,
     Item::Glass,
@@ -170,6 +172,7 @@ impl Item {
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
+            Item::PaneStyle => "Pane separation",
             Item::UiSize => "Interface size",
             Item::CodeSize => "Code size",
             Item::Glass => "Glass tint",
@@ -204,6 +207,7 @@ impl Item {
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",
             Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
+            Item::PaneStyle => "Space between the sidebar and the review workspace",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
@@ -386,6 +390,17 @@ impl Panel {
                 s.code_font = Some(cycle(&self.code_fonts, &cur, d));
                 true
             }
+            Item::PaneStyle => {
+                s.pane_style = Some(
+                    cycle(
+                        &["split", "inset", "divider"],
+                        &s.pane_style.as_deref().unwrap_or("inset"),
+                        d,
+                    )
+                    .into(),
+                );
+                true
+            }
             Item::UiSize => {
                 let cur = s.ui_size.unwrap_or(settings::UI_SIZE);
                 s.ui_size = Some(cycle(&settings::UI_SIZES, &cur, d));
@@ -534,6 +549,12 @@ pub fn value(s: &Settings, item: Item) -> String {
         .into(),
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
+        Item::PaneStyle => match s.pane_style.as_deref() {
+            Some("split") => "Split",
+            Some("divider") => "Divider",
+            _ => "Inset",
+        }
+        .into(),
         Item::UiSize => format!("{} px", s.ui_size.unwrap_or(settings::UI_SIZE)),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
         Item::Palette => {
@@ -1110,6 +1131,23 @@ mod tests {
             ui_size: Some(14),
             ..Settings::defaults()
         }
+    }
+
+    #[test]
+    fn pane_style_cycles_without_touching_the_diff_or_theme() {
+        let panel = Panel::new(&[], Vec::new());
+        let mut s = plain();
+        s.pane_style = None;
+        assert_eq!(value(&s, Item::PaneStyle), "Inset");
+        let before = s.clone();
+        for expected in ["Divider", "Split", "Inset"] {
+            assert!(panel.change(&mut s, Item::PaneStyle, 1));
+            assert_eq!(value(&s, Item::PaneStyle), expected);
+        }
+        let mut restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(restored.pane_style.take().as_deref(), Some("inset"));
+        assert_eq!(restored, before);
     }
 
     #[test]

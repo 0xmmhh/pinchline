@@ -143,6 +143,10 @@ impl AppView {
             Tab::Verdict => self.render_verdict(cx),
         };
         let tabs = self.render_folder_tabs(tab, cx);
+        let style = crate::settings::get().pane_style;
+        let divider = self.sidebar_shown() && style.as_deref() == Some("divider");
+        let split = self.sidebar_shown() && style.as_deref() == Some("split");
+        let summary_overlay = self.summary_open && tab == Tab::Changes && !self.sidebar_shown();
         div()
             .relative()
             .flex()
@@ -153,7 +157,13 @@ impl AppView {
                 }
                 let shown = self.sidebar_shown();
                 if shown {
-                    d.child(self.render_sidebar(step, cx))
+                    d.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .when(split, |d| d.pl(px(8.)).py(px(8.)))
+                            .child(self.render_sidebar(step, cx)),
+                    )
                 } else {
                     d.child(self.render_rail(step, cx))
                 }
@@ -164,7 +174,17 @@ impl AppView {
                     .min_w_0()
                     .h_full()
                     .pb(px(if footer.is_some() { 2. } else { 12. }))
-                    .px(px(if self.compact_review() { 6. } else { 12. }))
+                    .when(divider, |d| {
+                        d.border_l_1()
+                            .border_color(rgba(self.theme.colors.hairline_strong))
+                    })
+                    .px(px(if self.compact_review() {
+                        6.
+                    } else if divider {
+                        0.
+                    } else {
+                        10.
+                    }))
                     .pt(px(self.workspace_top_inset()))
                     .flex()
                     .flex_col()
@@ -180,9 +200,11 @@ impl AppView {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .rounded(px(card_radius()))
-                            .border_1()
-                            .border_color(rgba(self.theme.colors.hairline))
+                            .when(!divider, |d| {
+                                d.rounded(px(card_radius()))
+                                    .border_1()
+                                    .border_color(rgba(self.theme.colors.hairline))
+                            })
                             .bg(rgb(self.theme.colors.surface))
                             .p(px(8.))
                             .child(main),
@@ -192,65 +214,40 @@ impl AppView {
             // No room beside the diff: the sidebar opens over it; a click
             // outside, esc or picking a step closes it (T-134). It covers the
             // rail too: beside it, the steps and buttons showed twice (T-208).
-            .when(self.side_overlay && !self.sidebar_shown(), |d| {
-                d.child(
-                    div()
-                        .id("side-backdrop")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h_full()
-                        .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.side_overlay = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .bg(rgb(self.theme.colors.surface))
-                        .border_r_1()
-                        .border_color(rgba(self.theme.colors.hairline))
-                        .shadow_lg()
-                        .child(self.render_sidebar(step, cx)),
-                )
-            })
-            // The Ask panel docks on the right; the diff narrows (D). With
-            // no room for both, it lies over the diff instead (T-116).
-            // D1: the AI summary docks where Ask does, on the code's tab.
             .when(
-                self.summary_open && tab == Tab::Changes && !self.ask_open,
+                (self.side_overlay || summary_overlay) && !self.sidebar_shown(),
                 |d| {
-                    if self.ask_overlays() {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .h_full()
-                                .w(px(ASK_W))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(self.ask_top()))
-                                        .bottom(px(12.))
-                                        .left_0()
-                                        .right(px(12.))
-                                        .rounded(px(card_radius()))
-                                        .bg(rgb(self.theme.colors.surface)),
-                                )
-                                .child(self.render_summary_pane(cx)),
-                        )
-                    } else {
-                        d.child(self.render_summary_pane(cx))
-                    }
+                    d.child(
+                        div()
+                            .id("side-backdrop")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h_full()
+                            .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.side_overlay = false;
+                                this.close_summary();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h_full()
+                            .bg(rgb(self.theme.colors.surface))
+                            .border_r_1()
+                            .border_color(rgba(self.theme.colors.hairline))
+                            .shadow_lg()
+                            .child(self.render_sidebar(step, cx)),
+                    )
                 },
             )
+            // The Ask panel docks on the right; the diff narrows (D). With
+            // no room for both, it lies over the diff instead (T-116).
             .when(self.ask_open, |d| {
                 if self.ask_overlays() {
                     d.child(

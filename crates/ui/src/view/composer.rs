@@ -77,7 +77,7 @@ impl AppView {
         self.suggest_busy = false;
         self.suggesting = false;
         self.suggest_rows = 0;
-        self.suggest_undo = None;
+        self.suggest_proposal = None;
         self.suggest_changed = false;
         self.fill_suggest = None;
         self.composer_at = None;
@@ -204,6 +204,7 @@ impl AppView {
     pub(super) fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
         if self.suggesting {
             self.suggesting = false;
+            self.suggest_proposal = None;
             self.suggest_gen += 1;
             self.suggest_busy = false;
             self.suggest_rows = 0;
@@ -252,7 +253,7 @@ impl AppView {
         let (indent, text) = editor_code(&code);
         self.suggest_original = text.clone();
         self.suggest_indent = indent;
-        self.suggest_undo = None;
+        self.suggest_proposal = None;
         self.suggest_changed = false;
         self.set_stop(i, rows::Stop::Body(last));
         self.composer_at = Some((step, i, last));
@@ -266,10 +267,12 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn undo_suggestion(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.suggest_undo.take() {
+    pub(super) fn apply_suggestion(&mut self, cx: &mut Context<Self>) {
+        if let Some((text, _)) = self.suggest_proposal.take() {
             self.suggest_rows = self.code_rows(&text);
             self.fill_suggest = Some(text);
+            self.composing = Some(Field::Suggest);
+            self.focus_field = Some(Some(Field::Suggest));
             cx.notify();
         }
     }
@@ -289,7 +292,7 @@ impl AppView {
     }
 
     /// "Suggest with AI": the agent writes the replacement for the lines,
-    /// following the comment when there is one; its code fills the box.
+    /// following the comment when there is one. Preview before applying.
     pub(super) fn suggest_with_ai(&mut self, cx: &mut Context<Self>) {
         if self.suggest_busy {
             return;
@@ -303,7 +306,7 @@ impl AppView {
                 return;
             }
         }
-        let Some((k, _, _, code)) = self.suggest_lines() else {
+        let Some((k, first, last, code)) = self.suggest_lines() else {
             return;
         };
         let note = self
@@ -321,9 +324,23 @@ impl AppView {
             })
             .unwrap_or_default();
         let path = self.s.hunks[k].path.clone();
-        let prompt = ai_suggest_prompt(&path, &self.suggest_label(), &code.join("\n"), &note);
+        let mut prompt = ai_suggest_prompt(&path, &self.suggest_label(), &code.join("\n"), &note);
+        if before != self.suggest_original {
+            prompt.push_str(&format!("\nReviewer's draft to refine:\n{before}"));
+        }
+        let lines = &self.s.hunks[k].lines;
+        let context = lines[first.saturating_sub(24)..(last + 25).min(lines.len())]
+            .iter()
+            .filter(|l| l.new_no.is_some())
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        prompt.push_str(&format!(
+            "\nSurrounding code for context only, do not replace these other lines:\n{context}"
+        ));
         let (key, cwd) = (self.s.key.clone(), self.s.repo.clone());
         let agent_slot = self.ask_agent.clone();
+        self.suggest_proposal = None;
         self.suggest_busy = true;
         let turn = self.suggest_gen;
         let job = cx.background_executor().spawn(async move {
@@ -371,8 +388,8 @@ impl AppView {
                     return;
                 }
                 view.suggest_busy = false;
-                match result.map(|a| extract_code(&a)) {
-                    Ok(Some(code)) if view.suggesting => {
+                match result.map(|a| proposal(&a)) {
+                    Ok(Some((code, why))) if view.suggesting => {
                         if view
                             .suggest_field
                             .as_ref()
@@ -386,11 +403,18 @@ impl AppView {
                             return;
                         }
                         let code = strip_indent(&code, &view.suggest_indent);
-                        view.suggest_undo = Some(before);
-                        view.suggest_rows = view.code_rows(&code);
-                        view.fill_suggest = Some(code);
+                        if code == before || code == view.suggest_original {
+                            view.show_toast("The agent proposed no change.".into(), cx);
+                        } else {
+                            view.suggest_proposal = Some((code, why));
+                            view.center_note = 4;
+                        }
                     }
-                    Ok(_) => view.show_toast("The agent wrote no code to suggest".into(), cx),
+                    Ok(_) => view.show_toast(
+                        "No complete replacement code block was returned. Your draft is unchanged."
+                            .into(),
+                        cx,
+                    ),
                     Err(e) => view.show_toast(
                         format!("Could not suggest with AI: {}", ask::tidy_error(&e)),
                         cx,
@@ -446,9 +470,15 @@ pub(super) fn ai_suggest_prompt(path: &str, place: &str, code: &str, note: &str)
     };
     format!(
         "You help review a pull request. Rewrite {place} of `{path}`:\n\n```\n{code}\n```\n\n\
-         {goal}\n\nReply with only the replacement lines in one fenced code block, \
-         keeping the indentation. No explanation."
+         {goal}\n\nExplain the proposed change in one short sentence, then give only the replacement lines in one fenced code block, keeping indentation."
     )
+}
+
+fn proposal(answer: &str) -> Option<(String, String)> {
+    let (why, block) = answer.split_once("```")?;
+    block.split_once("```")?;
+    let code = extract_code(answer)?;
+    Some((code, why.trim().to_owned()))
 }
 
 /// The first fenced code block of `answer`, or all of it when it has none.
@@ -500,14 +530,7 @@ impl AppView {
         // out there is no width: one row a line.
         let room = width - 2. * (14. + 10. + 10. + 1.);
         let cols = (room / (f32::from(diffview::code_px()) * 0.6)).floor() as usize;
-        let rows: usize = code
-            .lines()
-            .map(|l| match cols {
-                0 => 1,
-                cols => l.chars().count().div_ceil(cols).max(1),
-            })
-            .sum();
-        rows.clamp(1, 12) as u8
+        text_rows(code, if cols == 0 { usize::MAX } else { cols })
     }
 
     /// The composer's height: the comment and the suggestion box when open.
@@ -515,6 +538,11 @@ impl AppView {
         rows::composer_h(self.composer_lines)
             + if self.suggesting {
                 rows::suggest_box_h(self.suggest_rows, self.suggest_original.lines().count())
+                    + if let Some((code, _)) = &self.suggest_proposal {
+                        rows::proposal_h(code)
+                    } else {
+                        0.
+                    }
             } else {
                 0.
             }
@@ -593,6 +621,16 @@ mod tests {
         assert_eq!(extract_code(indented).as_deref(), Some("    a\n    b"));
     }
 
+    #[test]
+    fn preview_requires_complete_code_and_keeps_reason_separate() {
+        assert_eq!(
+            proposal("Use a guard.\n```rs\nif ok {}\n```"),
+            Some(("if ok {}".into(), "Use a guard.".into()))
+        );
+        assert!(proposal("No change needed.").is_none());
+        assert!(proposal("```rs\npartial").is_none());
+        assert_eq!(text_rows("one\n\n", 80), 3);
+    }
     #[test]
     fn the_prompt_carries_the_lines_and_the_comment() {
         let p = ai_suggest_prompt("src/a.rs", "lines 3–4", "a\nb", "use a lock");
