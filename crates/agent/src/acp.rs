@@ -164,12 +164,32 @@ pub struct Model {
     pub name: String,
 }
 
+fn model_config(response: &Value) -> Option<&Value> {
+    response["configOptions"]
+        .as_array()?
+        .iter()
+        .find(|c| (c["category"] == "model" || c["id"] == "model") && c["type"] == "select")
+}
+
+fn active_model(response: &Value) -> Option<String> {
+    let id = model_config(response)
+        .and_then(|c| c["currentValue"].as_str())
+        .or_else(|| response["models"]["currentModelId"].as_str())?
+        .trim();
+    if id.is_empty() {
+        return None;
+    }
+    Some(
+        model_options(response)
+            .1
+            .into_iter()
+            .find(|m| m.id == id)
+            .map_or_else(|| id.to_owned(), |m| m.name),
+    )
+}
+
 fn model_options(response: &Value) -> (Option<&str>, Vec<Model>) {
-    let config = response["configOptions"].as_array().and_then(|items| {
-        items
-            .iter()
-            .find(|c| (c["category"] == "model" || c["id"] == "model") && c["type"] == "select")
-    });
+    let config = model_config(response);
     let (key, items, field) = match config {
         Some(c) => (c["id"].as_str(), &c["options"], "value"),
         None => (None, &response["models"]["availableModels"], "modelId"),
@@ -345,6 +365,17 @@ impl AcpClient {
     pub fn models(cmd: &str, cwd: &Path, path: Option<&str>) -> Result<Vec<Model>, AgentError> {
         let timeout = Duration::from_secs(20);
         let (client, info) = Self::spawn_within(cmd, cwd, path, timeout, Policy::reading(cwd))?;
+        let response = client.model_info(&info, cwd, timeout)?;
+        Ok(model_options(&response).1)
+    }
+
+    pub fn default_model(&self, info: &Value, cwd: &Path) -> Option<String> {
+        self.model_info(info, cwd, Duration::from_secs(8))
+            .ok()
+            .and_then(|r| active_model(&r))
+    }
+
+    fn model_info(&self, info: &Value, cwd: &Path, timeout: Duration) -> Result<Value, AgentError> {
         let method = if info
             .pointer("/agentCapabilities/sessionCapabilities/options")
             .is_some_and(Value::is_object)
@@ -353,8 +384,7 @@ impl AcpClient {
         } else {
             "session/new"
         };
-        let response = client.request(method, json!({"cwd": cwd, "mcpServers":[]}), timeout)?;
-        Ok(model_options(&response).1)
+        self.request(method, json!({"cwd":cwd,"mcpServers":[]}), timeout)
     }
 
     pub fn new_session(&self, cwd: &Path) -> Result<String, AgentError> {
@@ -604,6 +634,16 @@ fn error_text(e: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setup_uses_the_active_model_instead_of_the_first_choice() {
+        let r = json!({"configOptions":[{"type":"select","category":"model","id":"models","currentValue":"b","options":[{"value":"a"},{"value":"b","name":"Second"}]}]});
+        assert_eq!(active_model(&r).as_deref(), Some("Second"));
+        assert_eq!(
+            active_model(&json!({"models":{"currentModelId":"legacy"}})).as_deref(),
+            Some("legacy")
+        );
+        assert_eq!(active_model(&Value::Null), None);
+    }
     #[test]
     fn provider_models_include_grouped_and_legacy_options_only() {
         let r = json!({"configOptions":[{"type":"select","id":"mode","options":[{"value":"ignored"}]},

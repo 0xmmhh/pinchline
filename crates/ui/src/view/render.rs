@@ -65,15 +65,12 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(chrome::no_drag(
-                    div()
-                        .id("compact-home")
-                        .cursor_pointer()
-                        .tooltip(components::tooltip(t, "Review queue", None))
-                        .child(gpui::img("AppIcon.svg").size(px(28.)))
-                        .when(!disabled, |d| {
-                            d.on_click(cx.listener(|v, _, _, cx| v.go_to_queue(cx)))
-                        }),
+                .child(gpui::img("AppIcon.svg").size(px(24.)))
+                .child(action(
+                    "compact-queue",
+                    Icon::Inbox,
+                    "Review queue",
+                    KeyAction::BackToQueue,
                 ))
                 .child(
                     div()
@@ -158,7 +155,7 @@ impl AppView {
                         }),
                 ));
         }
-        if workspace && self.sidebar_shown() {
+        if workspace {
             return div()
                 .absolute()
                 .top_0()
@@ -173,6 +170,12 @@ impl AppView {
                     Icon::PanelLeft,
                     "Toggle sidebar",
                     KeyAction::ToggleSidebar,
+                ))
+                .child(action(
+                    "title-queue",
+                    Icon::Inbox,
+                    "Review queue",
+                    KeyAction::BackToQueue,
                 ))
                 .child(div().flex_1())
                 .child(self.history_button(
@@ -219,78 +222,14 @@ impl AppView {
                     .items_center()
                     .gap(px(7.))
                     .child(gpui::img("AppIcon.svg").size(px(32.)))
-                    .when(wide || !workspace, |d| {
-                        d.child(
-                            div()
-                                .text_size(components::fs(15.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Pinchline"),
-                        )
-                    })
-                    .when(workspace, |d| {
-                        d.cursor_pointer()
-                            .tooltip(components::tooltip(t, "Review queue", None))
-                            .on_click(cx.listener(|this, _, _, cx| this.go_to_queue(cx)))
-                    }),
+                    .child(
+                        div()
+                            .text_size(components::fs(15.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Pinchline"),
+                    ),
             ))
-            .when(workspace && wide, |d| {
-                d.child(self.history_button(
-                    "title-back",
-                    Icon::ArrowLeft,
-                    self.history.target(-1, &self.open).is_some(),
-                    -1,
-                    cx,
-                ))
-                .child(self.history_button(
-                    "title-forward",
-                    Icon::ArrowRight,
-                    self.history.target(1, &self.open).is_some(),
-                    1,
-                    cx,
-                ))
-                .child(action(
-                    "title-sidebar",
-                    Icon::PanelLeft,
-                    "Toggle sidebar",
-                    KeyAction::ToggleSidebar,
-                ))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .justify_center()
-                    .when(workspace && wide, |d| {
-                        let title = self.s.pr.as_ref().map_or_else(
-                            || self.s.repo_name.clone(),
-                            |d| format!("{} #{}", d.pr.repo, d.pr.number),
-                        );
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_family("OpenMono")
-                                .text_size(components::fs(12.))
-                                .text_color(rgb(t.colors.muted))
-                                .child(title),
-                        )
-                    }),
-            )
-            .when(workspace, |d| {
-                d.child(action(
-                    "title-search",
-                    Icon::Search,
-                    "Find in review",
-                    KeyAction::Filter,
-                ))
-                .child(action(
-                    "title-files",
-                    Icon::Inbox,
-                    "Go to a file",
-                    KeyAction::FindFile,
-                ))
-            })
+            .child(div().flex_1())
             .child(action(
                 "title-commands",
                 Icon::Command,

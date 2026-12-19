@@ -241,7 +241,7 @@ pub fn status_color(t: &Theme, s: FileStatus) -> u32 {
         FileStatus::Modified => t.colors.note_fg,
         FileStatus::Added => t.colors.success,
         FileStatus::Deleted => t.colors.deletion,
-        FileStatus::Renamed => t.colors.brand,
+        FileStatus::Renamed => t.colors.muted,
     }
 }
 
@@ -1038,7 +1038,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                     "Suggest change".into(),
                                     "Suggest a change",
                                     "^G",
-                                    t.colors.brand,
+                                    t.colors.muted,
                                 )
                                 .on_click(|_, w, cx| {
                                     crate::chrome::send(w, Box::new(SuggestChange), cx)
@@ -1375,7 +1375,7 @@ fn comment_row(
             d.child(card_tag("bot".into(), t.colors.note_fg))
         })
         .when(card_model.pending, |d| {
-            d.child(card_tag("Pending".into(), t.colors.brand))
+            d.child(card_tag("Pending".into(), t.colors.ink))
                 .when(!narrow, |d| {
                     d.child(card_aside(t, "sent with your verdict".into()))
                 })
@@ -1530,7 +1530,7 @@ fn earlier_row(
             .gap(px(6.))
             .cursor_pointer()
             .text_size(components::fs(12.))
-            .text_color(rgb(t.colors.brand))
+            .text_color(rgb(t.colors.ink))
             .hover(|d| d.text_color(rgb(t.colors.ink)))
             .child(chevron)
             .child(
@@ -1707,7 +1707,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     .border_1()
                     .border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
                     .text_xs()
-                    .text_color(rgb(t.colors.brand))
+                    .text_color(rgb(t.colors.ink))
                     .child("Changed since your review"),
             )
         })
@@ -1745,12 +1745,12 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .rounded(px(crate::settings::pill()))
                             .border_1()
                             .border_color(rgba(components::with_alpha(t.colors.brand, 0x66)))
-                            .text_color(rgb(t.colors.brand))
+                            .text_color(rgb(t.colors.ink))
                             .child(category_label(cat)),
                     ),
             )
         })
-        .when(cx.compact, |d| {
+        .map(|d| {
             let (mut adds, mut dels) = (0, 0);
             for &i in &card.hunks {
                 for l in &cx.s.hunks[cx.hunks[i].k].lines {
@@ -1778,42 +1778,45 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .text_color(rgb(t.diff.del_rail))
                             .child(format!("−{dels}")),
                     )
-                    .when_some(cx.on_row.clone().filter(|_| !cx.typing), |d, on| {
-                        d.child(
-                            div()
-                                .id(("compact-reviewed", target))
-                                .cursor_pointer()
-                                .flex()
-                                .gap(px(5.))
-                                .items_center()
-                                .px(px(6.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .hover(|s| s.bg(rgba(t.colors.glass_hover)))
-                                .text_color(rgb(if reviewed {
-                                    t.colors.success
-                                } else {
-                                    t.colors.muted
-                                }))
-                                .child(components::icon(
-                                    Icon::Check,
-                                    14.,
-                                    if reviewed {
+                    .when_some(
+                        cx.on_row.clone().filter(|_| cx.compact && !cx.typing),
+                        |d, on| {
+                            d.child(
+                                div()
+                                    .id(("compact-reviewed", target))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .gap(px(5.))
+                                    .items_center()
+                                    .px(px(6.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                                    .text_color(rgb(if reviewed {
                                         t.colors.success
                                     } else {
                                         t.colors.muted
-                                    },
-                                ))
-                                .child(if reviewed {
-                                    "Reviewed"
-                                } else {
-                                    "Mark reviewed"
-                                })
-                                .on_click(move |_, _, app| {
-                                    on(RowAction::Review(target, reviewed), app)
-                                }),
-                        )
-                    }),
+                                    }))
+                                    .child(components::icon(
+                                        Icon::Check,
+                                        14.,
+                                        if reviewed {
+                                            t.colors.success
+                                        } else {
+                                            t.colors.muted
+                                        },
+                                    ))
+                                    .child(if reviewed {
+                                        "Reviewed"
+                                    } else {
+                                        "Mark reviewed"
+                                    })
+                                    .on_click(move |_, _, app| {
+                                        on(RowAction::Review(target, reviewed), app)
+                                    }),
+                            )
+                        },
+                    ),
             )
         })
         // A state, not buttons: the keys for this change are in the footer

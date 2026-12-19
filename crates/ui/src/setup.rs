@@ -49,18 +49,6 @@ fn program_name(cmd: &str) -> &str {
     prog.rsplit(['/', '\\']).next().unwrap_or(prog)
 }
 
-/// The agent as a person reads it: the program and the model it runs,
-/// `omp with ernie-5.5-flash-preview:free`, not the command line (T-205).
-/// A provider prefix (`baidu/`) is left out; no `--model` reads as the
-/// agent's default model.
-fn agent_label(cmd: &str) -> String {
-    let prog = program_name(cmd);
-    match crate::settings::model_of(cmd) {
-        Some(m) => format!("{prog} with {}", m.rsplit('/').next().unwrap_or(&m)),
-        None => format!("{prog} with its default model"),
-    }
-}
-
 /// Whether the configured agent's program is installed (T-167).
 pub fn agent_installed() -> bool {
     program_found(&crate::settings::agent_cmd())
@@ -311,12 +299,10 @@ pub fn test_agent() -> Result<String, String> {
         agent::permissions::Policy::reading(&cwd),
     )
     .map_err(|e| e.0)?;
-    drop(client);
-    let name = info["agentInfo"]["name"].as_str().unwrap_or("The agent");
-    Ok(match info["agentInfo"]["version"].as_str() {
-        Some(v) => format!("{name} {v}"),
-        None => name.to_string(),
-    })
+    Ok(crate::settings::agent_model()
+        .or_else(|| crate::settings::model_of(&cmd))
+        .or_else(|| client.default_model(&info, &cwd))
+        .unwrap_or_else(|| "Default model".into()))
 }
 
 /// What a key does in the checklist (T-113): `↵` the next thing to do,
@@ -401,7 +387,7 @@ fn command(
                 .flex_none()
                 .cursor_pointer()
                 .text_size(crate::components::fs(13.))
-                .text_color(rgb(t.colors.brand))
+                .text_color(rgb(t.colors.ink))
                 .on_click(move |_, _, cx| on(Event::Copy(text.clone()), cx))
                 .child("Copy"),
         )
@@ -428,7 +414,7 @@ fn row(
             .text_color(rgb(t.colors.deletion))
             .child("!"),
         None => div()
-            .text_color(rgb(t.colors.brand))
+            .text_color(rgb(t.colors.ink))
             .child(components::spinner()),
     };
     // A row of one line centres its mark; a longer one keeps it by the name.
@@ -565,7 +551,7 @@ fn github_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
             t,
             Some(true),
             "GitHub",
-            div().child(format!("Signed in as {u} with gh")),
+            div().child(format!("Signed in as {u}")),
             None,
         ),
         Some(_) => match &st.login {
@@ -678,25 +664,11 @@ fn agent_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 )),
                 None,
             ),
-            Test::Ok(name) => row(
+            Test::Ok(model) => row(
                 t,
                 Some(true),
-                "AI agent",
-                div().child(format!(
-                    "{name} over ACP, {}",
-                    crate::settings::agent_model()
-                        .map(|m| format!("model {m}"))
-                        .unwrap_or_else(|| agent_label(&cmd_now).split_once(" with ").map_or(
-                            "its default model".to_string(),
-                            |(_, m)| {
-                                if m == "its default model" {
-                                    m.to_string()
-                                } else {
-                                    format!("model {m}")
-                                }
-                            }
-                        ))
-                )),
+                &crate::settings::agent_label(&cmd_now),
+                div().child(model.clone()),
                 Some(settings(on)),
             ),
             Test::Failed(e) => row(
@@ -923,18 +895,13 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_reads_as_program_and_model() {
+    fn setup_shows_the_provider_name() {
+        assert_eq!(crate::settings::agent_label("codex-acp"), "Codex");
         assert_eq!(
-            agent_label("omp --mode acp --model baidu/ernie-5.5-flash-preview:free"),
-            "omp with ernie-5.5-flash-preview:free"
-        );
-        assert_eq!(agent_label("omp --mode acp"), "omp with its default model");
-        assert_eq!(
-            agent_label("claude-code-acp --model=sonnet"),
-            "claude-code-acp with sonnet"
+            crate::settings::agent_label("claude-code-acp --model=sonnet"),
+            "Claude Code"
         );
     }
-
     #[test]
     fn the_message_names_the_program_not_the_command() {
         assert_eq!(program_name("omp --mode acp --model x/y:free"), "omp");

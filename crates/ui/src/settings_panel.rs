@@ -231,6 +231,7 @@ pub struct Choices {
 }
 
 pub struct Panel {
+    pub choice_scroll: gpui::ScrollHandle,
     pub choices: Option<Choices>,
     pub model_name: Option<String>,
     pub sel: usize,
@@ -268,6 +269,7 @@ impl Panel {
             code_fonts,
             agents,
             choices: None,
+            choice_scroll: gpui::ScrollHandle::new(),
             model_name: None,
             editing: None,
             error: None,
@@ -688,95 +690,64 @@ impl Panel {
     }
 }
 
-fn choice_list(
-    t: &Theme,
-    panel: &Panel,
-    choices: &Choices,
-    scroll: &gpui::ScrollHandle,
-    on: &Handler,
-) -> gpui::Div {
-    let back = on.clone();
+fn choice_list(t: &Theme, panel: &Panel, choices: &Choices, on: &Handler) -> gpui::Div {
     div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
-        .occlude()
-        .p(px(16.))
+        .flex_none()
+        .w_full()
+        .mt(px(4.))
+        .p(px(4.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgba(t.colors.hairline_strong))
+        .bg(rgb(t.colors.sunken))
+        .text_size(components::fs(14.))
+        .text_color(rgb(t.colors.ink))
+        .when(!choices.message.is_empty(), |d| {
+            d.child(
+                div()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .text_size(components::fs(12.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(choices.message.clone()),
+            )
+        })
         .child(
             div()
-                .w(px(440.))
-                .max_w_full()
-                .max_h_full()
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .rounded(px(14.))
-                .bg(rgb(t.colors.surface))
-                .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
-                .child(
+                .id("agent-choices")
+                .track_scroll(&panel.choice_scroll)
+                .max_h(px(180.))
+                .overflow_y_scroll()
+                .children((0..panel.choices_len(choices.item)).map(|i| {
+                    let pick = on.clone();
+                    let label = if choices.item == Item::Agent {
+                        panel.agents[i].0.to_string()
+                    } else if i == 0 {
+                        "Agent default".into()
+                    } else {
+                        choices.models[i - 1].name.clone()
+                    };
                     div()
+                        .id(("agent-option", i))
+                        .cursor_pointer()
                         .flex()
+                        .gap(px(6.))
                         .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(choices.item.label()),
-                        )
-                        .child(
-                            div()
-                                .id("back-settings")
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| back(Event::Back, cx))
-                                .child(components::hint(t, "esc", "back")),
-                        ),
-                )
-                .when(!choices.message.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(components::fs(13.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(choices.message.clone()),
-                    )
-                })
-                .child(
-                    div()
-                        .id("agent-choices")
-                        .track_scroll(scroll)
-                        .min_h_0()
-                        .max_h(px(430.))
-                        .overflow_y_scroll()
-                        .children((0..panel.choices_len(choices.item)).map(|i| {
-                            let pick = on.clone();
-                            let label = if choices.item == Item::Agent {
-                                panel.agents[i].0.to_string()
-                            } else if i == 0 {
-                                "Agent default".into()
-                            } else {
-                                choices.models[i - 1].name.clone()
-                            };
-                            div()
-                                .id(("agent-option", i))
-                                .cursor_pointer()
-                                .px(px(12.))
-                                .py(px(9.))
-                                .rounded(px(8.))
-                                .when(i == choices.selected, |d| {
-                                    d.bg(rgba(t.colors.glass_hover))
-                                        .text_color(rgb(t.colors.brand))
-                                })
-                                .hover(|d| d.bg(rgba(t.colors.glass_subtle)))
-                                .on_click(move |_, _, cx| pick(Event::Pick(i), cx))
-                                .child(label)
-                        })),
-                ),
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(5.))
+                        .when(i == choices.selected, |d| d.bg(rgba(t.colors.glass_hover)))
+                        .hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            pick(Event::Pick(i), cx)
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .tooltip(components::tooltip(t, &label, None))
+                        .when(i == choices.selected, |d| {
+                            d.child(components::icon(Icon::Check, 14., t.colors.ink))
+                        })
+                })),
         )
 }
 
@@ -788,9 +759,6 @@ pub fn render(
     scroll: &gpui::ScrollHandle,
     on: &Handler,
 ) -> gpui::Div {
-    if let Some(choices) = &panel.choices {
-        return choice_list(t, panel, choices, scroll, on);
-    }
     let mut field = field;
     let shown_rows = panel.visible(s);
     let rows = ITEMS
@@ -799,6 +767,8 @@ pub fn render(
         .filter(|(i, _)| shown_rows.contains(i))
         .map(|(i, &item)| {
             let sel = i == panel.sel;
+            let dropdown = panel.choices.as_ref().filter(|c| c.item == item);
+            let expanded = dropdown.is_some();
             let select = on.clone();
             let editing = panel.editing == Some(item) && field.is_some();
             let value: gpui::AnyElement = if editing {
@@ -878,16 +848,13 @@ pub fn render(
             };
             div()
                 .id(("setting", i))
+                .flex_none()
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_between()
                 .gap(px(16.))
                 .px(px(14.))
-                .py(px(if matches!(item, Item::Agent | Item::Model) {
-                    18.
-                } else {
-                    7.
-                }))
+                .py(px(6.))
                 .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(0))
@@ -900,7 +867,9 @@ pub fn render(
                 })
                 .on_click(move |_, _, cx| {
                     select(
-                        if matches!(item, Item::Agent | Item::Model) {
+                        if expanded {
+                            Event::Back
+                        } else if matches!(item, Item::Agent | Item::Model) {
                             Event::Choose(item)
                         } else {
                             Event::Select(i)
@@ -915,36 +884,33 @@ pub fn render(
                         .flex_none()
                         .w(px(240.))
                         .max_w(gpui::relative(0.48))
-                        .child(
-                            div()
-                                .text_size(crate::components::fs(15.))
-                                .child(item.label()),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::components::fs(12.))
-                                .text_color(rgb(t.colors.faint))
-                                .child(item.hint()),
-                        ),
+                        .min_h(px(36.))
+                        .justify_center()
+                        .text_size(components::fs(15.))
+                        .child(item.label()),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .items_center()
-                        .min_h(px(36.))
-                        .rounded(px(8.))
-                        .bg(rgb(t.colors.sunken))
-                        .px(px(8.))
-                        .py(px(if matches!(item, Item::Agent | Item::Model) {
-                            11.
-                        } else {
-                            4.
-                        }))
-                        .text_size(crate::components::fs(14.))
-                        .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
-                        .child(value),
+                        .flex_col()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .min_h(px(36.))
+                                .rounded(px(8.))
+                                .bg(rgb(t.colors.sunken))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_size(components::fs(14.))
+                                .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
+                                .child(value),
+                        )
+                        .when_some(dropdown, |d, c| d.child(choice_list(t, panel, c, on))),
                 )
         });
     let search = on.clone();

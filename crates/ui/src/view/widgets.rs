@@ -115,7 +115,7 @@ impl AppView {
             .child(
                 div()
                     .flex_none()
-                    .text_color(rgb(colors.brand))
+                    .text_color(rgb(colors.ink))
                     .child(components::spinner()),
             )
             .child(label.into())

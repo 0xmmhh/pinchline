@@ -821,7 +821,7 @@ impl AppView {
                     None => short,
                 };
                 let color = if line.is_some() {
-                    t.colors.brand
+                    t.colors.ink
                 } else {
                     t.colors.note_fg
                 };
@@ -1099,7 +1099,7 @@ impl AppView {
                             div()
                                 .w(px(40.))
                                 .flex_none()
-                                .text_color(rgb(if here { t.colors.brand } else { t.colors.faint }))
+                                .text_color(rgb(if here { t.colors.ink } else { t.colors.faint }))
                                 .child(n.to_string()),
                         )
                         .child(

@@ -82,7 +82,7 @@ pub(super) struct StepMark {
 }
 
 /// The workspace footer (keys and Ask), px.
-const FOOTER_H: f32 = 46.;
+pub(super) const FOOTER_H: f32 = 46.;
 
 impl AppView {
     /// Whether the key bar under the diff shows: as Help / `⇧H` left it.
@@ -260,7 +260,7 @@ impl AppView {
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .text_size(small)
-                                                .text_color(rgb(t.colors.brand))
+                                                .text_color(rgb(t.colors.ink))
                                                 // Cut in the middle: the line
                                                 // number and the extension stay
                                                 // (UI review 2026-12-15, G).
@@ -1836,84 +1836,49 @@ impl AppView {
                             .gap(px(3.))
                             .flex_1()
                             .min_w_0()
-                            .when(!self.compact_review() || status.is_some(), |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .h(px(32.))
-                                        .child({
-                                            // The step's changed lines, green and
-                                            // red as in the diff (user, 2026-12-07).
-                                            let (added, deleted) = self.step_lines(step);
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(10.))
-                                                .text_size(crate::components::fs(12.))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .child(div().text_color(rgb(t.colors.brand)).child(
-                                                    format!(
-                                                        "Step {} of {}",
-                                                        step + 1,
-                                                        self.nav.total_steps
-                                                    ),
-                                                ))
-                                                .child(
-                                                    div().text_color(rgb(t.diff.add_rail)).child(
-                                                        format!("+{}", queue::count(added as u64)),
-                                                    ),
-                                                )
-                                                .child(
-                                                    div().text_color(rgb(t.diff.del_rail)).child(
-                                                        format!(
-                                                            "−{}",
-                                                            queue::count(deleted as u64)
-                                                        ),
-                                                    ),
-                                                )
-                                        })
-                                        .children(status)
-                                        .child(
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(10.))
+                                    .items_start()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(components::fs(if self.compact_review() {
+                                                17.
+                                            } else {
+                                                21.
+                                            }))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .line_clamp(2)
+                                            .text_ellipsis()
+                                            .child(step_title(&st.title)),
+                                    )
+                                    .when(!self.compact_review(), |d| {
+                                        d.child(
                                             div()
                                                 .flex_none()
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(8.))
-                                                .when(
-                                                    !self.sidebar_shown() && !self.compact_review(),
-                                                    |d| d.child(self.summary_button()),
-                                                )
+                                                .when(!self.sidebar_shown(), |d| {
+                                                    d.child(self.summary_button())
+                                                })
                                                 .child(self.view_switch(cx)),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_size(components::fs(if self.compact_review() {
-                                        17.
-                                    } else {
-                                        21.
-                                    }))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .line_clamp(2)
-                                    .text_ellipsis()
-                                    .child(step_title(&st.title)),
+                                        )
+                                    }),
                             )
+                            .children(status)
                             .child({
                                 // Keep the goal above the code. Reveal the numbered checks on demand.
-                                let cols = (f32::from(self.scroll.bounds().size.width) - 32.)
-                                    / (f32::from(crate::components::fs(16.)) * 0.6);
                                 let (goal, checks) = st
                                     .instruction
                                     .split_once("\n\n")
                                     .unwrap_or((&st.instruction, ""));
-                                let long = !checks.is_empty()
-                                    || st.instruction.chars().count() as f32 > cols.max(20.) * 2.
-                                    || st.instruction.trim().lines().count() > 2;
-                                let open = self.step_text_open || !long;
+                                let open = self.step_text_open
+                                    || checks.trim().is_empty()
+                                    || goal.trim().is_empty();
                                 div()
                                     .when(
                                         self.in_composer()
@@ -1932,42 +1897,36 @@ impl AppView {
                                             .text_size(components::fs(14.))
                                             .line_height(crate::components::fs(23.))
                                             .text_color(rgb(t.colors.muted))
-                                            .when(!open, |d| {
-                                                d.max_h(crate::components::fs(46.))
-                                                    .overflow_hidden()
-                                            })
-                                            .when(open, |d| {
-                                                d.max_h(px((self.win_h * 0.3).max(23. * 4. + 2.)))
-                                                    .overflow_y_scroll()
-                                            })
+                                            .max_h(px((self.win_h * 0.3).max(94.)))
+                                            .overflow_y_scroll()
                                             // The agent writes Markdown: code
                                             // spans, bold, lists (T-132).
                                             .child(self.render_markdown(&markdown::parse(
                                                 if open { &st.instruction } else { goal },
                                             ))),
                                     )
-                                    .when(long, |d| {
-                                        d.child(
-                                            div()
-                                                .id("step-text-more")
-                                                .cursor_pointer()
-                                                .text_size(crate::components::fs(13.))
-                                                .text_color(rgb(t.colors.brand))
-                                                .hover(|d| d.text_color(rgb(t.colors.ink)))
-                                                .child(
-                                                    match (self.step_text_open, checks.is_empty()) {
-                                                        (true, false) => "Hide checks",
-                                                        (false, false) => "Show checks",
-                                                        (true, true) => "Show less",
-                                                        (false, true) => "Show more",
-                                                    },
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.step_text_open = !this.step_text_open;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    })
+                                    .when(
+                                        !checks.trim().is_empty() && !goal.trim().is_empty(),
+                                        |d| {
+                                            d.child(
+                                                div()
+                                                    .id("step-text-more")
+                                                    .cursor_pointer()
+                                                    .text_size(components::fs(13.))
+                                                    .text_color(rgb(t.colors.muted))
+                                                    .hover(|d| d.text_color(rgb(t.colors.ink)))
+                                                    .child(if open {
+                                                        "Hide checks"
+                                                    } else {
+                                                        "Show checks"
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.step_text_open = !this.step_text_open;
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                        },
+                                    )
                             }),
                     ),
             )
@@ -1988,10 +1947,6 @@ impl AppView {
                     .child(
                         div()
                             .flex_initial()
-                            // GPUI clips children to rectangles. Keep tinted rows above the curved edge.
-                            .when(fit || has_footer, |d| {
-                                d.pb(px(crate::settings::rr(scale::RADIUS_2XL)))
-                            })
                             .when(fit, |d| {
                                 d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
                             })
@@ -2045,6 +2000,9 @@ impl AppView {
                                             // Room under the last card for the floating bars
                                             // (T-167); a frame that fits its content is
                                             // short and clear of them.
+                                            .when(fit || has_footer, |d| {
+                                                d.child(div().h(px(6.)).flex_none())
+                                            })
                                             .when(!fit, |d| {
                                                 d.child(
                                                     div()
@@ -2108,15 +2066,13 @@ impl AppView {
             (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 34.
         };
         let width = f32::from(self.scroll.bounds().size.width).min(self.win_w - 90.);
-        let compact = width < 720.;
+        let ask_label = format!("Ask {}", agent_name());
         let mut room = width
             - 32.
             - if !ask {
                 0.
-            } else if compact {
-                124.
             } else {
-                160.
+                94. + ask_label.chars().count() as f32 * 8.
             };
         let mut row = div()
             .flex()
@@ -2186,7 +2142,7 @@ impl AppView {
             });
             let help = (
                 k(KeyAction::Help),
-                if compact { "keys" } else { "all keys" },
+                if width < 720. { "keys" } else { "all keys" },
             );
             let finish = self.s.pr.is_some() && self.progress().is_complete();
             let mut items: Vec<(String, &'static str, &'static str, Option<KeyAction>)> = vec![
@@ -2318,11 +2274,7 @@ impl AppView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(t.colors.ink))
                             .child(components::agent_icon(t, &agent_name(), 16.))
-                            .child(if compact {
-                                "Ask".into()
-                            } else {
-                                format!("Ask {}", agent_name())
-                            })
+                            .child(ask_label)
                             .child(components::keycap(t, k(KeyAction::AskAgent)))
                             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(OpenAsk), cx)),
                     )
@@ -2440,7 +2392,7 @@ impl AppView {
                                 div()
                                     .id("expand-error")
                                     .cursor_pointer()
-                                    .text_color(rgb(t.colors.brand))
+                                    .text_color(rgb(t.colors.ink))
                                     .child(if self.error_expanded {
                                         "Show less"
                                     } else {

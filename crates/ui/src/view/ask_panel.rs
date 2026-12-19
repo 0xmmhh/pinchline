@@ -205,7 +205,7 @@ impl AppView {
         self.win_w - (if self.compact_review() { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
     }
 
-    pub(super) fn render_ask(&self) -> gpui::Div {
+    pub(super) fn render_ask(&self, bottom: f32) -> gpui::Div {
         let t = &self.theme;
         let name = agent_name();
         let running = self.ask_running();
@@ -229,7 +229,7 @@ impl AppView {
                             div()
                                 .font_family(diffview::mono())
                                 .text_size(crate::components::fs(13.))
-                                .text_color(rgb(t.colors.brand))
+                                .text_color(rgb(t.colors.ink))
                                 .child(anchor.clone()),
                         )
                         .child(
@@ -328,7 +328,7 @@ impl AppView {
             .h_full()
             .pt(px(self.ask_top()))
             .pr(px(12.))
-            .pb(px(12.))
+            .pb(px(bottom))
             .child(
                 self.card()
                     .size_full()
@@ -346,7 +346,7 @@ impl AppView {
                                 div()
                                     .flex_1()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(name.clone()),
+                                    .child(format!("Ask {name}")),
                             )
                             .child(if writing {
                                 self.act_btn("ask-back", "esc", "Close", || Box::new(AskBackAct))
@@ -401,7 +401,7 @@ impl AppView {
                                         .text_ellipsis()
                                         .font_family(diffview::mono())
                                         .text_size(crate::components::fs(13.))
-                                        .text_color(rgb(t.colors.brand))
+                                        .text_color(rgb(t.colors.ink))
                                         .child(label),
                                 )
                             })
@@ -427,10 +427,7 @@ impl AppView {
                                     } else {
                                         components::button(
                                             t,
-                                            "ask-send",
-                                            ButtonKind::Secondary,
-                                            None,
-                                            "Ask",
+"ask-send",ButtonKind::Secondary,None,&format!("Ask {name}"),
                                             Some("↵"),
                                         )
                                         .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitAsk), cx))
