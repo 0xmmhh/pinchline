@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const REVIEW_HEADER_H: f32 = 44.;
+
 impl AppView {
     /// Title-bar tabs for the current navigation state.
     /// A click on a key of a diff row: put the cursor on that change and do
@@ -54,7 +56,13 @@ impl AppView {
 
     /// Shared top edge for the workspace and the Ask card, below Windows chrome.
     pub(super) fn workspace_top_inset(&self) -> f32 {
-        if self.win_h < 630. { 42. } else { 52. }
+        if matches!(self.nav.screen, Screen::Workspace { .. }) && !self.compact_review() {
+            chrome::TITLEBAR_HEIGHT
+        } else if self.win_h < 630. {
+            42.
+        } else {
+            52.
+        }
     }
 
     fn render_folder_tabs(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
@@ -62,7 +70,8 @@ impl AppView {
         div()
             .flex_none()
             .flex()
-            .items_end()
+            .h(px(REVIEW_HEADER_H))
+            .items_center()
             .children(
                 // Finishing the review is a tab of its own: "Code" stayed
                 // lit over it (UI review 2026-12-15, J).
@@ -77,7 +86,7 @@ impl AppView {
                             .id(("folder-tab", index))
                             .flex_none()
                             .px(px(if self.win_w < 720. { 8. } else { 12. }))
-                            .py(px(7.))
+                            .py(px(6.))
                             .rounded(px(8.))
                             .font_family("OpenMono")
                             .text_size(components::fs(13.))
@@ -114,7 +123,8 @@ impl AppView {
                     }),
             )
             .gap(px(4.))
-            .pb(px(8.))
+            .child(div().flex_1())
+            .child(self.review_tools(cx))
     }
 
     pub(super) fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
@@ -156,7 +166,9 @@ impl AppView {
                         div()
                             .flex_none()
                             .h_full()
-                            .when(split, |d| d.pl(px(8.)).py(px(8.)))
+                            .when(split, |d| {
+                                d.pl(px(8.)).pt(px(chrome::TITLEBAR_HEIGHT)).pb(px(8.))
+                            })
                             .child(self.render_sidebar(step, cx)),
                     )
                 } else {
