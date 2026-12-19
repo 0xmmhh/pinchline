@@ -121,6 +121,7 @@ pub enum NoteAct {
     /// Resolve a comment's thread on GitHub, or open it again (T-225).
     Resolve,
     Reply,
+    Ask,
 }
 
 /// A note card's button handler: (note index, what to do).
@@ -778,57 +779,6 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 .children(icon.map(|i| components::icon(i, 13., color)))
                 .child(label)
         };
-    // The comment field's own row (user, 2026-12-15, C2 in
-    // `popups-mock.html`): the two ways to suggest on the left, the key that
-    // adds it on the right. Cancel and "comment now" are in the key bar.
-    // A suggestion has separate fields for the reason and the replacement.
-    let tools = {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .when(ui.suggest.is_none(), |d| {
-                d.child(
-                    tool(
-                        "comment-suggest",
-                        None,
-                        "± Change".into(),
-                        "Suggest a change",
-                        "^G",
-                        t.colors.muted,
-                    )
-                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestChange), cx)),
-                )
-            })
-            .when(ui.ai && ui.suggest.is_none(), |d| {
-                d.child(
-                    tool(
-                        "comment-ai-tool",
-                        Some(Icon::Sparkles),
-                        format!("Suggest with {}", cx.agent),
-                        &format!("{} suggests the change", cx.agent),
-                        "^⇧G",
-                        t.colors.brand,
-                    )
-                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SuggestWithAi), cx)),
-                )
-            })
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("comment-add")
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .pr(px(2.))
-                    .text_size(components::fs(12.))
-                    .text_color(rgb(t.colors.faint))
-                    .child(components::keycap(t, "⌘↵"))
-                    .child("add to review")
-                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
-            )
-    };
     let suggestion = ui.suggest.as_ref().map(|(code, original, rows)| {
         let n = original.lines().count();
         let preview = if n > 3 {
@@ -961,7 +911,7 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                 .h_full()
                 .rounded(px(10.))
                 .bg(rgba(t.colors.glass_subtle))
-                .p(px(10.))
+                .p(px(if ui.suggest.is_some() { 10. } else { 6. }))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
@@ -982,82 +932,89 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                     .appearance(false)
                                     .h_full(),
                             ),
-                        )
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
                         .when(ui.suggest.is_none(), |d| {
                             d.child(
-                                div()
-                                    .flex_none()
-                                    .h(px(28.))
-                                    .px(px(4.))
-                                    .pb(px(4.))
-                                    .child(tools),
-                            )
-                        }),
-                )
-                .when(ui.suggest.is_some(), |d| {
-                    d.child(
-                        div()
-                            .h(px(28.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .when(ui.undo && !ui.busy, |d| {
-                                d.child(
-                                    div()
-                                        .id("undo-suggestion")
-                                        .cursor_pointer()
-                                        .text_color(rgb(t.colors.brand))
-                                        .child("Undo")
-                                        .on_click(|_, w, cx| {
-                                            crate::chrome::send(w, Box::new(UndoSuggestion), cx)
-                                        }),
-                                )
-                            })
-                            .child(div().flex_1())
-                            .child(
                                 tool(
-                                    "cancel-suggestion",
+                                    "comment-suggest",
                                     None,
-                                    "Cancel".into(),
-                                    "Cancel",
-                                    "esc",
-                                    t.colors.muted,
+                                    "Suggest change".into(),
+                                    "Suggest a change",
+                                    "^G",
+                                    t.colors.brand,
                                 )
                                 .on_click(|_, w, cx| {
-                                    crate::chrome::send(w, Box::new(CancelComment), cx)
+                                    crate::chrome::send(w, Box::new(SuggestChange), cx)
                                 }),
                             )
-                            .child(
+                        })
+                        .when(ui.undo && !ui.busy, |d| {
+                            d.child(
                                 div()
-                                    .id("add-suggestion")
-                                    .h(px(24.))
-                                    .px(px(9.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(crate::settings::rr(6.)))
-                                    .text_size(components::fs(12.))
-                                    .child("Add suggestion")
-                                    .when(!enabled, |d| {
-                                        d.bg(rgb(t.colors.sunken2)).text_color(rgb(t.colors.muted))
-                                    })
-                                    .when(enabled, |d| {
-                                        d.cursor_pointer()
-                                            .tooltip(components::tooltip(
-                                                t,
-                                                "Add suggestion to review",
-                                                Some("⌘↵"),
-                                            ))
-                                            .bg(rgb(t.colors.accent))
-                                            .text_color(rgb(t.colors.brand_fg))
-                                            .hover(|d| d.bg(rgb(t.colors.accent_hover)))
-                                            .on_click(|_, w, cx| {
-                                                crate::chrome::send(w, Box::new(AddToReview), cx)
-                                            })
+                                    .id("undo-suggestion")
+                                    .cursor_pointer()
+                                    .text_color(rgb(t.colors.brand))
+                                    .child("Undo")
+                                    .on_click(|_, w, cx| {
+                                        crate::chrome::send(w, Box::new(UndoSuggestion), cx)
                                     }),
-                            ),
-                    )
-                }),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            tool(
+                                "cancel-composer",
+                                None,
+                                "Cancel".into(),
+                                "Cancel",
+                                "esc",
+                                t.colors.muted,
+                            )
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(CancelComment), cx)
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("add-draft")
+                                .h(px(24.))
+                                .px(px(9.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(crate::settings::rr(6.)))
+                                .text_size(components::fs(12.))
+                                .child(if ui.suggest.is_some() {
+                                    "Add suggestion"
+                                } else {
+                                    "Add comment"
+                                })
+                                .when(!enabled, |d| {
+                                    d.bg(rgb(t.colors.sunken2)).text_color(rgb(t.colors.muted))
+                                })
+                                .when(enabled, |d| {
+                                    d.cursor_pointer()
+                                        .tooltip(components::tooltip(
+                                            t,
+                                            "Add to review",
+                                            Some("⌘↵"),
+                                        ))
+                                        .bg(rgb(t.colors.accent))
+                                        .text_color(rgb(t.colors.brand_fg))
+                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .on_click(|_, w, cx| {
+                                            crate::chrome::send(w, Box::new(AddToReview), cx)
+                                        })
+                                }),
+                        ),
+                ),
         )
 }
 
@@ -1076,6 +1033,7 @@ fn card(
     group: gpui::SharedString,
     focused: bool,
     header: gpui::Div,
+    private: bool,
     text: &str,
     lines: u8,
     full: bool,
@@ -1092,15 +1050,18 @@ fn card(
             .group(group.clone())
             .size_full()
             .border_t_1()
-            .border_color(rgba(t.colors.hairline))
-            .bg(rgba(if focused {
+            .border_b_1()
+            .border_color(rgba(t.colors.hairline_strong))
+            .bg(rgba(if private {
+                components::with_alpha(t.colors.brand, if focused { 0x28 } else { 0x14 })
+            } else if focused {
                 t.colors.glass_hover
             } else {
                 t.colors.glass_subtle
             }))
             .px(px(16.))
             .pt(px(6.))
-            .pb(px(7.))
+            .pb(px(6.))
             .flex()
             .flex_col()
             .gap(px(3.))
@@ -1231,7 +1192,7 @@ fn note_row(
             t,
             gpui::ElementId::Name(format!("{id}-{idx}").into()),
             label,
-            hints.then_some(key),
+            (hints && !key.is_empty()).then_some(key),
             move |app| {
                 if let Some(on) = &on {
                     on(idx, act, app);
@@ -1240,8 +1201,7 @@ fn note_row(
         )
     };
     let expanded = long && lines > crate::rows::NOTE_FOLDED;
-    // "Hide all" lives in the key bar under the diff (⇧N), not on every
-    // note (user, 2026-12-06). Only the focused note says who sees it.
+    // The visibility label distinguishes private notes from a published discussion.
     let header = div()
         .child(components::agent_icon(t, cx.agent, 14.))
         .child(
@@ -1252,10 +1212,11 @@ fn note_row(
                 .child(cx.agent.to_string()),
         )
         .child(card_tag(tag.to_string(), tag_color))
-        .when(focused && !narrow, |d| {
-            d.child(card_aside(t, "only you see this".into()))
-        });
+        .when(!narrow, |d| d.child(card_aside(t, "Private note".into())));
     let buttons = div()
+        .when(!cx.typing, |d| {
+            d.child(action("note-ask", "Ask", "", NoteAct::Ask))
+        })
         .child(action(
             "note-hide",
             "Hide",
@@ -1276,6 +1237,7 @@ fn note_row(
         format!("note-card-{idx}").into(),
         focused,
         header,
+        true,
         text,
         lines.max(1),
         !long || expanded,
@@ -1404,6 +1366,7 @@ fn comment_row(
             format!("comment-card-{}", card_model.key).into(),
             focused,
             header,
+            false,
             &card_model.text,
             lines,
             expanded || !long || resolved,
@@ -1467,6 +1430,8 @@ fn earlier_row(
     let chevron = components::icon(Icon::ChevronRight, 13., t.colors.brand).with_transformation(
         gpui::Transformation::rotate(gpui::percentage(if open { 0.25 } else { 0. })),
     );
+    let hide = cx.on_comment.clone();
+    let hide_key = key.to_string();
     let on = cx.on_comment.clone();
     let key = key.to_string();
     div().h(px(crate::rows::EARLIER_H)).flex_none().child(
@@ -1506,6 +1471,23 @@ fn earlier_row(
                         .text_color(rgb(t.colors.faint))
                         .font_family(mono())
                         .child(cx.note_keys.expand.clone()),
+                )
+            })
+            .child(div().flex_1())
+            .when(!cx.typing, |d| {
+                d.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("hide-{key}").into()))
+                        .px(px(6.))
+                        .text_color(rgb(t.colors.muted))
+                        .hover(|d| d.text_color(rgb(t.colors.ink)))
+                        .child("Hide all")
+                        .on_click(move |_, _, app| {
+                            app.stop_propagation();
+                            if let Some(on) = &hide {
+                                on(&hide_key, NoteAct::Hide, app);
+                            }
+                        }),
                 )
             })
             .on_click(move |_, _, app| {

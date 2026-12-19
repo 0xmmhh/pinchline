@@ -372,23 +372,7 @@ impl AppView {
         let Some(p) = &self.picker else {
             return Vec::new();
         };
-        let mut results = filter_rows(self.picker_rows(p.mode), &p.query);
-        if p.mode == PickerMode::Files {
-            for (row, hits) in &mut results {
-                if let Some((dir, name)) = row.text.rsplit_once('/') {
-                    let prefix = dir.chars().count() + 1;
-                    hits.retain(|i| *i >= prefix);
-                    for i in hits {
-                        *i -= prefix;
-                    }
-                    row.text = format!(
-                        "{name}  ·  {}",
-                        queue::middle(dir, if self.win_w < 720. { 18 } else { 36 })
-                    );
-                }
-            }
-        }
-        results
+        filter_rows(self.picker_rows(p.mode), &p.query)
     }
 
     /// A key while the palette is open; it takes every key.
@@ -564,7 +548,13 @@ impl AppView {
         };
         let rows = matches.into_iter().enumerate().map(|(i, (row, hits))| {
             let sel = i == p.sel;
-            let highlights: Vec<_> = byte_ranges(&row.text, &hits)
+            let file = matches!(row.pick, Pick::File { .. });
+            let (name, folder, hits) = if file && p.mode == PickerMode::Files {
+                file_label(&row.text, hits)
+            } else {
+                (row.text.as_str(), None, hits)
+            };
+            let highlights: Vec<_> = byte_ranges(name, &hits)
                 .into_iter()
                 .map(|r| {
                     (
@@ -586,7 +576,7 @@ impl AppView {
                 .items_center()
                 .gap(px(12.))
                 .px(px(12.))
-                .h(px(36.))
+                .h(px(if folder.is_some() { 52. } else { 36. }))
                 .rounded(px(crate::settings::rr(8.)))
                 .cursor_pointer()
                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
@@ -618,9 +608,43 @@ impl AppView {
                         .text_size(crate::components::fs(15.))
                         .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                         .when(row.kind == "File", |d| d.font_family(diffview::mono()))
-                        .child(gpui::StyledText::new(row.text.clone()).with_highlights(highlights)),
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().child(
+                            gpui::StyledText::new(name.to_owned()).with_highlights(highlights),
+                        ))
+                        .when_some(folder, |d, path| {
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .text_size(components::fs(12.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(path),
+                            )
+                        }),
                 )
-                .when(!row.detail.is_empty(), |d| {
+                .when(file, |d| {
+                    let (added, removed) = parse_counts(&row.detail);
+                    d.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap(px(8.))
+                            .font_family(diffview::mono())
+                            .text_size(components::fs(13.))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.success))
+                                    .child(format!("+{added}")),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.deletion))
+                                    .child(format!("−{removed}")),
+                            ),
+                    )
+                })
+                .when(!file && !row.detail.is_empty(), |d| {
                     d.child(
                         div()
                             .flex_none()
@@ -757,6 +781,22 @@ impl AppView {
     }
 }
 
+fn file_label(path: &str, hits: Vec<usize>) -> (&str, Option<String>, Vec<usize>) {
+    match path.rsplit_once('/') {
+        Some((dir, name)) => {
+            let prefix = dir.chars().count() + 1;
+            (
+                name,
+                Some(format!("{dir}/")),
+                hits.into_iter()
+                    .filter_map(|i| i.checked_sub(prefix))
+                    .collect(),
+            )
+        }
+        None => (path, Some("Repository root".into()), hits),
+    }
+}
+
 fn counts(add: usize, del: usize) -> String {
     format!("+{add} −{del}")
 }
@@ -773,6 +813,15 @@ fn parse_counts(s: &str) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_results_keep_folder_and_filename_distinct() {
+        assert_eq!(
+            file_label("é/src/foo.rs", vec![0, 6, 8]),
+            ("foo.rs", Some("é/src/".into()), vec![0, 2])
+        );
+        assert_eq!(file_label("Cargo.toml", vec![1]).0, "Cargo.toml");
+    }
 
     fn row(text: &str) -> PickRow {
         PickRow {

@@ -64,6 +64,15 @@ pub(super) fn note_headline(note: &agent::Note) -> String {
     format!("{}…", cut.trim_end_matches([',', ';', ':']))
 }
 
+fn note_body_text(note: &agent::Note) -> String {
+    let title = note.title.trim();
+    if title.is_empty() || note.text.trim_start().starts_with(title) {
+        note.text.clone()
+    } else {
+        format!("**{title}**\n\n{}", note.text)
+    }
+}
+
 /// One entry of a step's marks: a colour dot (or the comment icon) and the
 /// count.
 pub(super) struct StepMark {
@@ -411,11 +420,54 @@ impl AppView {
                     self.expanded_notes.insert(idx);
                 }
             }
+            NoteAct::Ask => {
+                if self.in_composer() {
+                    return;
+                }
+                if let Some((_, step, hunk, line)) =
+                    self.notes_in_order().into_iter().find(|(i, ..)| *i == idx)
+                {
+                    self.jump_to_note(step, hunk, line);
+                    self.open_ask(cx);
+                    if self.ask_open {
+                        self.note_question = Some(format!(
+                            "How can I verify this note? {}",
+                            self.s.notes[idx].text
+                        ));
+                    }
+                }
+            }
             // Agent notes have no thread on GitHub.
             NoteAct::Resolve | NoteAct::Reply => {}
         }
         self.frame_cards.borrow_mut().clear();
         cx.notify();
+    }
+
+    /// Render suggestions against their original lines without modifying the stored draft.
+    pub(super) fn draft_body(&self, d: &store::Draft, k: usize, line: usize) -> String {
+        if d.text.contains("```suggestion") {
+            let lines = &self.s.hunks[k].lines;
+            let first = d
+                .start
+                .as_ref()
+                .and_then(|(side, no)| {
+                    lines.iter().position(|l| match side.as_str() {
+                        "old" => l.old_no == Some(*no),
+                        _ => l.new_no == Some(*no) && l.kind != diff::LineKind::Del,
+                    })
+                })
+                .unwrap_or(line)
+                .min(line);
+            let old: Vec<String> = lines[first..=line]
+                .iter()
+                .filter(|l| l.kind != diff::LineKind::Del)
+                .map(|l| l.text.clone())
+                .collect();
+            markdown::show_replaced(&d.text, &old)
+        } else {
+            d.text.clone()
+        }
     }
 
     /// Every comment the diff can show, by (`Session::hunks` index, line):
@@ -427,28 +479,7 @@ impl AppView {
         let mut out = Vec::new();
         for d in self.s.drafts() {
             if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id) {
-                let text = if d.text.contains("```suggestion") {
-                    let lines = &self.s.hunks[k].lines;
-                    let first = d
-                        .start
-                        .as_ref()
-                        .and_then(|(side, no)| {
-                            lines.iter().position(|l| match side.as_str() {
-                                "old" => l.old_no == Some(*no),
-                                _ => l.new_no == Some(*no) && l.kind != diff::LineKind::Del,
-                            })
-                        })
-                        .unwrap_or(line)
-                        .min(line);
-                    let old: Vec<String> = lines[first..=line]
-                        .iter()
-                        .filter(|l| l.kind != diff::LineKind::Del)
-                        .map(|l| l.text.clone())
-                        .collect();
-                    markdown::show_replaced(&d.text, &old)
-                } else {
-                    d.text.clone()
-                };
+                let text = self.draft_body(&d, k, line);
                 out.push((
                     k,
                     line,
@@ -475,7 +506,7 @@ impl AppView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        for item in crate::timeline::timeline_where(entries, true) {
+        for item in crate::timeline::diff_threads(entries) {
             let crate::timeline::Item::Thread {
                 path,
                 entries: thread,
@@ -569,6 +600,7 @@ impl AppView {
     ) {
         use diffview::NoteAct;
         match act {
+            NoteAct::Ask => return,
             // On the "earlier comments" row: every comment of its line.
             NoteAct::Hide if rows::parse_earlier_key(key).is_some() => {
                 let at = rows::parse_earlier_key(key);
@@ -719,6 +751,7 @@ impl AppView {
         let before = self.nav.step;
         self.nav.go_step(d);
         if self.nav.step != before {
+            self.step_text_open = false;
             self.hscroll.set(0.);
         }
         self.s.save_step(self.nav.step);
@@ -1225,10 +1258,10 @@ impl AppView {
         }
         for (k, line, mut here) in lines {
             let i = local[&k];
-            // Oldest first: GitHub's threads as they were opened, then the
-            // ones you are holding.
+            // Stable partition keeps draft creation order after published discussions.
             here.sort_by_key(|c| c.key.starts_with("draft"));
-            if here.len() > 1 {
+            let single = here.len() == 1;
+            if !single {
                 let key = rows::earlier_key(k, line);
                 let open = self.expanded_comments.contains(&key);
                 let count = here.len() - 1;
@@ -1250,7 +1283,7 @@ impl AppView {
                 );
             }
             for card in here {
-                self.insert_comment(&mut cards, i, line, card, width);
+                self.insert_comment(&mut cards, i, line, card, single);
             }
         }
         for (idx, n) in self
@@ -1263,7 +1296,8 @@ impl AppView {
             if let Some((k, line)) = self.s.note_pos(n)
                 && let Some(&i) = local.get(&k)
             {
-                let needed = rows::note_md_lines(&n.text, width);
+                let text = note_body_text(n);
+                let needed = rows::note_md_lines(&text, width);
                 let lines = rows::shown_lines(needed, self.expanded_notes.contains(&idx));
                 rows::insert_under(
                     &mut cards,
@@ -1274,9 +1308,9 @@ impl AppView {
                         body: line,
                         idx,
                         tag: n.tag.clone(),
-                        text: n.text.clone(),
+                        long: rows::note_overflows(&text, width),
+                        text,
                         lines,
-                        long: rows::note_overflows(&n.text, width),
                         // Hide + Show more + Hide notes, each with its key.
                         narrow: width < NOTE_NARROW,
                     },
@@ -1329,8 +1363,9 @@ impl AppView {
         i: usize,
         line: usize,
         mut card: rows::CommentCard,
-        width: f32,
+        single: bool,
     ) {
+        let width = f32::from(self.scroll.bounds().size.width);
         // As many lines as the text needs: one for a short comment, two
         // folded, all of it expanded.
         let needed = rows::note_md_lines(&card.text, width);
@@ -1339,7 +1374,7 @@ impl AppView {
         // A resolved thread folds to one line (T-225).
         let resolved = card.thread.as_ref().is_some_and(|t| t.resolved);
         let expanded = self.expanded_comments.contains(&card.key)
-            != (card.text.contains("```suggestion") && !resolved);
+            != ((single || card.text.contains("```suggestion")) && !resolved);
         // A resolved thread shows its header only (UI review, I).
         let lines = if resolved && !expanded {
             0
@@ -1419,7 +1454,7 @@ impl AppView {
         self.unfolded.insert(id);
     }
 
-    pub(super) fn step_cards(&self, step: usize, cur: Option<usize>) -> StepCards {
+    pub(super) fn step_cards(&self, step: usize, cur: Option<usize>, app: &gpui::App) -> StepCards {
         let t = &self.theme;
         let ks = self
             .s
@@ -1487,7 +1522,11 @@ impl AppView {
                         .then_some(self.suggest_field.as_ref())
                         .flatten()
                         .map(|f| (f, self.suggest_original.clone(), self.suggest_rows)),
-                    changed: self.suggest_changed,
+                    changed: if self.suggesting {
+                        self.suggest_changed
+                    } else {
+                        !field.read(app).value().trim().is_empty()
+                    },
                     undo: self.suggest_undo.is_some(),
                     busy: self.suggest_busy,
                     ai: self.agent_available(),
@@ -1746,7 +1785,7 @@ impl AppView {
                 .p_4()
                 .child("Nothing to review — the diff is empty.");
         };
-        let cards = self.step_cards(step, Some(self.hunk_cur));
+        let cards = self.step_cards(step, Some(self.hunk_cur), cx);
         let StepCards {
             cards,
             head,
@@ -1864,14 +1903,15 @@ impl AppView {
                                     .child(step_title(&st.title)),
                             )
                             .child({
-                                // Two lines, and "more" for the rest: a long
-                                // one took 40 % of a short window before any
-                                // code (UI review 2026-12-15, K). The fallback
-                                // plan's sentence says nothing new: hidden.
+                                // Keep the goal above the code. Reveal the numbered checks on demand.
                                 let cols = (f32::from(self.scroll.bounds().size.width) - 32.)
                                     / (f32::from(crate::components::fs(16.)) * 0.6);
-                                let long = st.instruction.chars().count() as f32
-                                    > cols.max(20.) * 2.
+                                let (goal, checks) = st
+                                    .instruction
+                                    .split_once("\n\n")
+                                    .unwrap_or((&st.instruction, ""));
+                                let long = !checks.is_empty()
+                                    || st.instruction.chars().count() as f32 > cols.max(20.) * 2.
                                     || st.instruction.trim().lines().count() > 2;
                                 let open = self.step_text_open || !long;
                                 div()
@@ -1903,7 +1943,7 @@ impl AppView {
                                             // The agent writes Markdown: code
                                             // spans, bold, lists (T-132).
                                             .child(self.render_markdown(&markdown::parse(
-                                                &st.instruction,
+                                                if open { &st.instruction } else { goal },
                                             ))),
                                     )
                                     .when(long, |d| {
@@ -1914,11 +1954,14 @@ impl AppView {
                                                 .text_size(crate::components::fs(13.))
                                                 .text_color(rgb(t.colors.brand))
                                                 .hover(|d| d.text_color(rgb(t.colors.ink)))
-                                                .child(if self.step_text_open {
-                                                    "less"
-                                                } else {
-                                                    "more"
-                                                })
+                                                .child(
+                                                    match (self.step_text_open, checks.is_empty()) {
+                                                        (true, false) => "Hide checks",
+                                                        (false, false) => "Show checks",
+                                                        (true, true) => "Show less",
+                                                        (false, true) => "Show more",
+                                                    },
+                                                )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.step_text_open = !this.step_text_open;
                                                     cx.notify();
@@ -1945,6 +1988,10 @@ impl AppView {
                     .child(
                         div()
                             .flex_initial()
+                            // GPUI clips children to rectangles. Keep tinted rows above the curved edge.
+                            .when(fit || has_footer, |d| {
+                                d.pb(px(crate::settings::rr(scale::RADIUS_2XL)))
+                            })
                             .when(fit, |d| {
                                 d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
                             })
@@ -2325,9 +2372,11 @@ impl AppView {
             // what failed in a few words, the reason under it, and Copy. A
             // long reason scrolls.
             let (title, reason) = error_parts(text);
+            let expandable =
+                reason.is_some_and(|s| s.chars().count() > 100 || s.lines().count() > 2);
             let copy = text.clone();
             shown(components::glass_bar(t))
-                .max_w(px(560.))
+                .max_w(px(if self.error_expanded { 720. } else { 560. }))
                 .flex_col()
                 .items_start()
                 .gap(px(6.))
@@ -2355,7 +2404,11 @@ impl AppView {
                     card.child(
                         div()
                             .id("toast-error-text")
-                            .max_h(px(110.))
+                            .max_h(px(if self.error_expanded {
+                                (self.win_h * 0.42).clamp(110., 420.)
+                            } else {
+                                88.
+                            }))
                             .overflow_y_scroll()
                             .min_w_0()
                             .text_color(rgb(t.colors.muted))
@@ -2382,9 +2435,24 @@ impl AppView {
                                 crate::chrome::send(w, Box::new(super::CopyText(copy.clone())), cx)
                             }),
                         )
+                        .when(expandable, |d| {
+                            d.child(
+                                div()
+                                    .id("expand-error")
+                                    .cursor_pointer()
+                                    .text_color(rgb(t.colors.brand))
+                                    .child(if self.error_expanded {
+                                        "Show less"
+                                    } else {
+                                        "Full error"
+                                    })
+                                    .on_click(|_, w, cx| {
+                                        crate::chrome::send(w, Box::new(ToggleErrorDetails), cx)
+                                    }),
+                            )
+                        })
                         .child(div().flex_1())
-                        .child(components::keycap(t, "esc"))
-                        .child(div().text_color(rgb(t.colors.muted)).child("close")),
+                        .child(self.act_btn("close-error", "esc", "Close", || Box::new(CancelAct))),
                 )
         })
     }
@@ -2438,7 +2506,7 @@ fn place_pill(pill: gpui::Div, left: bool, bottom: f32) -> gpui::Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_parts, file_link, note_headline};
+    use super::{error_parts, file_link, note_body_text, note_headline};
 
     #[test]
     fn a_long_file_link_keeps_its_line_number() {
@@ -2477,6 +2545,19 @@ mod tests {
             text: text.into(),
             hidden: false,
         }
+    }
+
+    #[test]
+    fn inline_note_titles_appear_once() {
+        assert_eq!(
+            note_body_text(&note("A risk", "A risk here")),
+            "A risk here"
+        );
+        assert_eq!(
+            note_body_text(&note("A risk", "Details")),
+            "**A risk**\n\nDetails"
+        );
+        assert_eq!(note_body_text(&note("", "Details")), "Details");
     }
 
     #[test]

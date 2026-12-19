@@ -11,23 +11,21 @@ use std::ops::Range;
 pub const HEADER_H: f32 = 40.;
 pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
-/// The inline comment composer under a line (C.5, v1-05), with three rows
-/// of text.
-pub const COMPOSER_H: f32 = 150.;
+/// One visible input row, padding and a single action row.
+pub const COMPOSER_H: f32 = 106.;
 
 /// A suggested change in a comment: its label row and each code line.
 pub const SUGGESTION_HEAD_H: f32 = 28.;
 pub const SUGGESTION_LINE_H: f32 = 20.;
 
-/// The composer with `rows` rows of comment text (fewer than three count
-/// as three).
+/// Grow from the single input row reserved by the compact editor.
 pub fn composer_h(rows: u8) -> f32 {
-    COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
+    COMPOSER_H + f32::from(rows.saturating_sub(1)) * LINE_H
 }
 
 /// Reserve room for the original, the replacement and the two action rows.
 pub fn suggest_box_h(code: u8, original: usize) -> f32 {
-    8. + suggest_code_h(code) + original_h(original)
+    52. + suggest_code_h(code) + original_h(original)
 }
 pub fn original_h(lines: usize) -> f32 {
     12. + lines.clamp(1, 3) as f32 * LINE_H
@@ -1388,8 +1386,7 @@ mod tests {
                 h: COMPOSER_H,
             },
         );
-        // 0..20 line, 20..170 composer, 170..190, 190..210.
-        assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
+        assert_eq!(window(&rows, 100., 25. + COMPOSER_H), (1..3, 20., 20.));
     }
 
     #[test]

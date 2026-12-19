@@ -523,6 +523,9 @@ impl AppView {
     pub(super) fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
         match k.key.as_str() {
+            "escape" if self.toast_error && self.toast.is_some() => {
+                self.dispatch(KeyAction::Cancel, cx);
+            }
             // The Ask field: ↵ asks, ⇧↵ is a new line (v1-10).
             "enter" if self.composing == Some(Field::Ask) && !k.modifiers.shift => {
                 self.submit_ask(cx)

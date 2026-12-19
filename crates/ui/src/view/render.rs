@@ -429,6 +429,10 @@ impl AppView {
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_inline(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleErrorDetails, _, cx| {
+                this.error_expanded = !this.error_expanded;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, a: &CopyText, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.clone()));
                 this.toast_error = false;

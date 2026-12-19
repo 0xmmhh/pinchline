@@ -114,7 +114,11 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
         .font_family(diffview::mono())
         .text_size(crate::components::fs(13.))
         .text_color(rgb(t.colors.muted))
-        .child(shown)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .child(components::icon(Icon::GitBranch, 14., t.colors.muted))
+        .child(div().min_w_0().truncate().child(shown))
 }
 
 /// A step's title for display: the fallback plan's "Review src/a.rs" leads
@@ -374,6 +378,7 @@ pub struct AppView {
     ask_msgs: Vec<ask::Msg>,
     ask_field: Option<gpui::Entity<TextareaState>>,
     clear_ask: bool,
+    note_question: Option<String>,
     ask_agent: AskAgent,
     ask_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
     desc_draft: Option<DescDraft>,
@@ -460,6 +465,7 @@ pub struct AppView {
     toast: Option<(String, Instant)>,
     /// The toast reports a failure.
     toast_error: bool,
+    error_expanded: bool,
     /// A newer release on offer (`view/update.rs`).
     update: Option<update::UpdateOffer>,
     /// The release notes open over the screen.
@@ -719,6 +725,10 @@ struct ToggleThread(u64);
 #[action(no_json)]
 struct CopyText(String);
 
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct ToggleErrorDetails;
+
 /// Opacity of an approved, folded row that is not selected (T-130).
 const APPROVED_DIM: f32 = 0.6;
 
@@ -815,6 +825,7 @@ impl AppView {
             visual: None,
             toast: None,
             toast_error: false,
+            error_expanded: false,
             update: None,
             update_notes: None,
             whats_new: None,
@@ -892,6 +903,7 @@ impl AppView {
             ask_msgs: Vec::new(),
             ask_field: None,
             clear_ask: false,
+            note_question: None,
             ask_agent: Arc::default(),
             ask_cancel: Arc::default(),
             desc_draft: None,
@@ -1125,6 +1137,7 @@ impl AppView {
     fn show_toast(&mut self, msg: String, cx: &mut Context<Self>) {
         let error = msg.to_ascii_lowercase().contains("could not");
         self.toast_error = error;
+        self.error_expanded = false;
         self.toast = Some((msg, Instant::now()));
         let wait = if error { TOAST_ERROR } else { TOAST };
         cx.spawn(async move |this, cx| {
