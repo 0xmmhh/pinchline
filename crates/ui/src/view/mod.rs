@@ -576,7 +576,6 @@ struct TextLook {
 struct StepCards {
     cards: Vec<gpui::Div>,
     head: Option<gpui::Div>,
-    focus: f32,
     /// Height of the cards as drawn (folded ones count only their header).
     height: f32,
 }

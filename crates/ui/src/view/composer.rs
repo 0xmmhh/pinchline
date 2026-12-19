@@ -1,6 +1,19 @@
 use super::*;
 
 impl AppView {
+    pub(super) fn can_comment_line(&self) -> bool {
+        self.cursor_reveal().is_none()
+            && self.step_hunks().get(self.hunk_cur).is_some_and(|&k| {
+                let h = &self.s.hunks[k];
+                !self.collapsed(k)
+                    && !self.approved.contains(&h.id)
+                    && h.lines
+                        .get(self.line_cur)
+                        .and_then(crate::session::draft_anchor)
+                        .is_some()
+            })
+    }
+
     /// `m`: a comment composer under the cursor line (T-080, v1-05).
     pub(super) fn open_composer(&mut self) {
         self.open_composer_from(None);
@@ -9,10 +22,7 @@ impl AppView {
     /// The composer under the cursor line, for the lines from `from` (in the
     /// same change) down to it: `V` then `m` (T-224).
     pub(super) fn open_composer_from(&mut self, from: Option<usize>) {
-        let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
-            return;
-        };
-        if self.collapsed(k) {
+        if !self.can_comment_line() {
             return;
         }
         self.annotation = None;
