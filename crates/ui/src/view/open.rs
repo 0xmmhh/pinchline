@@ -174,6 +174,16 @@ impl AppView {
     /// Keep the queue on screen until the checkout is ready. The intermediate
     /// navigation state must never enter history or animate a description.
     pub(super) fn open_and_start(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.open_with_jump(target, None, cx);
+    }
+
+    pub(super) fn open_with_jump(
+        &mut self,
+        target: Target,
+        jump: Option<queue_preview::PreviewJump>,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_jump = jump;
         self.start_when_ready = true;
 
         self.error_details_open = false;
@@ -220,6 +230,7 @@ impl AppView {
             self.load_conversation(cx);
         }
         self.after_start_hooks(cx);
+        self.follow_preview_jump(cx);
         cx.notify();
     }
 
@@ -267,7 +278,14 @@ impl AppView {
     /// Ask the agent for a plan in the background (T-071).
     pub(super) fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
         let PlanJob { key, cwd, req, pr } = job;
-        let keep = (agent::planning::plan_key(&req), pr);
+        let keep = (
+            agent::planning::plan_key(&req),
+            pr,
+            req.hunks
+                .iter()
+                .map(|h| (h.id.clone(), h.path.clone()))
+                .collect(),
+        );
         // Only the program's name: the command line may carry an API key.
         eprintln!("pinchline: planning {key} with {}", super::agent_name());
         self.planning = Some((key.clone(), Instant::now()));
@@ -294,7 +312,11 @@ impl AppView {
         &mut self,
         key: &str,
         result: Result<agent::Plan, String>,
-        keep: (String, Option<PrDetail>),
+        keep: (
+            String,
+            Option<PrDetail>,
+            std::collections::HashMap<String, String>,
+        ),
         cx: &mut Context<Self>,
     ) {
         let took = self
@@ -346,7 +368,7 @@ impl AppView {
             local.cache_plan(&plan);
             local.apply_plan(&plan, true);
         } else {
-            crate::session::cache_orphan_plan(key, &keep.0, keep.1.as_ref(), &plan);
+            crate::session::cache_orphan_plan(keep.2, key, &keep.0, keep.1.as_ref(), &plan);
         }
         // The queue's preview shows the plan now.
         self.preview_plan_changed();

@@ -79,6 +79,58 @@ pub struct PrDetail {
     pub changed_files: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CiState {
+    Passed,
+    Failed,
+    Pending,
+    NoChecks,
+    Unavailable,
+}
+
+impl CiState {
+    fn from_commit(commit: &serde_json::Value, head: &str) -> Self {
+        if commit["oid"].as_str() != Some(head) {
+            return Self::Unavailable;
+        }
+        match commit.get("statusCheckRollup") {
+            Some(serde_json::Value::Null) => Self::NoChecks,
+            Some(rollup) => match rollup["state"].as_str() {
+                Some("SUCCESS") => Self::Passed,
+                Some("FAILURE" | "ERROR") => Self::Failed,
+                Some("PENDING" | "EXPECTED") => Self::Pending,
+                _ => Self::Unavailable,
+            },
+            None => Self::Unavailable,
+        }
+    }
+}
+
+#[test]
+fn preview_ci_matches_only_the_requested_head() {
+    use serde_json::json;
+    for (state, expected) in [
+        ("SUCCESS", CiState::Passed),
+        ("ERROR", CiState::Failed),
+        ("FAILURE", CiState::Failed),
+        ("PENDING", CiState::Pending),
+        ("EXPECTED", CiState::Pending),
+        ("UNKNOWN", CiState::Unavailable),
+    ] {
+        let commit = json!({"oid":"a","statusCheckRollup":{"state":state}});
+        assert_eq!(CiState::from_commit(&commit, "a"), expected);
+        assert_eq!(CiState::from_commit(&commit, "b"), CiState::Unavailable);
+    }
+    assert_eq!(
+        CiState::from_commit(&json!({"oid":"a","statusCheckRollup":null}), "a"),
+        CiState::NoChecks
+    );
+    assert_eq!(
+        CiState::from_commit(&json!({"oid":"a"}), "a"),
+        CiState::Unavailable
+    );
+}
+
 const SEARCH_QUERY: &str = r#"query($searchQuery: String!) {
   search(query: $searchQuery, type: ISSUE, first: 50) {
     nodes { ... on PullRequest {
@@ -90,12 +142,15 @@ const SEARCH_QUERY: &str = r#"query($searchQuery: String!) {
   }
 }"#;
 
-const DETAIL_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
+const DETAIL_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $ci: Boolean! = false) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number title body state isDraft url createdAt
       additions deletions changedFiles
       baseRefName headRefName baseRefOid headRefOid
+      commits(last: 1) @include(if: $ci) {
+        nodes { commit { oid statusCheckRollup { state } } }
+      }
       author { login }
       comments { totalCount }
       reviewThreads { totalCount }
@@ -163,6 +218,26 @@ impl<R: Runner> GithubRest<R> {
         let viewer = self.viewer_login()?;
         let json = self.gh(&detail_args(pr))?;
         parse_detail(&json, &viewer, Some(pr))
+    }
+
+    /// Fetch the queue status alongside the head it describes.
+    pub fn pr_preview(&self, pr: &PrRef) -> Result<(PrDetail, CiState), GitError> {
+        let viewer = self.viewer_login()?;
+        let mut args = detail_args(pr);
+        args.extend(["-F".to_string(), "ci=true".to_string()]);
+        let json = match self.gh(&args) {
+            Ok(json) => json,
+            Err(_) => {
+                // Checks can require more permissions than the PR itself.
+                let detail = parse_detail(&self.gh(&detail_args(pr))?, &viewer, Some(pr))?;
+                return Ok((detail, CiState::Unavailable));
+            }
+        };
+        let detail = parse_detail(&json, &viewer, Some(pr))?;
+        let value = parse_json(&json)?;
+        let commit = &value["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"];
+        let ci = CiState::from_commit(commit, &detail.head_sha);
+        Ok((detail, ci))
     }
 
     fn gh(&self, args: &[String]) -> Result<String, GitError> {

@@ -407,7 +407,14 @@ impl Session {
     /// Tell the queue's preview this PR's plan is made, for its head.
     pub fn remember_ready(&self, plan: &agent::Plan) {
         if let Some(d) = &self.pr {
-            save_ready(d, plan);
+            save_ready(
+                d,
+                plan,
+                self.hunks
+                    .iter()
+                    .map(|h| (h.id.0.clone(), h.path.clone()))
+                    .collect(),
+            );
         }
     }
 
@@ -793,6 +800,8 @@ fn read_inside(repo: &Path, path: &str) -> Option<String> {
 /// so a push since shows "not prepared" again (2026-12-15).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReadyPlan {
+    #[serde(default)]
+    pub paths: HashMap<String, String>,
     pub head_sha: String,
     pub plan: agent::Plan,
 }
@@ -808,11 +817,12 @@ pub fn load_ready(pr: &git::PrRef) -> Option<ReadyPlan> {
         .map(|c| c.value)
 }
 
-fn save_ready(detail: &git::PrDetail, plan: &agent::Plan) {
+fn save_ready(detail: &git::PrDetail, plan: &agent::Plan, paths: HashMap<String, String>) {
     if crate::worst::enabled() {
         return;
     }
     let ready = ReadyPlan {
+        paths,
         head_sha: detail.head_sha.clone(),
         plan: plan.clone(),
     };
@@ -823,6 +833,7 @@ fn save_ready(detail: &git::PrDetail, plan: &agent::Plan) {
 /// it, then you opened another PR): cached all the same, so the agent's
 /// work is not lost.
 pub fn cache_orphan_plan(
+    paths: HashMap<String, String>,
     session_key: &str,
     plan_key: &str,
     pr: Option<&git::PrDetail>,
@@ -832,7 +843,7 @@ pub fn cache_orphan_plan(
         let _ = st.plan_cache_put(session_key, plan_key, &json);
     }
     if let Some(d) = pr {
-        save_ready(d, plan);
+        save_ready(d, plan, paths);
     }
 }
 

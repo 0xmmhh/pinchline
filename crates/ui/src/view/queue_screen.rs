@@ -25,6 +25,14 @@ impl AppView {
         if !self.github || self.refreshing.is_some() {
             return;
         }
+        self.preview_for = None;
+        self.preview_gen = self.preview_gen.wrapping_add(1);
+        for preview in self.previews.values_mut() {
+            preview.generation = preview.generation.wrapping_add(1);
+            preview.fetching = false;
+            preview.fetched = false;
+            preview.ci = None;
+        }
         let started = Instant::now();
         self.refreshing = Some(started);
         cx.notify();
@@ -851,11 +859,11 @@ impl AppView {
                                 KeyAction::Confirm,
                                 cx,
                             ))
-                            .when(split && self.agent_available(), |d| {
+                            .when(split && self.can_generate_summary(), |d| {
                                 d.child(self.key_btn(
                                     "queue-prepare",
                                     &self.kl(KeyAction::Prepare),
-                                    "AI summary",
+                                    "Generate summary",
                                     KeyAction::Prepare,
                                     cx,
                                 ))

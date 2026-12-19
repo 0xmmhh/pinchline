@@ -365,6 +365,7 @@ pub struct AppView {
     /// its Description tab, the note under its cursor, its scroll.
     /// ↵ in the queue: start the review as soon as the PR is checked out.
     start_when_ready: bool,
+    preview_jump: Option<queue_preview::PreviewJump>,
     /// The error page's "Details" are open.
     error_details_open: bool,
     summary_open: bool,
@@ -890,6 +891,7 @@ impl AppView {
             row_handler: None,
             ask_open: false,
             start_when_ready: false,
+            preview_jump: None,
             error_details_open: false,
             summary_open: false,
             summary_keys: false,
