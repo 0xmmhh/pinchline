@@ -5,7 +5,6 @@ impl AppView {
     pub(super) fn render_step_done(
         &self,
         step: usize,
-        alpha: f32,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let t = &self.theme;
@@ -48,7 +47,7 @@ impl AppView {
                     "step-done-next",
                     ButtonKind::Primary,
                     Some(Icon::ArrowRight),
-                    "Next step",
+                    "Next unreviewed",
                     Some(&self.kl(KeyAction::NextStep)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -59,7 +58,6 @@ impl AppView {
         Some(
             div()
                 .flex_none()
-                .opacity(alpha)
                 .flex()
                 .flex_col()
                 .gap(px(12.))

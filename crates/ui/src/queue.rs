@@ -53,6 +53,16 @@ impl Row {
     }
 }
 
+/// The items the queue lists: not your own pull requests, which a cache
+/// from before 2026-12-15 may still hold (user: "my pull requests in the
+/// queue are unnecessary").
+pub fn for_review(items: Vec<QueueItem>) -> Vec<QueueItem> {
+    items
+        .into_iter()
+        .filter(|item| item.section != QueueSection::Yours)
+        .collect()
+}
+
 /// Section titles exactly as in the videos.
 pub fn section_title(section: Option<QueueSection>) -> &'static str {
     match section {
@@ -111,7 +121,7 @@ impl QueueModel {
             .unwrap_or(0);
     }
 
-    /// Open PR count (the "58 open pull requests" subtitle and `Queue · N`).
+    /// Open PR count (the "58 open pull requests" subtitle and `Queue N`).
     pub fn count(&self) -> usize {
         self.items.len()
     }

@@ -130,6 +130,16 @@ impl AppView {
                 '↓' => "down",
                 _ => ch.as_str(),
             };
+            // So does "What's new" (esc, ↵).
+            if self.update_notes.is_some() {
+                match name {
+                    "escape" => self.update_notes_key(KeyAction::Cancel, cx),
+                    "enter" => self.update_notes_key(KeyAction::Confirm, cx),
+                    _ => {}
+                }
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
             // The command palette owns the keyboard while it is open.
             if self.picker.is_some() {
                 self.picker_press(name, Some(&ch), (ctrl, alt, false, cmd), cx);

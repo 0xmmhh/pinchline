@@ -160,7 +160,7 @@ impl Navigator {
     }
 
     pub fn back_label(&self) -> String {
-        format!("‹ Queue · {}", self.queue_count)
+        format!("‹ Queue {}", self.queue_count)
     }
 }
 
@@ -347,6 +347,8 @@ mod tests {
         assert_eq!(n.screen.tab(), Some(Tab::Changes));
         assert_eq!(n.step, 1);
         n.back();
+        n.back();
+        assert_eq!(n.screen, Screen::Queue);
         n.back();
         assert_eq!(n.screen, Screen::Queue);
     }

@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const REVIEW_HEADER_H: f32 = 44.;
+
 impl AppView {
     /// Title-bar tabs for the current navigation state.
     /// A click on a key of a diff row: put the cursor on that change and do
@@ -7,9 +9,14 @@ impl AppView {
     pub(super) fn row_action(&mut self, a: diffview::RowAction, cx: &mut Context<Self>) {
         use diffview::RowAction as R;
         let (h, key) = match a {
-            R::Approve(h) => (h, KeyAction::Approve),
-            R::Undo(h) => (h, KeyAction::UndoApprove),
-            R::Comment(h) => (h, KeyAction::Comment),
+            R::Review(h, approved) => (
+                h,
+                if approved {
+                    KeyAction::UndoApprove
+                } else {
+                    KeyAction::Approve
+                },
+            ),
             R::Toggle(h) => (h, KeyAction::ToggleFold),
             R::GapAbove(h) => (h, KeyAction::ExpandAbove),
             R::GapBelow(h) => (h, KeyAction::ExpandBelow),
@@ -23,8 +30,19 @@ impl AppView {
         cx.notify();
     }
 
+    pub(super) fn close_overlay_ask(&mut self) {
+        if self.ask_open && self.ask_overlays() {
+            self.ask_open = false;
+            if self.composing == Some(Field::Ask) {
+                self.composing = None;
+                self.focus_field = Some(None);
+            }
+        }
+    }
+
     /// A click on a workspace tab: what its key does.
     pub(super) fn select_tab(&mut self, tab: Tab) {
+        self.close_overlay_ask();
         match tab {
             Tab::Changes => self.nav.set_tab(Tab::Changes),
             Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
@@ -32,12 +50,18 @@ impl AppView {
         }
     }
 
+    pub(super) fn compact_review(&self) -> bool {
+        self.narrow
+    }
+
     /// Shared top edge for the workspace and the Ask card, below Windows chrome.
     pub(super) fn workspace_top_inset(&self) -> f32 {
-        if chrome::pc_chrome() {
-            chrome::CAPTION_H + 4.
+        if matches!(self.nav.screen, Screen::Workspace { .. }) && !self.compact_review() {
+            chrome::TITLEBAR_HEIGHT
+        } else if self.win_h < 630. {
+            42.
         } else {
-            12.
+            52.
         }
     }
 
@@ -46,30 +70,30 @@ impl AppView {
         div()
             .flex_none()
             .flex()
-            .items_end()
+            .h(px(REVIEW_HEADER_H))
+            .items_center()
             .children(
-                [Tab::Changes, Tab::Conversation]
+                // Finishing the review is a tab of its own: "Code" stayed
+                // lit over it (UI review 2026-12-15, J).
+                [Tab::Changes, Tab::Conversation, Tab::Verdict]
                     .into_iter()
+                    .filter(|x| *x != Tab::Verdict || self.s.pr.is_some() || tab == Tab::Verdict)
                     .enumerate()
                     .map(|(index, x)| {
-                        let active = x == tab || (x == Tab::Changes && tab == Tab::Verdict);
+                        let active = x == tab;
                         let enabled = x != Tab::Conversation || self.s.pr.is_some();
                         div()
                             .id(("folder-tab", index))
                             .flex_none()
-                            .px(px(14.))
-                            .py(px(7.))
-                            .rounded_t(px(crate::settings::rr(9.)))
-                            .border_1()
-                            .border_color(rgba(t.colors.hairline_strong))
-                            // The open tab has no bottom edge: it runs into the
-                            // box below. The others keep it and stay behind.
-                            .when(active, |d| d.border_b_0().pb(px(8.)))
-                            .bg(rgb(if active {
-                                t.colors.surface
-                            } else {
-                                t.colors.sunken2
-                            }))
+                            .px(px(if self.win_w < 720. { 8. } else { 12. }))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .font_family("OpenMono")
+                            .text_size(components::fs(13.))
+                            .when(active, |d| d.bg(rgb(t.colors.sunken2)))
+                            .when(enabled && !active, |d| {
+                                d.hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                            })
                             .text_color(rgb(if active {
                                 t.colors.ink
                             } else if enabled {
@@ -77,7 +101,11 @@ impl AppView {
                             } else {
                                 t.colors.faint
                             }))
-                            .child(x.label())
+                            .child(if x == Tab::Verdict {
+                                "Finish review"
+                            } else {
+                                x.label()
+                            })
                             .when(enabled, |d| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -94,100 +122,57 @@ impl AppView {
                             })
                     }),
             )
-            // The box's top edge, right of the tabs.
-            .child(
-                div()
-                    .flex_1()
-                    .border_b_1()
-                    .border_color(rgba(t.colors.hairline_strong)),
-            )
+            .gap(px(4.))
+            .child(div().flex_1())
+            .child(self.review_tools(cx))
     }
 
     pub(super) fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
         let step = self.nav.step;
-        let main = match tab {
-            Tab::Changes => self.render_changes(step, cx),
-            Tab::Conversation => self.render_conversation(),
-            Tab::Verdict => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div().flex_none().child(
-                        components::button(
-                            &self.theme,
-                            "back-to-code",
-                            ButtonKind::Secondary,
-                            None,
-                            "Back to code",
-                            Some(&self.kl(KeyAction::Cancel)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.select_tab(Tab::Changes);
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(div().flex_1().min_h_0().child(self.render_verdict())),
+        let footer = (tab == Tab::Changes && step < self.s.steps.len())
+            .then(|| self.diff_footer(cx))
+            .flatten();
+        let ask_bottom = if footer.is_some()
+            && self.compact_review()
+            && !self.in_composer()
+            && self.visual.is_none()
+            && self.search().is_none()
+        {
+            40.
+        } else {
+            changes::FOOTER_H + 2.
         };
-        // M12: the new tab's column fades in.
-        // It starts at 40 % and 8 px low, not from nothing: Tab is pressed
-        // often, and a blank column between two tabs read as a blink (T-127).
-        let main = match self.fx.tab_change {
-            Some(start) => {
-                let p = eased(start, motion::dur::CONTENT, Instant::now());
-                div()
-                    .relative()
-                    .top(px(8. * (1. - p)))
-                    .opacity(0.4 + 0.6 * p)
-                    .size_full()
-                    .child(main)
-            }
-            None => main,
+        let main = match tab {
+            Tab::Changes => self.render_changes(step, footer.is_some(), cx),
+            Tab::Conversation => self.render_conversation(),
+            Tab::Verdict => self.render_verdict(cx),
         };
         let tabs = self.render_folder_tabs(tab, cx);
+        let style = crate::settings::get().pane_style;
+        let divider = self.sidebar_shown() && style.as_deref() == Some("divider");
+        let split = self.sidebar_shown() && style.as_deref() == Some("split");
+        let summary_overlay = self.summary_open && tab == Tab::Changes && !self.sidebar_shown();
         div()
             .relative()
             .flex()
             .size_full()
             .map(|d| {
+                if self.compact_review() {
+                    return d;
+                }
                 let shown = self.sidebar_shown();
-                match self.fx.side_slide {
-                    // Width and the two faces change together: the sidebar
-                    // fades out as the rail fades in, or the other way round.
-                    Some(start) => {
-                        let p = eased(start, side_slide_dur(shown), Instant::now());
-                        let (from, to) = if shown {
-                            (RAIL_W, self.sidebar_w())
-                        } else {
-                            (self.sidebar_w(), RAIL_W)
-                        };
-                        let side_alpha = if shown { p } else { 1. - p };
-                        d.child(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .h_full()
-                                .w(px(from + (to - from) * p))
-                                .overflow_hidden()
-                                .child(
-                                    self.render_sidebar(step, cx)
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .opacity(side_alpha),
-                                )
-                                .child(
-                                    self.render_rail(step, cx)
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .opacity(1. - side_alpha),
-                                ),
-                        )
-                    }
-                    None if shown => d.child(self.render_sidebar(step, cx)),
-                    None => d.child(self.render_rail(step, cx)),
+                if shown {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .when(split, |d| {
+                                d.pl(px(8.)).pt(px(chrome::TITLEBAR_HEIGHT)).pb(px(8.))
+                            })
+                            .child(self.render_sidebar(step, cx)),
+                    )
+                } else {
+                    d.child(self.render_rail(step, cx))
                 }
             })
             .child(
@@ -195,7 +180,18 @@ impl AppView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .px(px(12.))
+                    .pb(px(if footer.is_some() { 2. } else { 12. }))
+                    .when(divider, |d| {
+                        d.border_l_1()
+                            .border_color(rgba(self.theme.colors.hairline_strong))
+                    })
+                    .px(px(if self.compact_review() {
+                        6.
+                    } else if divider {
+                        0.
+                    } else {
+                        10.
+                    }))
                     .pt(px(self.workspace_top_inset()))
                     .flex()
                     .flex_col()
@@ -203,7 +199,7 @@ impl AppView {
                         div()
                             .relative()
                             .flex_none()
-                            .child(tabs)
+                            .when(!self.compact_review(), |d| d.child(tabs))
                             .child(crate::transitions::probe(&self.tabs_spot)),
                     )
                     .child(
@@ -211,106 +207,87 @@ impl AppView {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .rounded_b(px(card_radius()))
-                            .border_1()
-                            // The top edge is drawn by the tabs (no line
-                            // under the open one).
-                            .border_t_0()
-                            .border_color(rgba(self.theme.colors.hairline_strong))
+                            .when(!divider, |d| {
+                                d.rounded(px(card_radius()))
+                                    .border_1()
+                                    .border_color(rgba(self.theme.colors.hairline))
+                            })
                             .bg(rgb(self.theme.colors.surface))
                             .p(px(8.))
                             .child(main),
-                    ),
+                    )
+                    .children(footer),
             )
             // No room beside the diff: the sidebar opens over it; a click
             // outside, esc or picking a step closes it (T-134). It covers the
             // rail too: beside it, the steps and buttons showed twice (T-208).
-            .when(self.side_overlay && !self.sidebar_shown(), |d| {
-                d.child(
-                    div()
-                        .id("side-backdrop")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h_full()
-                        .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.side_overlay = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .bg(rgb(self.theme.colors.surface))
-                        .border_r_1()
-                        .border_color(rgba(self.theme.colors.hairline_strong))
-                        .shadow_lg()
-                        .child(self.render_sidebar(step, cx)),
-                )
-            })
+            .when(
+                (self.side_overlay || summary_overlay) && !self.sidebar_shown(),
+                |d| {
+                    d.child(
+                        div()
+                            .id("side-backdrop")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h_full()
+                            .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.side_overlay = false;
+                                this.close_summary();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h_full()
+                            .bg(rgb(self.theme.colors.surface))
+                            .border_r_1()
+                            .border_color(rgba(self.theme.colors.hairline))
+                            .shadow_lg()
+                            .child(self.render_sidebar(step, cx)),
+                    )
+                },
+            )
             // The Ask panel docks on the right; the diff narrows (D). With
             // no room for both, it lies over the diff instead (T-116).
-            .map(|d| {
-                let over = self.ask_overlays();
-                match self.ask_morph(Instant::now()) {
-                    // M8: the column makes room while the pill grows into
-                    // the panel above it.
-                    Some(p) if !over => d.child(div().flex_none().w(px(ASK_W * p))),
-                    Some(_) => d,
-                    None if over => d.when(self.ask_open, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .h_full()
-                                .w(px(ASK_W))
-                                // The panel is glass; over the diff it needs a
-                                // solid layer or the text underneath shows
-                                // through (T-126).
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(self.ask_top()))
-                                        .bottom(px(12.))
-                                        .left_0()
-                                        .right(px(12.))
-                                        .rounded(px(card_radius()))
-                                        .bg(rgb(self.theme.colors.surface)),
-                                )
-                                .child(self.render_ask()),
-                        )
-                    }),
-                    None => d.when(self.ask_open, |d| d.child(self.render_ask())),
+            .when(self.ask_open, |d| {
+                if self.ask_overlays() {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(px(ASK_W))
+                            // The panel is glass; over the diff it needs a
+                            // solid layer or the text underneath shows
+                            // through (T-126).
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(self.ask_top()))
+                                    .bottom(px(ask_bottom))
+                                    .left_0()
+                                    .right(px(12.))
+                                    .rounded(px(card_radius()))
+                                    .bg(rgb(self.theme.colors.surface)),
+                            )
+                            .child(self.render_ask(ask_bottom)),
+                    )
+                } else {
+                    d.child(self.render_ask(ask_bottom))
                 }
             })
-            .relative()
-            .child(crate::transitions::probe(&self.ws_spot))
-            .children(self.render_ask_morph(Instant::now()))
     }
 
-    /// Per frame: start a cursor-follow scroll if asked, then advance it.
-    pub(super) fn tick_motion(&mut self, window: &mut Window) {
-        let now = std::time::Instant::now();
-        self.history.observe(&self.nav.screen, &self.open);
-        if self.desc_draft.as_ref().is_some_and(|d| {
-            d.born
-                .iter()
-                .any(|b| now.duration_since(*b) < motion::dur::CONTENT)
-        }) {
-            window.request_animation_frame();
-        }
-        if self
-            .fx
-            .composer_out
-            .is_some_and(|s| now.duration_since(s) >= motion::dur::CONTENT)
-        {
-            self.close_composer();
+    pub(super) fn sync_layout(&mut self, window: &mut Window) {
+        if !self.start_when_ready {
+            self.history.observe(&self.nav.screen, &self.open);
         }
         // A jump to a note: aim at the middle each frame until the layout
         // has caught up with the step change or unfold.
@@ -318,7 +295,7 @@ impl AppView {
             self.center_note -= 1;
             self.follow = false;
             if let Some(target) = self.note_center_offset() {
-                self.smooth.to(&self.scroll, -target, now);
+                motion::scroll_to(&self.scroll, -target);
             }
             window.request_animation_frame();
         }
@@ -328,30 +305,22 @@ impl AppView {
                 // Keep an open composer under the line in view too (T-118).
                 let composer =
                     self.composer_at == Some((self.nav.step, self.hunk_cur, self.line_cur));
+                let (offset, height) = self.annotation_bounds().unwrap_or((0., rows::LINE_H));
                 let target = motion::follow_offset(
-                    self.smooth.heading(&self.scroll),
-                    line_top,
-                    rows::LINE_H + if composer { self.composer_height() } else { 0. },
+                    f32::from(self.scroll.offset().y),
+                    line_top + offset,
+                    if composer {
+                        self.composer_height()
+                    } else {
+                        height
+                    },
                     f32::from(self.scroll.bounds().size.height),
                     f32::from(self.scroll.max_offset().y),
                     0.25,
                 );
-                self.smooth.to(&self.scroll, target, now);
+                motion::scroll_to(&self.scroll, target);
             }
         }
-        // A toast fades in and out: keep frames coming for both ends (T-127).
-        if let Some((_, at)) = self.toast.as_ref() {
-            let up = if self.toast_error { TOAST_ERROR } else { TOAST };
-            let since = now.saturating_duration_since(*at);
-            if since < motion::dur::MICRO + Duration::from_millis(30)
-                || (since < up && up - since < Duration::from_millis(200))
-            {
-                window.request_animation_frame();
-            }
-        }
-        let scrolling = self.smooth.tick(&self.scroll, now);
-        // M9: the "Thinking…" pulse keeps frames coming while the agent works.
-        let moving = scrolling || self.fx.active(now) || (self.ask_open && self.ask_running());
         let seen_pending = self.track_seen();
         if std::env::var_os("PINCHLINE_PROFILE").is_some()
             && let Some(line_top) = self.cursor_line_top()
@@ -377,12 +346,12 @@ impl AppView {
                 self.line_cur,
                 line_top + offset,
                 offset,
-                self.smooth.heading(&self.scroll),
+                f32::from(self.scroll.offset().y),
                 f32::from(self.scroll.bounds().size.height),
                 f32::from(self.scroll.max_offset().y)
             );
         }
-        if moving || seen_pending {
+        if seen_pending {
             window.request_animation_frame();
         }
     }

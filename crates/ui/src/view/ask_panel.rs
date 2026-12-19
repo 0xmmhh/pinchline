@@ -8,9 +8,8 @@ impl AppView {
             self.show_toast(format!("No agent set up. {keys} opens Settings."), cx);
             return;
         }
-        if !self.ask_open {
-            self.fx.ask_dock = Some((true, Instant::now()));
-        }
+        // One pane on the right at a time.
+        self.close_summary();
         self.ask_open = true;
         self.composing = Some(Field::Ask);
         self.focus_field = Some(Some(Field::Ask));
@@ -110,10 +109,13 @@ impl AppView {
                                     &crate::settings::agent_cmd(),
                                     &cwd,
                                     login_path(),
+                                    crate::permits::policy(&cwd),
                                 )
                                 .map_err(|e| e.0)?,
                             );
-                            let s = c.new_session(&cwd).map_err(|e| e.0)?;
+                            let s = c
+                                .session_with_model(&cwd, crate::settings::agent_model().as_deref())
+                                .map_err(|e| e.0)?;
                             *slot = Some((key.clone(), c.clone(), s.clone()));
                             (c, s, true)
                         }
@@ -200,103 +202,26 @@ impl AppView {
     /// The Ask panel lies over the diff: even beside the rail the diff
     /// would be too narrow to read.
     pub(super) fn ask_overlays(&self) -> bool {
-        self.win_w - RAIL_W - ASK_W < MAIN_OVERLAY_W
+        self.win_w - (if self.compact_review() { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
     }
 
-    /// M8 progress, 0 = the pill, 1 = the docked panel; `None` when still.
-    pub(super) fn ask_morph(&self, now: Instant) -> Option<f32> {
-        let (opening, start) = self.fx.ask_dock?;
-        let p = eased(start, motion::dur::LAYOUT, now);
-        if p >= 1. {
-            return None;
-        }
-        Some(if opening { p } else { 1. - p })
-    }
-
-    /// M8: the glass box between the pill and the panel, and the panel's
-    /// contents fading in over the last 40 %.
-    pub(super) fn render_ask_morph(&self, now: Instant) -> Option<gpui::Div> {
-        let p = self.ask_morph(now)?;
-        let ws = self.ws_spot.get()?;
+    pub(super) fn render_ask(&self, bottom: f32) -> gpui::Div {
         let t = &self.theme;
-        let pill = self.pill_spot.get().unwrap_or(gpui::Bounds {
-            origin: gpui::point(ws.right() - px(166.), ws.bottom() - px(60.)),
-            size: gpui::size(px(150.), px(44.)),
-        });
-        let top = px(self.ask_top());
-        let card = gpui::Bounds {
-            origin: gpui::point(ws.right() - px(ASK_W), ws.top() + top),
-            size: gpui::size(px(ASK_W - 12.), ws.size.height - top - px(12.)),
-        };
-        let b = crate::transitions::lerp_bounds(pill, card, p);
-        let content = ((p - 0.6) / 0.4).clamp(0., 1.);
-        Some(
-            div()
-                .absolute()
-                .left(b.origin.x - ws.origin.x)
-                .top(b.origin.y - ws.origin.y)
-                .w(b.size.width)
-                .h(b.size.height)
-                .overflow_hidden()
-                .rounded(px(motion::lerp(crate::settings::pill(), card_radius(), p)))
-                .border_1()
-                .border_color(rgba(t.colors.glass_border))
-                .bg(rgba(t.colors.glass_strong))
-                .shadow_lg()
-                .child(
-                    // The resting pill's own contents, fading out as the box
-                    // opens (and back in at the end of a close), so the last
-                    // frame equals the real pill.
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(pill.size.width)
-                        .h(pill.size.height)
-                        .flex()
-                        .items_center()
-                        .gap(px(scale::spacing(3.)))
-                        .px(px(scale::spacing(3.)))
-                        .text_size(crate::components::fs(15.))
-                        .opacity(1. - (p / 0.4).clamp(0., 1.))
-                        .child(components::agent_icon(t, &agent_name(), 18.))
-                        .child(format!("Ask {}", agent_name()))
-                        .child(components::keycap(
-                            t,
-                            self.keymap.label(KeyAction::AskAgent),
-                        )),
-                )
-                .child(
-                    // The panel as it will be, pinned to the box's top right.
-                    div()
-                        .absolute()
-                        .top(-top)
-                        .right(px(-12.))
-                        .h(ws.size.height)
-                        .opacity(content)
-                        .child(self.render_ask()),
-                ),
-        )
-    }
-
-    /// The Ask panel (T-073, v1-10…13).
-    pub(super) fn render_ask(&self) -> gpui::Div {
-        let t = &self.theme;
-        let now = Instant::now();
         let name = agent_name();
         let running = self.ask_running();
         let writing = self.composing == Some(Field::Ask);
         let msgs: Vec<gpui::Div> = self
             .ask_msgs
             .iter()
-            .map(|m| match m {
+            .enumerate()
+            .map(|(i, m)| match m {
                 ask::Msg::User { anchor, text } => div().flex().justify_end().child(
                     div()
                         .max_w(px(360.))
                         .rounded(px(crate::settings::rr(12.)))
                         .bg(rgba(components::with_alpha(t.colors.brand, 0x24)))
-                        .px(px(12.))
-                        .py(px(8.))
+                        .px(px(14.))
+                        .py(px(11.))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
@@ -304,7 +229,7 @@ impl AppView {
                             div()
                                 .font_family(diffview::mono())
                                 .text_size(crate::components::fs(13.))
-                                .text_color(rgb(t.colors.brand))
+                                .text_color(rgb(t.colors.ink))
                                 .child(anchor.clone()),
                         )
                         .child(
@@ -328,14 +253,6 @@ impl AppView {
                                     Some(false) => ("✕", t.colors.deletion),
                                     None => ("…", t.colors.muted),
                                 };
-                                // M9: a new tool line fades in and rises.
-                                let appeared = *self
-                                    .fx
-                                    .tool_in
-                                    .borrow_mut()
-                                    .entry(tool.id.clone())
-                                    .or_insert(now);
-                                let p = eased(appeared, motion::dur::MICRO, now);
                                 div().child(
                                     div()
                                         .id(gpui::ElementId::Name(
@@ -344,9 +261,6 @@ impl AppView {
                                         .when(can_be_cut(&tool.title), |d| {
                                             d.tooltip(components::tooltip(t, &tool.title, None))
                                         })
-                                        .relative()
-                                        .top(px(4. * (1. - p)))
-                                        .opacity(p)
                                         .flex()
                                         .gap(px(8.))
                                         .px(px(10.))
@@ -379,12 +293,7 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(
-                                    div()
-                                        .text_size(crate::components::fs(14.))
-                                        .text_color(rgb(t.colors.deletion))
-                                        .child(ask::tidy_error(&e)),
-                                )
+                                .child(self.error_details(&format!("ask-error-{i}"), &e))
                                 // A way out: ask the same question again (T-136).
                                 .child(
                                     div()
@@ -419,7 +328,7 @@ impl AppView {
             .h_full()
             .pt(px(self.ask_top()))
             .pr(px(12.))
-            .pb(px(12.))
+            .pb(px(bottom))
             .child(
                 self.card()
                     .size_full()
@@ -437,7 +346,7 @@ impl AppView {
                                 div()
                                     .flex_1()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(name.clone()),
+                                    .child(format!("Ask {name}")),
                             )
                             .child(if writing {
                                 self.act_btn("ask-back", "esc", "Close", || Box::new(AskBackAct))
@@ -456,8 +365,7 @@ impl AppView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px(px(16.))
-                            .py(px(8.))
+                            .px(px(16.)).py(px(14.))
                             .flex()
                             .flex_col()
                             .gap(px(14.))
@@ -493,7 +401,7 @@ impl AppView {
                                         .text_ellipsis()
                                         .font_family(diffview::mono())
                                         .text_size(crate::components::fs(13.))
-                                        .text_color(rgb(t.colors.brand))
+                                        .text_color(rgb(t.colors.ink))
                                         .child(label),
                                 )
                             })
@@ -519,10 +427,7 @@ impl AppView {
                                     } else {
                                         components::button(
                                             t,
-                                            "ask-send",
-                                            ButtonKind::Secondary,
-                                            None,
-                                            "Ask",
+"ask-send",ButtonKind::Secondary,None,&format!("Ask {name}"),
                                             Some("↵"),
                                         )
                                         .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitAsk), cx))

@@ -62,6 +62,35 @@ impl AppView {
             )
     }
 
+    fn shortcut_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        cap: &str,
+        label: &str,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = &self.theme;
+        div()
+            .id(id)
+            .flex_none()
+            .flex()
+            .items_center()
+            .group("shortcut")
+            .min_h(px(30.))
+            .px(px(8.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(px(7.))
+            .cursor_pointer()
+            .hover(|d| {
+                d.bg(rgba(t.colors.glass_hover))
+                    .border_color(rgba(t.colors.hairline))
+            })
+            .child(
+                components::hint(t, cap, label)
+                    .group_hover("shortcut", |s| s.text_color(rgb(t.colors.ink))),
+            )
+    }
+
     /// Like [`Self::key_btn`] for code that has no `cx`: the click sends an
     /// action the view handles.
     pub(super) fn act_btn(
@@ -71,13 +100,7 @@ impl AppView {
         label: &'static str,
         act: impl Fn() -> Box<dyn gpui::Action> + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        let t = &self.theme;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .rounded(px(crate::settings::rr(6.)))
-            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-            .child(components::hint(t, cap, label))
+        self.shortcut_button(id, cap, label)
             .on_click(move |_, w, cx| crate::chrome::send(w, act(), cx))
     }
 
@@ -91,13 +114,7 @@ impl AppView {
         action: KeyAction,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let t = &self.theme;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .rounded(px(crate::settings::rr(6.)))
-            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-            .child(components::hint(t, cap, label))
+        self.shortcut_button(id, cap, label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.dispatch(action, cx);
                 cx.notify();
@@ -115,7 +132,7 @@ impl AppView {
             .child(
                 div()
                     .flex_none()
-                    .text_color(rgb(colors.brand))
+                    .text_color(rgb(colors.ink))
                     .child(components::spinner()),
             )
             .child(label.into())
@@ -140,9 +157,6 @@ impl AppView {
         }
         Some(
             self.card()
-                .absolute()
-                .top(px(40.))
-                .right(px(16.))
                 .px(px(12.))
                 .py(px(6.))
                 .flex()

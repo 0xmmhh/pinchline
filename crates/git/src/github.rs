@@ -142,13 +142,14 @@ impl<R: Runner> GithubRest<R> {
         Ok(login)
     }
 
-    /// The three Review Queue searches, merged.
+    /// The Review Queue searches, merged. Your own pull requests are not
+    /// asked for: the queue is what waits for your review (user,
+    /// 2026-12-15).
     pub fn queue(&self) -> Result<Vec<QueueItem>, GitError> {
-        let mut sections = Vec::with_capacity(4);
+        let mut sections = Vec::with_capacity(3);
         for section in [
             QueueSection::WaitingForYou,
             QueueSection::Reviewed,
-            QueueSection::Yours,
             QueueSection::Involved,
         ] {
             let json = self.gh(&search_args(section))?;
@@ -484,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn queue_runs_the_four_searches_and_merges_them() {
+    fn queue_runs_the_three_searches_and_merges_them() {
         let runner = FakeRunner::new();
         let runner = with_args(
             runner,
@@ -496,7 +497,6 @@ mod tests {
             &search_args(QueueSection::Reviewed),
             r#"{"data":{"search":{"nodes":[]}}}"#,
         );
-        let runner = with_args(runner, &search_args(QueueSection::Yours), SEARCH_YOURS);
         let runner = with_args(
             runner,
             &search_args(QueueSection::Involved),
@@ -508,17 +508,11 @@ mod tests {
         let keys: Vec<String> = items.iter().map(|item| item.pr.key()).collect();
         assert_eq!(
             keys,
-            vec![
-                "dmtrKovalenko/fff#1013",
-                "octo/hunk#42",
-                "dmtrKovalenko/fff#900",
-                "octo/hunk#77",
-                "octo/hunk#55",
-            ]
+            vec!["dmtrKovalenko/fff#1013", "octo/hunk#42", "octo/hunk#55",]
         );
 
         let calls = gh.runner.calls.borrow();
-        assert_eq!(calls.len(), 4);
+        assert_eq!(calls.len(), 3);
         let searches: Vec<&str> = calls
             .iter()
             .filter_map(|(_, args)| {
@@ -532,7 +526,6 @@ mod tests {
             vec![
                 "searchQuery=is:pr is:open review-requested:@me archived:false sort:updated-desc",
                 "searchQuery=is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false sort:updated-desc",
-                "searchQuery=is:pr is:open author:@me archived:false sort:updated-desc",
                 "searchQuery=is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false sort:updated-desc",
             ]
         );

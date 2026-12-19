@@ -12,6 +12,7 @@ mod fonts;
 mod gallery;
 mod markdown;
 mod motion;
+mod permits;
 mod queue;
 mod refs;
 mod rows;
@@ -83,7 +84,14 @@ fn main() {
                 Some((w.parse().ok()?, h.parse().ok()?))
             })
             .unwrap_or((1280., 800.));
-        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        // PINCHLINE_BACKGROUND=1 opens the window far off-screen without taking
+        // focus (dev, to capture screenshots while someone uses the machine).
+        let background = std::env::var_os("PINCHLINE_BACKGROUND").is_some();
+        let bounds = if background {
+            Bounds::new(point(px(-9000.), px(0.)), size(px(w), px(h)))
+        } else {
+            Bounds::centered(None, size(px(w), px(h)), cx)
+        };
         cx.spawn(async move |cx| {
             cx.open_window(
                 WindowOptions {
@@ -95,6 +103,7 @@ fn main() {
                         traffic_light_position: Some(point(px(14.), px(14.))),
                     }),
                     app_owns_titlebar_drag: true,
+                    focus: !background,
                     // Windows 11 draws Mica under the window; the macOS blur
                     // there is the older acrylic, which lags when moved.
                     window_background: if cfg!(windows) {
@@ -119,7 +128,9 @@ fn main() {
             Ok::<_, anyhow::Error>(())
         })
         .detach();
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        }
     });
 }
 

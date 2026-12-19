@@ -14,7 +14,7 @@ impl AppView {
         keep_in_view(&self.queue_scroll, row);
     }
 
-    /// `Queue · N` in the sidebar: open PRs plus the local review.
+    /// `Queue N` in the sidebar: open PRs plus the local review.
     pub(super) fn sync_queue_count(&mut self) {
         self.nav.queue_count = self.queue.count() + usize::from(self.queue.has_local);
     }
@@ -52,7 +52,7 @@ impl AppView {
                                 JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
                         }
                         let n = items.len();
-                        view.queue.set_items(items);
+                        view.queue.set_items(crate::queue::for_review(items));
                         view.queue.status = QueueStatus::Fresh;
                         if matches!(view.nav.screen, Screen::Queue)
                             && !std::mem::take(&mut view.quiet_refresh)
@@ -106,6 +106,27 @@ impl AppView {
     /// What the queue body says when it has no rows (T-091): loading,
     /// the error with what to do, or that nothing is waiting.
     pub(super) fn queue_placeholder(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.queue.filter.is_empty() && self.queue.target().is_none() {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .mt(px(32.))
+                    .gap(px(12.))
+                    .child("No matches")
+                    .child(
+                        div()
+                            .id("filter-reset")
+                            .cursor_pointer()
+                            .child(self.hint("esc", "clear filter"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.drop_filter();
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
         if self.queue.count() > 0 || (!self.github && self.queue.has_local) {
             return None;
         }
@@ -252,6 +273,19 @@ impl AppView {
             .iter()
             .filter(|it| it.section == QueueSection::WaitingForYou)
             .count();
+        let filtering = self.composing == Some(Field::Filter) || !self.queue.filter.is_empty();
+        let split = self.queue_split() && self.queue_has_rows();
+        let subtitle = if self.queue.filter.trim().is_empty() {
+            subtitle
+        } else {
+            let n = self
+                .queue
+                .rows()
+                .iter()
+                .filter(|r| matches!(r, QueueRow::Item(_)))
+                .count();
+            format!("{n} matching \"{}\"", self.queue.filter.trim())
+        };
         // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
@@ -262,13 +296,18 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
+            // In a narrow window the count and the error shorten, so the
+            // right side stays inside the card (UI review 2026-12-16).
+            .gap(px(12.))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
                         div()
-                            .text_size(crate::components::fs(30.))
+                            .text_size(crate::components::fs(24.))
                             .line_height(crate::components::fs(36.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Review queue"),
@@ -277,22 +316,22 @@ impl AppView {
                         div()
                             .flex()
                             .gap(px(10.))
+                            .min_w_0()
                             .text_size(crate::components::fs(15.))
-                            .child(div().text_color(rgb(t.colors.muted)).child(
-                                if self.queue.filter.trim().is_empty() {
-                                    subtitle
-                                } else {
-                                    let n = self
-                                        .queue
-                                        .rows()
-                                        .iter()
-                                        .filter(|r| matches!(r, QueueRow::Item(_)))
-                                        .count();
-                                    format!("{n} matching \"{}\"", self.queue.filter.trim())
-                                },
-                            ))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(subtitle.clone()),
+                            )
                             .when(!status.is_empty(), |d| {
-                                d.child(div().text_color(rgb(status_color)).child(status))
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(status_color))
+                                        .child(status.clone()),
+                                )
                             }),
                     ),
             )
@@ -300,6 +339,7 @@ impl AppView {
             // answers (T-116), then what is waiting for you, or the filter key.
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(16.))
@@ -328,13 +368,14 @@ impl AppView {
                                 .py(px(5.))
                                 .rounded(px(crate::settings::pill()))
                                 .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
-                                .text_color(rgb(t.colors.brand))
+                                .text_color(rgb(t.colors.ink))
                                 .text_size(crate::components::fs(14.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(format!("{waiting} waiting for you")),
                         )
                     })
-                    .when(waiting == 0 && self.queue_has_rows(), |d| {
+                    // Not while the filter is open: it is right below.
+                    .when(waiting == 0 && self.queue_has_rows() && !filtering, |d| {
                         d.child(self.key_btn(
                             "queue-filter-top",
                             &self.kl(KeyAction::Filter),
@@ -347,108 +388,386 @@ impl AppView {
         let pick_local = cx.listener(|this, _, _, cx| this.pick_local_repository(cx));
         let open_pr_link = cx.listener(|this, _, _, cx| this.open_pr_link(cx));
         let placeholder = self.queue_placeholder(cx);
-        let rows = self.queue.rows().into_iter().map(|row| match &row {
-            QueueRow::Section { section, count } => div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .pt(px(20.))
-                .pb(px(8.))
-                .child(components::section_label(t, queue::section_title(*section)))
-                // A small pill with the count: one size, centred, readable
-                // (a bare coloured digit sat on its own baseline, T-132).
-                .child(
-                    div()
-                        .min_w(px(20.))
-                        .h(px(18.))
-                        .px(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(crate::settings::pill()))
-                        // "Waiting for you" is the one that asks for action: its
-                        // count carries the accent (T-135).
-                        .when(*section == Some(QueueSection::WaitingForYou), |d| {
-                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
-                                .text_color(rgb(t.colors.brand))
-                        })
-                        .when(*section != Some(QueueSection::WaitingForYou), |d| {
-                            d.bg(rgba(t.colors.glass_hover))
-                                .text_color(rgb(t.colors.ink))
-                        })
-                        .text_size(crate::components::fs(12.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(count.to_string()),
-                ),
-            QueueRow::Local => {
-                let l = self.local_session();
-                self.queue_row(
-                    row.clone(),
-                    "queue-local",
-                    self.queue.is_selected(&row),
-                    components::avatar(t, &l.repo_name, 30., t.colors.brand),
-                    l.branch.clone(),
-                    (
-                        if l.hunks.is_empty() {
-                            "no changes to review".to_string()
+        let rows: Vec<gpui::Div> = self
+            .queue
+            .rows()
+            .into_iter()
+            .map(|row| match &row {
+                QueueRow::Section { section, count } => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pt(px(if split { 14. } else { 20. }))
+                    .pb(px(if split { 6. } else { 8. }))
+                    .child(components::section_label(t, queue::section_title(*section)))
+                    // A small pill with the count: one size, centred, readable
+                    // (a bare coloured digit sat on its own baseline, T-132).
+                    .child(
+                        div()
+                            .min_w(px(20.))
+                            .h(px(18.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(crate::settings::pill()))
+                            // "Waiting for you" is the one that asks for action: its
+                            // count carries the accent (T-135).
+                            .when(*section == Some(QueueSection::WaitingForYou), |d| {
+                                d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
+                                    .text_color(rgb(t.colors.ink))
+                            })
+                            .when(*section != Some(QueueSection::WaitingForYou), |d| {
+                                d.bg(rgba(t.colors.glass_hover))
+                                    .text_color(rgb(t.colors.ink))
+                            })
+                            .text_size(crate::components::fs(12.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(count.to_string()),
+                    ),
+                QueueRow::Local => {
+                    let l = self.local_session();
+                    self.queue_row(
+                        row.clone(),
+                        "queue-local",
+                        self.queue.is_selected(&row),
+                        components::avatar(
+                            t,
+                            &l.repo_name,
+                            if split { 24. } else { 30. },
+                            t.colors.brand,
+                        ),
+                        l.branch.clone(),
+                        (
+                            if l.hunks.is_empty() {
+                                "no changes to review".to_string()
+                            } else {
+                                format!(
+                                    "{}, {} changes in {} files",
+                                    l.repo_name,
+                                    l.hunks.len(),
+                                    l.steps.len()
+                                )
+                            },
+                            String::new(),
+                        ),
+                        l.target.clone(),
+                        false,
+                        split,
+                        cx,
+                    )
+                }
+                QueueRow::Item(i) => {
+                    let it = &self.queue.items[*i];
+                    let comments = match it.comments {
+                        0 => String::new(),
+                        1 => ", 1 comment".to_string(),
+                        n => format!(", {} comments", queue::count(n.into())),
+                    };
+                    self.queue_row(
+                        row.clone(),
+                        gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
+                        self.queue.is_selected(&row),
+                        // The author's GitHub picture.
+                        self.user_avatar(&it.author, 30.),
+                        queue::plain_title(&it.title),
+                        if split {
+                            (it.pr.repo.clone(), format!(" #{}", it.pr.number))
                         } else {
-                            format!(
-                                "{}, {} changes in {} files",
-                                l.repo_name,
-                                l.hunks.len(),
-                                l.steps.len()
+                            (
+                                format!("{}/{}", it.pr.owner, it.pr.repo),
+                                format!(" #{}, {}{}", it.pr.number, it.author, comments),
                             )
                         },
-                        String::new(),
-                    ),
-                    l.target.clone(),
-                    false,
-                    cx,
-                )
-            }
-            QueueRow::Item(i) => {
-                let it = &self.queue.items[*i];
-                let comments = match it.comments {
-                    0 => String::new(),
-                    1 => ", 1 comment".to_string(),
-                    n => format!(", {} comments", queue::count(n.into())),
-                };
-                self.queue_row(
-                    row.clone(),
-                    gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
-                    self.queue.is_selected(&row),
-                    // The author's GitHub picture.
-                    self.user_avatar(&it.author, 30.),
-                    queue::plain_title(&it.title),
-                    (
-                        format!("{}/{}", it.pr.owner, it.pr.repo),
-                        format!(" #{}, {}{}", it.pr.number, it.author, comments),
-                    ),
-                    queue::relative_time(&it.updated_at, now),
-                    it.is_draft,
-                    cx,
-                )
-            }
-            QueueRow::ShowOlder { section, hidden } => {
-                let section = *section;
-                div().child(
+                        queue::relative_time(&it.updated_at, now),
+                        it.is_draft,
+                        split,
+                        cx,
+                    )
+                }
+                QueueRow::ShowOlder { section, hidden } => {
+                    let section = *section;
+                    div().child(
+                        div()
+                            .id(gpui::ElementId::Name(format!("older-{section:?}").into()))
+                            .px(px(26.))
+                            .py(px(8.))
+                            .text_size(crate::components::fs(16.))
+                            .text_color(rgb(t.colors.muted))
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(rgb(t.colors.ink)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.queue.expand(section);
+                                cx.notify();
+                            }))
+                            .child(format!("Show {hidden} older")),
+                    )
+                }
+            })
+            .collect();
+        // One field: the magnifier and "esc clear" inside its single border
+        // (UI review 2026-12-15, M). Beside the preview it is always there:
+        // a click or `/` starts typing.
+        let focused = self.composing == Some(Field::Filter);
+        let filter_box = (filtering || split).then(|| {
+            div()
+                .id("queue-filter-box")
+                .h(px(40.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
+                .bg(rgba(t.colors.glass_surface))
+                .border_1()
+                .border_color(rgba(if focused {
+                    components::with_alpha(t.colors.accent_border, 0xff)
+                } else {
+                    t.colors.hairline_strong
+                }))
+                .child(components::icon(Icon::Search, 15., t.colors.muted))
+                .child(if filtering {
+                    div().flex_1().min_w_0().children(
+                        self.filter_field
+                            .as_ref()
+                            .map(|f| Textarea::new(f).appearance(false)),
+                    )
+                } else {
                     div()
-                        .id(gpui::ElementId::Name(format!("older-{section:?}").into()))
-                        .px(px(26.))
-                        .py(px(8.))
-                        .text_size(crate::components::fs(16.))
-                        .text_color(rgb(t.colors.muted))
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rgb(t.colors.faint))
+                        .truncate()
+                        .child(if self.win_w < 1120. {
+                            "Filter pull requests"
+                        } else {
+                            "Filter by title, repository or author"
+                        })
+                })
+                .child(if filtering {
+                    div()
+                        .id("filter-clear")
                         .cursor_pointer()
-                        .hover(|d| d.text_color(rgb(t.colors.ink)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.queue.expand(section);
+                        .child(self.hint("esc", "clear"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.drop_filter();
                             cx.notify();
                         }))
-                        .child(format!("Show {hidden} older")),
-                )
-            }
+                        .into_any_element()
+                } else {
+                    components::keycap(t, self.kl(KeyAction::Filter)).into_any_element()
+                })
+                .when(!filtering, |d| {
+                    d.cursor_pointer().on_click(
+                        cx.listener(|this, _, _, cx| this.dispatch(KeyAction::Filter, cx)),
+                    )
+                })
         });
+        // One row however narrow the window (UI review 2026-12-16): the
+        // labels shorten to their first two words instead of wrapping.
+        let open_buttons =
+            div()
+                .min_w_0()
+                .flex()
+                .gap(px(8.))
+                // "Restart to update" / "What's new" in line with the rest.
+                .children(self.update_buttons(cx))
+                .child(
+                    components::fitted_button(
+                        cx,
+                        t,
+                        "open-local-repository",
+                        ButtonKind::Secondary,
+                        None,
+                        "Open local repository…",
+                        Some(&self.kl(KeyAction::OpenLocal)),
+                    )
+                    .on_click(pick_local),
+                )
+                .when(self.github, |d| {
+                    d.child(
+                        components::fitted_button(
+                            cx,
+                            t,
+                            "open-pr-link",
+                            ButtonKind::Secondary,
+                            None,
+                            "Open PR from link…",
+                            Some(&self.kl(KeyAction::OpenPrLink)),
+                        )
+                        .on_click(open_pr_link),
+                    )
+                })
+                // The selected PR's page, beside the other two (user,
+                // 2026-12-15: it was under the PR's title).
+                .when(
+                    split && matches!(self.queue.target(), Some(Target::Pr(_))),
+                    |d| {
+                        d.child(
+                            components::fitted_button(
+                                cx,
+                                t,
+                                "preview-github",
+                                ButtonKind::Secondary,
+                                Some(Icon::Github),
+                                "Open on GitHub",
+                                Some(&self.kl(KeyAction::OpenOnGithub)),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(KeyAction::OpenOnGithub, cx)
+                            })),
+                        )
+                    },
+                );
+        let rows_box = div()
+            .on_children_prepainted({
+                let rows_at = self.queue_rows.clone();
+                let scroll = self.queue_scroll.clone();
+                // Kept in content coordinates, so they stay right while the
+                // list scrolls.
+                move |bounds, _, _| {
+                    let dy = scroll.offset().y;
+                    *rows_at.borrow_mut() = bounds
+                        .into_iter()
+                        .map(|mut b| {
+                            b.origin.y -= dy;
+                            b
+                        })
+                        .collect();
+                }
+            })
+            .children(rows);
+        let has_rows = self.queue.count() > 0 || self.queue.has_local;
+        let key_bar = if self.start_when_ready {
+            div().h(px(44.)).flex_none()
+        } else {
+            self.queue_key_bar(split, cx)
+        };
+        if split {
+            // The list and the preview (user, 2026-12-15): the header is one
+            // line, the open buttons on its right.
+            let refreshing = self.refreshing.is_some()
+                && !self.quiet_refresh
+                && !matches!(self.queue.status, QueueStatus::Loading);
+            let list_w = (self.win_w * 0.4).clamp(360., 520.);
+            // The title, the count and the error share one baseline (UI
+            // review 2026-12-16: the smaller text sat lower).
+            let title = (crate::components::fs(24.), gpui::FontWeight::BOLD);
+            let title_lh = crate::components::fs(32.);
+            let small = crate::components::fs(14.);
+            let small_lh = crate::components::baseline_line_height(
+                cx,
+                small,
+                gpui::FontWeight::NORMAL,
+                (title.0, title.1, title_lh),
+            );
+            return div()
+                .size_full()
+                .relative()
+                .flex()
+                .flex_col()
+                .pt(px(self.workspace_top_inset() + 6.))
+                .px(px(16.))
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .px(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(14.))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_family("OpenMono")
+                                        .text_size(title.0)
+                                        .line_height(title_lh)
+                                        .font_weight(title.1)
+                                        .child("Review queue"),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(small)
+                                        .line_height(small_lh)
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(subtitle),
+                                )
+                                .when(!status.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(small)
+                                            .line_height(small_lh)
+                                            .text_color(rgb(status_color))
+                                            .child(status),
+                                    )
+                                }),
+                        )
+                        .child(div().flex_1())
+                        .when(refreshing, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(crate::components::fs(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(components::spinner())
+                                    .child("Refreshing…"),
+                            )
+                        })
+                        .child(open_buttons),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .w(px(list_w))
+                                .flex_none()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .rounded(px(card_radius()))
+                                .bg(rgba(t.colors.glass_surface))
+                                .border_1()
+                                .border_color(rgba(t.colors.hairline))
+                                .overflow_hidden()
+                                .child(div().flex_none().p(px(12.)).children(filter_box))
+                                .children(placeholder)
+                                .child(
+                                    div()
+                                        .id("queue-scroll")
+                                        .track_scroll(&self.queue_scroll)
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .px(px(12.))
+                                        .pb(px(12.))
+                                        .when(has_rows, |d| d.child(rows_box)),
+                                ),
+                        )
+                        .child(self.render_preview(cx)),
+                )
+                .child(key_bar);
+        }
         div()
             .size_full()
             .relative()
@@ -457,7 +776,7 @@ impl AppView {
             .items_center()
             // Same top margin as the description sheet, so the column
             // clears the window buttons and floats evenly (T-146).
-            .pt(px(42.))
+            .pt(px(self.workspace_top_inset() + 6.))
             .child(
                 div()
                     .id("queue-scroll")
@@ -469,65 +788,19 @@ impl AppView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .pb(px(96.))
+                    .pb(px(24.))
                     .child(header)
                     .child(
-                        div()
+                        open_buttons
                             .mt(px(12.))
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                components::button(
-                                    t,
-                                    "open-local-repository",
-                                    ButtonKind::Secondary,
-                                    None,
-                                    "Open local repository…",
-                                    Some(&self.kl(KeyAction::OpenLocal)),
-                                )
-                                .on_click(pick_local),
-                            )
-                            .when(self.github, |d| {
-                                d.child(
-                                    components::button(
-                                        t,
-                                        "open-pr-link",
-                                        ButtonKind::Secondary,
-                                        None,
-                                        "Open PR from link…",
-                                        Some(&self.kl(KeyAction::OpenPrLink)),
-                                    )
-                                    .on_click(open_pr_link),
-                                )
-                            }),
+                            .when(!self.queue_has_rows(), |d| d.justify_center()),
                     )
-                    .when(
-                        self.composing == Some(Field::Filter) || !self.queue.filter.is_empty(),
-                        |d| {
-                            d.child(
-                                div()
-                                    .mt(px(12.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .child(components::icon(Icon::Search, 16., t.colors.muted))
-                                    .child(
-                                        div().flex_1().children(
-                                            self.filter_field.as_ref().map(Textarea::new),
-                                        ),
-                                    )
-                                    .child(self.act_btn("filter-clear", "esc", "clear", || {
-                                        Box::new(CancelAct)
-                                    })),
-                            )
-                        },
-                    )
+                    .children(filter_box.map(|f| f.mt(px(12.))))
                     .when_some(placeholder, |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
                     // header, so they read on any wallpaper.
                     // The local review has its row even when GitHub has no PRs.
-                    .when(self.queue.count() > 0 || self.queue.has_local, |d| {
+                    .when(has_rows, |d| {
                         d.child(
                             div()
                                 .mt(px(12.))
@@ -536,98 +809,92 @@ impl AppView {
                                 .rounded(px(card_radius()))
                                 .bg(rgba(t.colors.glass_surface))
                                 .border_1()
-                                .border_color(rgba(t.colors.hairline_strong))
-                                .on_children_prepainted({
-                                    let rows_at = self.queue_rows.clone();
-                                    let scroll = self.queue_scroll.clone();
-                                    // Kept in content coordinates, so they stay
-                                    // right while the list scrolls.
-                                    move |bounds, _, _| {
-                                        let dy = scroll.offset().y;
-                                        *rows_at.borrow_mut() = bounds
-                                            .into_iter()
-                                            .map(|mut b| {
-                                                b.origin.y -= dy;
-                                                b
-                                            })
-                                            .collect();
-                                    }
-                                })
-                                .children(rows),
+                                .border_color(rgba(t.colors.hairline))
+                                .child(rows_box),
                         )
                     }),
             )
+            .child(key_bar)
+    }
+
+    /// The queue's keys, in the page's flow under the list (UI review
+    /// 2026-12-15, B). Never wider than the window: in a narrow one the
+    /// hints wrap onto a second line instead of running off the edge.
+    fn queue_key_bar(&self, split: bool, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex_none()
+            .w_full()
+            .px(px(if split { 0. } else { 10. }))
+            .pt(px(if split { 0. } else { 6. }))
+            .pb(px(10.))
+            .flex()
             .child(
-                // Never wider than the window: in a narrow one the hints
-                // wrap onto a second line instead of running off the edge.
                 div()
-                    .absolute()
-                    .left(px(10.))
-                    .right(px(10.))
-                    .bottom(px(10.))
                     .flex()
-                    .child(
-                        components::glass_bar(t)
-                            .flex_wrap()
-                            .gap_y(px(6.))
-                            .gap(px(16.))
-                            // Moving, opening and filtering need rows (T-189).
-                            .when(self.queue_has_rows(), |d| {
-                                d.child(self.hint(
+                    .items_center()
+                    .flex_wrap()
+                    .gap_y(px(6.))
+                    .gap(px(16.))
+                    .when(
+                        self.queue.target().is_some() && self.composing != Some(Field::Filter),
+                        |d| {
+                            d.child(
+                                self.hint(
                                     &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
                                     "move",
-                                ))
-                                .child(self.key_btn(
-                                    "queue-open",
-                                    &self.kl(KeyAction::Confirm),
-                                    "review",
-                                    KeyAction::Confirm,
-                                    cx,
-                                ))
-                                .child(self.key_btn(
-                                    "queue-filter",
-                                    &self.kl(KeyAction::Filter),
-                                    "filter",
-                                    KeyAction::Filter,
-                                    cx,
-                                ))
-                            })
-                            .when(self.github, |d| {
-                                d.child(
-                                    div()
-                                        .id("queue-refresh")
-                                        .cursor_pointer()
-                                        .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.refresh_queue(cx)),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id("queue-settings")
-                                    .cursor_pointer()
-                                    .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_settings(cx);
-                                        cx.notify();
-                                    })),
+                                ),
                             )
                             .child(self.key_btn(
-                                "queue-keys",
-                                &self.kl(KeyAction::Help),
-                                "all keys",
-                                KeyAction::Help,
+                                "queue-open",
+                                &self.kl(KeyAction::Confirm),
+                                "review",
+                                KeyAction::Confirm,
                                 cx,
                             ))
+                            .when(split && self.agent_available(), |d| {
+                                d.child(self.key_btn(
+                                    "queue-prepare",
+                                    &self.kl(KeyAction::Prepare),
+                                    "AI summary",
+                                    KeyAction::Prepare,
+                                    cx,
+                                ))
+                            })
                             .child(self.key_btn(
-                                "queue-quit",
-                                &self.kl(KeyAction::BackToQueue),
-                                "quit",
-                                KeyAction::BackToQueue,
+                                "queue-filter",
+                                &self.kl(KeyAction::Filter),
+                                "filter",
+                                KeyAction::Filter,
                                 cx,
-                            )),
-                    ),
+                            ))
+                        },
+                    )
+                    .when(self.github, |d| {
+                        d.child(
+                            div()
+                                .id("queue-refresh")
+                                .cursor_pointer()
+                                .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("queue-settings")
+                            .cursor_pointer()
+                            .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_settings(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(self.key_btn(
+                        "queue-keys",
+                        &self.kl(KeyAction::Help),
+                        "all keys",
+                        KeyAction::Help,
+                        cx,
+                    )),
             )
     }
 
@@ -643,51 +910,39 @@ impl AppView {
         meta: (String, String),
         right: String,
         draft: bool,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let t = &self.theme;
         let whole = format!("{title}\n{}{}", meta.0, meta.1);
         let id: gpui::ElementId = id.into();
-        let key = format!("{id:?}");
-        let fill = match &self.fx.row_hover {
-            Some((k, start)) if *k == key && !selected => {
-                let p = eased(*start, motion::dur::MICRO, Instant::now());
-                let c = t.colors.glass_subtle;
-                (c & !0xff) | (((c & 0xff) as f32 * p) as u32)
-            }
-            _ => 0,
-        };
         div().child(
             components::list_row_with(t, id, false, false)
-                .bg(rgba(fill))
+                .when(!selected, |d| {
+                    d.hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                })
                 .cursor_pointer()
-                // A click opens the PR, as ↵ on the selected row does (the
-                // rows had no click at all, user 2026-12-07).
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
-                        this.dispatch(KeyAction::Confirm, cx);
+                        if !compact || ev.click_count() >= 2 {
+                            this.dispatch(KeyAction::Confirm, cx);
+                        } else {
+                            cx.notify();
+                        }
                     }
-                }))
-                .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
-                    if *hov {
-                        this.fx.row_hover = Some((key.clone(), Instant::now()));
-                    } else if this.fx.row_hover.as_ref().is_some_and(|(k, _)| *k == key) {
-                        this.fx.row_hover = None;
-                    }
-                    cx.notify();
                 }))
                 .when(can_be_cut(&whole), |d| {
                     d.tooltip(components::tooltip(t, &whole, None))
                 })
-                .rounded(px(crate::settings::rr(12.)))
-                .px(px(12.))
-                .py(px(10.))
-                .gap(px(14.))
+                .rounded(px(crate::settings::rr(if compact { 10. } else { 12. })))
+                .px(px(if compact { 10. } else { 12. }))
+                .py(px(if compact { 12. } else { 10. }))
+                .gap(px(if compact { 10. } else { 14. }))
                 .border_1()
                 .border_color(rgba(0))
                 .when(selected, |d| {
                     d.bg(rgba(t.colors.glass_hover))
-                        .border_color(rgba(t.colors.hairline_strong))
+                        .border_color(rgba(t.colors.hairline))
                 })
                 .child(avatar)
                 .child(
@@ -701,7 +956,8 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(crate::components::fs(16.))
+                                .text_size(components::fs(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(
                                     div()
                                         .min_w_0()
@@ -728,7 +984,8 @@ impl AppView {
                         .child(
                             div()
                                 .flex()
-                                .text_size(crate::components::fs(14.))
+                                .font_family("OpenMono")
+                                .text_size(components::fs(12.))
                                 .text_color(rgb(t.colors.muted))
                                 .whitespace_nowrap()
                                 .child(

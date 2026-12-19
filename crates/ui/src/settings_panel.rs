@@ -1,7 +1,7 @@
 //! The settings panel (T-090): `⌘,` (or the gear in the queue) opens it
 //! over any screen. `j`/`k` pick a row, `h`/`l` (or ←/→, or a click on the
 //! arrows) change its value, which applies and is saved at once. `↵` on a
-//! text row (agent command, model, instructions) edits it. The model here is
+//! text row edits it. Agent and model open choice lists. The model here is
 //! pure; `view/` owns the text field and the keys.
 
 use crate::assets::Icon;
@@ -13,21 +13,17 @@ use shell::Theme;
 use std::rc::Rc;
 
 impl Item {
-    /// Rows edited as text (↵); the agent row also cycles presets.
+    /// Rows edited as text (↵).
     pub fn is_text(self) -> bool {
-        matches!(
-            self,
-            Item::Agent | Item::Model | Item::Instructions | Item::DescInstructions
-        )
+        matches!(self, Item::Instructions | Item::DescInstructions)
     }
 
     /// What the text field starts with when editing this row.
     pub fn text(self, s: &Settings) -> String {
         match self {
-            Item::Model => settings::model_of(&value(s, Item::Agent)).unwrap_or_default(),
             Item::Instructions => s.instructions.clone().unwrap_or_default(),
             Item::DescInstructions => s.desc_instructions.clone().unwrap_or_default(),
-            _ => value(s, Item::Agent),
+            _ => String::new(),
         }
     }
 
@@ -35,8 +31,6 @@ impl Item {
     pub fn set_text(self, s: &mut Settings, text: &str) {
         let text = text.trim();
         match self {
-            Item::Agent => s.agent_cmd = (!text.is_empty()).then(|| text.to_string()),
-            Item::Model => s.agent_cmd = Some(settings::with_model(&value(s, Item::Agent), text)),
             Item::Instructions => s.instructions = (!text.is_empty()).then(|| text.to_string()),
             Item::DescInstructions => {
                 s.desc_instructions = (!text.is_empty()).then(|| text.to_string())
@@ -59,23 +53,23 @@ pub enum Item {
     DiffView,
     DiffWrap,
     AiNotes,
+    PrepareTop,
     Palette,
     UiFont,
     CodeFont,
+    PaneStyle,
     UiSize,
     CodeSize,
     Glass,
     Backdrop,
-    Animations,
-    Motion,
-    KeyMotion,
-    TitleMotion,
-    TabMotion,
+    Updates,
+    WebAccess,
 }
 
-pub const ITEMS: [Item; 23] = [
+pub const ITEMS: [Item; 22] = [
     Item::Agent,
     Item::Model,
+    Item::WebAccess,
     Item::Strictness,
     Item::Explain,
     Item::Answers,
@@ -85,18 +79,16 @@ pub const ITEMS: [Item; 23] = [
     Item::DiffView,
     Item::DiffWrap,
     Item::AiNotes,
+    Item::PrepareTop,
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
+    Item::PaneStyle,
     Item::UiSize,
     Item::CodeSize,
     Item::Glass,
     Item::Backdrop,
-    Item::Animations,
-    Item::Motion,
-    Item::KeyMotion,
-    Item::TitleMotion,
-    Item::TabMotion,
+    Item::Updates,
 ];
 
 /// Interface fonts offered when installed (`None` = the system font).
@@ -165,7 +157,7 @@ const TINT_STEP: i32 = 16;
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
-            Item::Agent => "Agent",
+            Item::Agent => "Review agent",
             Item::Model => "Model",
             Item::Strictness => "Review strictness",
             Item::Explain => "Explain for",
@@ -176,25 +168,26 @@ impl Item {
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
+            Item::PrepareTop => "Summarize the next PR",
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
+            Item::PaneStyle => "Pane separation",
             Item::UiSize => "Interface size",
             Item::CodeSize => "Code size",
             Item::Glass => "Glass tint",
             Item::Backdrop => "Window style",
-            Item::Motion => "Motion",
-            Item::Animations => "Animations",
-            Item::KeyMotion => "Animate key presses",
-            Item::TitleMotion => "Animate the title",
-            Item::TabMotion => "Animate tab changes",
+            Item::Updates => "Update automatically",
+            Item::WebAccess => "Agent web access",
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Item::Agent => "Pick an installed agent (‹ ›), or ↵ to type a command",
-            Item::Model => "Passed as --model; empty = the agent's default",
+            Item::Agent => {
+                "Creates review steps, answers your questions and suggests code changes."
+            }
+            Item::Model => "Choose a model offered by the review agent or use its default.",
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
             Item::Explain => {
                 "How the AI summary and steps are written: Plain, Junior or Expert. Same content"
@@ -208,30 +201,39 @@ impl Item {
             Item::DiffView => "Unified (one column) or split (old and new side by side), S",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
+            Item::PrepareTop => {
+                "While the queue is open, the agent writes the AI summary of the top PR waiting for you"
+            }
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",
             Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
+            Item::PaneStyle => "Space between the sidebar and the review workspace",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
-            Item::Animations => {
-                "Off: everything changes at once. On: the motion settings below apply"
+            Item::Updates => {
+                "Once a day, download a newer Pinchline in the background; it is installed when you restart"
             }
-            Item::Motion => "Reduced replaces movement with short fades",
-            Item::KeyMotion if cfg!(target_os = "macos") => {
-                "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
+            Item::WebAccess => {
+                "Pages the agent may open. Allowed sites (docs.rs, MDN, …) are in settings.json"
             }
-            Item::KeyMotion => {
-                "Off: j, k, Ctrl+J and the other keys act instantly; the mouse still animates"
-            }
-            Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
-            Item::TabMotion => "The new tab slides in when you switch tabs",
         }
     }
 }
 
+pub struct Choices {
+    pub item: Item,
+    pub selected: usize,
+    pub models: Vec<agent::acp::Model>,
+    pub message: String,
+    pub request: std::sync::Arc<()>,
+}
+
 pub struct Panel {
+    pub choice_scroll: gpui::ScrollHandle,
+    pub choices: Option<Choices>,
+    pub model_name: Option<String>,
     pub sel: usize,
     /// Interface fonts to cycle through; `None` = the system font.
     pub ui_fonts: Vec<Option<String>>,
@@ -266,6 +268,9 @@ impl Panel {
                 .collect(),
             code_fonts,
             agents,
+            choices: None,
+            choice_scroll: gpui::ScrollHandle::new(),
+            model_name: None,
             editing: None,
             error: None,
             query: String::new(),
@@ -324,6 +329,7 @@ impl Panel {
                 }
                 // Compare without the model: switching agents drops it.
                 let cur = settings::with_model(&value(s, Item::Agent), "");
+                s.agent_model = None;
                 s.agent_cmd = Some(cycle(&cmds, &cur.as_str(), d).to_string());
                 true
             }
@@ -373,6 +379,10 @@ impl Panel {
                 s.ai_notes = Some(s.ai_notes == Some(false));
                 true
             }
+            Item::PrepareTop => {
+                s.prepare_top = Some(s.prepare_top == Some(false));
+                true
+            }
             Item::UiFont => {
                 s.ui_font = cycle(&self.ui_fonts, &s.ui_font, d);
                 true
@@ -380,6 +390,17 @@ impl Panel {
             Item::CodeFont => {
                 let cur = s.code_font.clone().unwrap_or(settings::CODE_FONT.into());
                 s.code_font = Some(cycle(&self.code_fonts, &cur, d));
+                true
+            }
+            Item::PaneStyle => {
+                s.pane_style = Some(
+                    cycle(
+                        &["split", "inset", "divider"],
+                        &s.pane_style.as_deref().unwrap_or("inset"),
+                        d,
+                    )
+                    .into(),
+                );
                 true
             }
             Item::UiSize => {
@@ -433,25 +454,15 @@ impl Panel {
                 s.backdrop = Some(order[next].into());
                 true
             }
-            Item::Motion => {
-                let order = [None, Some(true), Some(false)];
-                s.reduced_motion = cycle(&order, &s.reduced_motion, d);
+            Item::Updates => {
+                s.check_updates = Some(s.check_updates == Some(false));
                 true
             }
-            Item::KeyMotion => {
-                s.key_motion = Some(!s.key_motion.unwrap_or(false));
-                true
-            }
-            Item::Animations => {
-                s.animations = Some(!s.animations.unwrap_or(false));
-                true
-            }
-            Item::TitleMotion => {
-                s.title_motion = Some(!s.title_motion.unwrap_or(false));
-                true
-            }
-            Item::TabMotion => {
-                s.tab_motion = Some(!s.tab_motion.unwrap_or(false));
+            Item::WebAccess => {
+                use agent::permissions::Fetch;
+                let order = [Fetch::Ask, Fetch::Sites, Fetch::Never];
+                let now = Fetch::parse(s.agent_fetch.as_deref().unwrap_or("ask"));
+                s.agent_fetch = Some(cycle(&order, &now, d).id().into());
                 true
             }
         }
@@ -486,9 +497,11 @@ pub fn value(s: &Settings, item: Item) -> String {
             .agent_cmd
             .clone()
             .unwrap_or_else(|| agent::acp::DEFAULT_AGENT_CMD.into()),
-        Item::Model => {
-            settings::model_of(&value(s, Item::Agent)).unwrap_or_else(|| "Agent's default".into())
-        }
+        Item::Model => s
+            .agent_model
+            .clone()
+            .or_else(|| settings::model_of(&value(s, Item::Agent)))
+            .unwrap_or_else(|| "Agent's default".into()),
         Item::Explain => s
             .explain
             .as_deref()
@@ -538,6 +551,12 @@ pub fn value(s: &Settings, item: Item) -> String {
         .into(),
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
+        Item::PaneStyle => match s.pane_style.as_deref() {
+            Some("split") => "Split",
+            Some("divider") => "Divider",
+            _ => "Inset",
+        }
+        .into(),
         Item::UiSize => format!("{} px", s.ui_size.unwrap_or(settings::UI_SIZE)),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
         Item::Palette => {
@@ -556,15 +575,15 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
-        Item::KeyMotion => on_off(s.key_motion),
-        Item::Animations => on_off(s.animations),
-        Item::TitleMotion => on_off(s.title_motion),
-        Item::TabMotion => on_off(s.tab_motion),
-        Item::Motion => match s.reduced_motion {
-            None => "Follow system".into(),
-            Some(true) => "Reduced".into(),
-            Some(false) => "Full".into(),
-        },
+        Item::Updates => on_off(Some(s.check_updates != Some(false))),
+        Item::PrepareTop => on_off(Some(s.prepare_top != Some(false))),
+        Item::WebAccess => {
+            match agent::permissions::Fetch::parse(s.agent_fetch.as_deref().unwrap_or("ask")) {
+                agent::permissions::Fetch::Ask => "Ask me".into(),
+                agent::permissions::Fetch::Sites => "Allowed sites only".into(),
+                agent::permissions::Fetch::Never => "Never".into(),
+            }
+        }
     }
 }
 
@@ -572,6 +591,9 @@ pub fn value(s: &Settings, item: Item) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Select(usize),
+    Choose(Item),
+    Pick(usize),
+    Back,
     Change(usize, i32),
     /// Edit the text row at this index.
     Edit(usize),
@@ -628,6 +650,107 @@ fn footer_btn(
         .child(components::hint(t, cap, label))
 }
 
+impl Panel {
+    pub fn choices_len(&self, item: Item) -> usize {
+        if item == Item::Agent {
+            self.agents.len()
+        } else {
+            self.choices.as_ref().map_or(1, |c| c.models.len() + 1)
+        }
+    }
+
+    pub fn apply_choice(&mut self, s: &mut Settings, index: usize) -> bool {
+        let Some(c) = self.choices.as_ref() else {
+            return false;
+        };
+        if c.item == Item::Agent {
+            let Some((_, cmd)) = self.agents.get(index) else {
+                return false;
+            };
+            if settings::with_model(&value(s, Item::Agent), "") == *cmd {
+                return false;
+            }
+            s.agent_cmd = Some(cmd.to_string());
+            s.agent_model = None;
+            self.model_name = None;
+        } else {
+            if index > c.models.len() {
+                return false;
+            }
+            let choice = index.checked_sub(1).map(|i| &c.models[i]);
+            if let Some(cmd) = &s.agent_cmd
+                && settings::model_of(cmd).is_some()
+            {
+                s.agent_cmd = Some(settings::with_model(cmd, ""));
+            }
+            s.agent_model = choice.map(|m| m.id.clone());
+            self.model_name = choice.map(|m| m.name.clone());
+        }
+        true
+    }
+}
+
+fn choice_list(t: &Theme, panel: &Panel, choices: &Choices, on: &Handler) -> gpui::Div {
+    div()
+        .flex_none()
+        .w_full()
+        .mt(px(4.))
+        .p(px(4.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgba(t.colors.hairline_strong))
+        .bg(rgb(t.colors.sunken))
+        .text_size(components::fs(14.))
+        .text_color(rgb(t.colors.ink))
+        .when(!choices.message.is_empty(), |d| {
+            d.child(
+                div()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .text_size(components::fs(12.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(choices.message.clone()),
+            )
+        })
+        .child(
+            div()
+                .id("agent-choices")
+                .track_scroll(&panel.choice_scroll)
+                .max_h(px(180.))
+                .overflow_y_scroll()
+                .children((0..panel.choices_len(choices.item)).map(|i| {
+                    let pick = on.clone();
+                    let label = if choices.item == Item::Agent {
+                        panel.agents[i].0.to_string()
+                    } else if i == 0 {
+                        "Agent default".into()
+                    } else {
+                        choices.models[i - 1].name.clone()
+                    };
+                    div()
+                        .id(("agent-option", i))
+                        .cursor_pointer()
+                        .flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(5.))
+                        .when(i == choices.selected, |d| d.bg(rgba(t.colors.glass_hover)))
+                        .hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            pick(Event::Pick(i), cx)
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .tooltip(components::tooltip(t, &label, None))
+                        .when(i == choices.selected, |d| {
+                            d.child(components::icon(Icon::Check, 14., t.colors.ink))
+                        })
+                })),
+        )
+}
+
 pub fn render(
     t: &Theme,
     panel: &Panel,
@@ -644,6 +767,8 @@ pub fn render(
         .filter(|(i, _)| shown_rows.contains(i))
         .map(|(i, &item)| {
             let sel = i == panel.sel;
+            let dropdown = panel.choices.as_ref().filter(|c| c.item == item);
+            let expanded = dropdown.is_some();
             let select = on.clone();
             let editing = panel.editing == Some(item) && field.is_some();
             let value: gpui::AnyElement = if editing {
@@ -652,17 +777,35 @@ pub fn render(
                     .min_w_0()
                     .children(field.take())
                     .into_any_element()
+            } else if matches!(item, Item::Agent | Item::Model) {
+                let shown = if item == Item::Agent {
+                    settings::agent_label(&value(s, item))
+                } else {
+                    panel.model_name.clone().unwrap_or_else(|| value(s, item))
+                };
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(div().min_w_0().truncate().child(shown))
+                    .child(components::icon(Icon::ChevronsUpDown, 15., t.colors.muted))
+                    .into_any_element()
             } else if item.is_text() {
                 let mono = !matches!(item, Item::Instructions | Item::DescInstructions);
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .flex_1()
                     .min_w_0()
                     .child({
                         let shown = value(s, item);
                         div()
                             .id(("set-value", i))
+                            .flex_1()
                             .when(shown.chars().count() > 36, |d| {
                                 d.tooltip(components::tooltip(t, &shown, None))
                             })
@@ -676,10 +819,6 @@ pub fn render(
                             })
                             .child(shown)
                     })
-                    .when(item == Item::Agent && panel.agents.len() > 1, |d| {
-                        d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
-                            .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
-                    })
                     .child(arrow(t, ("set-edit", i), "Edit", Event::Edit(i), on))
                     .into_any_element()
             } else {
@@ -687,12 +826,15 @@ pub fn render(
                     .flex()
                     .items_center()
                     .gap(px(4.))
+                    .flex_1()
+                    .min_w_0()
                     .child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
                     .child(
                         div()
-                            .min_w(px(150.))
-                            .flex()
-                            .justify_center()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_center()
                             .when(item == Item::UiFont, |d| {
                                 d.when_some(s.ui_font.clone(), |d, f| d.font_family(f))
                             })
@@ -706,12 +848,13 @@ pub fn render(
             };
             div()
                 .id(("setting", i))
+                .flex_none()
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_between()
                 .gap(px(16.))
                 .px(px(14.))
-                .py(px(7.))
+                .py(px(6.))
                 .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(0))
@@ -719,36 +862,58 @@ pub fn render(
                     d.bg(rgba(t.colors.glass_hover))
                         .border_color(rgba(t.colors.hairline_strong))
                 })
-                .on_click(move |_, _, cx| select(Event::Select(i), cx))
+                .when(matches!(item, Item::Agent | Item::Model), |d| {
+                    d.cursor_pointer()
+                })
+                .on_click(move |_, _, cx| {
+                    select(
+                        if expanded {
+                            Event::Back
+                        } else if matches!(item, Item::Agent | Item::Model) {
+                            Event::Choose(item)
+                        } else {
+                            Event::Select(i)
+                        },
+                        cx,
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(px(260.))
-                        .child(
-                            div()
-                                .text_size(crate::components::fs(15.))
-                                .child(item.label()),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::components::fs(12.))
-                                .text_color(rgb(t.colors.faint))
-                                .child(item.hint()),
-                        ),
+                        .w(px(240.))
+                        .max_w(gpui::relative(0.48))
+                        .min_h(px(36.))
+                        .justify_center()
+                        .text_size(components::fs(15.))
+                        .child(item.label()),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .justify_end()
-                        .text_size(crate::components::fs(15.))
-                        .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
-                        .child(value),
+                        .flex_col()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .min_h(px(36.))
+                                .rounded(px(8.))
+                                .bg(rgb(t.colors.sunken))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_size(components::fs(14.))
+                                .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
+                                .child(value),
+                        )
+                        .when_some(dropdown, |d, c| d.child(choice_list(t, panel, c, on))),
                 )
         });
+    let search = on.clone();
     let close = on.clone();
     let footer = on.clone();
     div()
@@ -763,10 +928,11 @@ pub fn render(
         // Clicks do not reach the screen behind the panel (T-132).
         .occlude()
         // Never wider than the window (a 720 pt window cut it on both sides).
-        .px(px(16.))
+        .p(px(16.))
         .child(
             div()
-                .w(px(760.))
+                .w(px(660.))
+                .max_h_full()
                 .max_w_full()
                 .rounded(px(crate::settings::rr(14.)))
                 .border_1()
@@ -780,7 +946,9 @@ pub fn render(
                 .gap(px(14.))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .child(
@@ -797,37 +965,44 @@ pub fn render(
                                 .child(components::hint(t, "esc", "close")),
                         ),
                 )
-                .when(panel.searching || !panel.query.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(14.))
-                            .h(px(36.))
-                            .rounded(px(crate::settings::rr(10.)))
-                            .border_1()
-                            .border_color(rgba(if panel.searching {
-                                components::with_alpha(t.colors.brand, 0xb0)
-                            } else {
-                                t.colors.hairline_strong
-                            }))
-                            .text_size(crate::components::fs(15.))
-                            .child(components::icon(Icon::Search, 15., t.colors.muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(format!(
-                                        "{}{}",
-                                        panel.query,
-                                        if panel.searching { "▏" } else { "" }
-                                    )),
-                            ),
-                    )
-                })
+                .child(
+                    div()
+                        .id("settings-query")
+                        .flex_none()
+                        .cursor_text()
+                        .on_click(move |_, _, cx| search(Event::Search, cx))
+                        .bg(rgb(t.colors.sunken))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(14.))
+                        .h(px(36.))
+                        .rounded(px(crate::settings::rr(10.)))
+                        .border_1()
+                        .border_color(rgba(if panel.searching {
+                            components::with_alpha(t.colors.brand, 0xb0)
+                        } else {
+                            t.colors.hairline_strong
+                        }))
+                        .text_size(crate::components::fs(15.))
+                        .child(components::icon(Icon::Search, 15., t.colors.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(format!(
+                                    "{}{}",
+                                    if panel.query.is_empty() && !panel.searching {
+                                        "Search settings…"
+                                    } else {
+                                        &panel.query
+                                    },
+                                    if panel.searching { "▏" } else { "" }
+                                )),
+                        ),
+                )
                 .when(shown_rows.is_empty(), |d| {
                     d.child(
                         div()
@@ -841,6 +1016,8 @@ pub fn render(
                     div()
                         .id("settings-rows")
                         .track_scroll(scroll)
+                        .min_h_0()
+                        .flex_initial()
                         .max_h(px(560.))
                         .overflow_y_scroll()
                         .flex()
@@ -850,7 +1027,9 @@ pub fn render(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .text_size(crate::components::fs(13.))
@@ -921,6 +1100,23 @@ mod tests {
     }
 
     #[test]
+    fn pane_style_cycles_without_touching_the_diff_or_theme() {
+        let panel = Panel::new(&[], Vec::new());
+        let mut s = plain();
+        s.pane_style = None;
+        assert_eq!(value(&s, Item::PaneStyle), "Inset");
+        let before = s.clone();
+        for expected in ["Divider", "Split", "Inset"] {
+            assert!(panel.change(&mut s, Item::PaneStyle, 1));
+            assert_eq!(value(&s, Item::PaneStyle), expected);
+        }
+        let mut restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(restored.pane_style.take().as_deref(), Some("inset"));
+        assert_eq!(restored, before);
+    }
+
+    #[test]
     fn a_theme_font_that_is_not_installed_leaves_the_fonts_alone() {
         let p = Panel::new(&[], Vec::new());
         let mut s = Settings::defaults();
@@ -931,12 +1127,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_starts_with_cursor_dark_and_openmono() {
+    fn defaults_keep_cursor_dark_and_use_the_system_interface_font() {
         let s = Settings::defaults();
         assert_eq!(value(&s, Item::Palette), "Cursor Dark");
-        assert_eq!(s.ui_font.as_deref(), Some("OpenMono"));
+        assert_eq!(s.ui_font, None);
         assert_eq!(s.code_font.as_deref(), Some("OpenMono Nerd"));
-        assert_eq!((s.ui_size, s.code_size), (Some(13), Some(12)));
+        assert_eq!((s.ui_size, s.code_size), (Some(14), Some(13)));
     }
 
     fn panel() -> Panel {
@@ -1021,22 +1217,10 @@ mod tests {
         p.change(&mut s, Item::UiSize, 1);
         assert_eq!(s.ui_size, Some(15));
         assert_eq!(value(&s, Item::UiSize), "15 px");
-        p.change(&mut s, Item::Motion, 1);
-        assert_eq!(s.reduced_motion, Some(true));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("glass"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
-        for item in [Item::TitleMotion, Item::TabMotion] {
-            assert_eq!(value(&s, item), "Off");
-            p.change(&mut s, item, 1);
-            assert_eq!(value(&s, item), "On");
-        }
-        assert_eq!((s.title_motion, s.tab_motion), (Some(true), Some(true)));
-        p.change(&mut s, Item::KeyMotion, 1);
-        assert_eq!(value(&s, Item::KeyMotion), "On");
-        p.change(&mut s, Item::KeyMotion, 1);
-        assert_eq!(value(&s, Item::KeyMotion), "Off");
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
         assert_eq!(value(&s, Item::DiffView), "Split");
@@ -1079,9 +1263,23 @@ mod tests {
         p.change(&mut s, Item::Agent, 1);
         assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
         assert_eq!(value(&s, Item::Model), "Agent's default");
-        Item::Model.set_text(&mut s, "gpt-5");
-        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp --model gpt-5"));
-        assert_eq!(Item::Model.text(&s), "gpt-5");
+        assert!(!Item::Model.is_text() && !Item::Agent.is_text());
+        let mut p = p;
+        p.choices = Some(Choices {
+            item: Item::Model,
+            selected: 0,
+            models: vec![agent::acp::Model {
+                id: "provider/model".into(),
+                name: "Example".into(),
+            }],
+            message: String::new(),
+            request: Default::default(),
+        });
+        assert!(p.apply_choice(&mut s, 1));
+        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
+        assert_eq!(s.agent_model.as_deref(), Some("provider/model"));
+        assert!(p.change(&mut s, Item::Agent, 1));
+        assert_eq!(s.agent_model, None);
 
         p.change(&mut s, Item::Strictness, 1);
         assert_eq!(value(&s, Item::Strictness), "Strict");

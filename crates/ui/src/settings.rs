@@ -14,25 +14,12 @@ use std::sync::{OnceLock, RwLock};
 pub struct Settings {
     /// The ACP agent to start (`PINCHLINE_AGENT_CMD`).
     pub agent_cmd: Option<String>,
+    pub agent_model: Option<String>,
     /// Opacity of the dark tint over the blurred desktop, 0–255
     /// (`PINCHLINE_GLASS_TINT`, hex).
     pub glass_tint: Option<u8>,
     /// "solid" (default), "glass" or "aurora" (`PINCHLINE_BACKDROP`).
     pub backdrop: Option<String>,
-    /// Replace motion with short fades (`PINCHLINE_REDUCED_MOTION`); unset
-    /// follows macOS "Reduce motion".
-    pub reduced_motion: Option<bool>,
-    /// Animate what a key press does (default off: keys act instantly,
-    /// T-154). Mouse-driven motion is not affected.
-    pub key_motion: Option<bool>,
-    /// The PR title flying from the description into the sidebar when a
-    /// review starts (default off, user 2026-12-06).
-    pub title_motion: Option<bool>,
-    /// The tab content sliding in on a tab change (default off).
-    pub tab_motion: Option<bool>,
-    /// Any motion at all (default off, user 2026-12-06): off, every change
-    /// shows at once; on, the switches above and Motion apply.
-    pub animations: Option<bool>,
     /// Where PR repositories are cloned (`PINCHLINE_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
@@ -48,6 +35,7 @@ pub struct Settings {
     /// The interface's text size in px (everything but code, T-156);
     /// 14 is the size the layout was drawn for.
     pub ui_size: Option<u8>,
+    pub pane_style: Option<String>,
     /// "unified" (default) or "split" (T-106).
     pub diff_view: Option<String>,
     /// Wrap long lines instead of scrolling them sideways (T-124).
@@ -67,19 +55,29 @@ pub struct Settings {
     pub explain: Option<String>,
     /// Extra words for drafted descriptions, e.g. a team template.
     pub desc_instructions: Option<String>,
+    /// Look for a newer release once a day (default on; `view/update.rs`).
+    pub check_updates: Option<bool>,
+    /// Have the agent prepare the top PR waiting for you while the queue is
+    /// open (default on; the queue's preview, 2026-12-15).
+    pub prepare_top: Option<bool>,
+    /// The agent's web access: "ask" (default), "sites" or "never"
+    /// (`agent::permissions::Fetch`).
+    pub agent_fetch: Option<String>,
+    /// Sites the agent may open without asking; unset = the defaults
+    /// (`agent::permissions::DEFAULT_SITES`).
+    pub fetch_sites: Option<Vec<String>>,
 }
 
 /// The look a new settings file starts with (the maintainer's own, T-200):
-/// Cursor Dark, OpenMono for the interface, OpenMono Nerd for code (T-214).
+/// Cursor Dark, system interface font, OpenMono Nerd for code (T-214).
 pub const PALETTE: &str = "cursor-dark";
-pub const UI_FONT: &str = "OpenMono";
 /// The diff font and size when nothing is set.
 pub const CODE_FONT: &str = "OpenMono Nerd";
-pub const CODE_SIZE: u8 = 12;
+pub const CODE_SIZE: u8 = 13;
 /// The interface text size the layout is drawn for, and the sizes offered.
 pub const UI_SIZE: u8 = 14;
 /// The interface text size a new settings file starts with.
-pub const DEFAULT_UI_SIZE: u8 = 13;
+pub const DEFAULT_UI_SIZE: u8 = UI_SIZE;
 pub const UI_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
 
 /// Code sizes that fit the fixed 20 px rows.
@@ -90,20 +88,17 @@ impl Settings {
     pub fn defaults() -> Self {
         Self {
             agent_cmd: Some(agent::acp::DEFAULT_AGENT_CMD.to_string()),
+            agent_model: None,
             glass_tint: Some(crate::chrome::GLASS_TINT),
             backdrop: Some("solid".into()),
-            reduced_motion: None,
-            key_motion: Some(false),
-            title_motion: Some(false),
-            tab_motion: Some(false),
-            animations: Some(false),
             workspace: None,
-            ui_font: Some(UI_FONT.into()),
+            ui_font: None,
             palette: Some(PALETTE.into()),
             keys: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
             ui_size: Some(DEFAULT_UI_SIZE),
+            pane_style: Some("inset".into()),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
             ai_notes: Some(true),
@@ -113,14 +108,37 @@ impl Settings {
             desc_style: Some("standard".into()),
             explain: Some("junior".into()),
             desc_instructions: None,
+            check_updates: Some(true),
+            prepare_top: Some(true),
+            agent_fetch: Some("ask".into()),
+            fetch_sites: None,
         }
+    }
+
+    fn from_json(text: &str) -> serde_json::Result<Self> {
+        let value: serde_json::Value = serde_json::from_str(text)?;
+        // Old releases wrote the full default font profile to disk. Only
+        // migrate that exact combination from files with retired settings.
+        let legacy = value.get("animations").is_some();
+        let mut settings: Self = serde_json::from_value(value)?;
+        if legacy
+            && settings.ui_font.as_deref() == Some("OpenMono")
+            && settings.ui_size == Some(13)
+            && settings.code_font.as_deref() == Some(CODE_FONT)
+            && settings.code_size == Some(12)
+        {
+            settings.ui_font = None;
+            settings.ui_size = Some(DEFAULT_UI_SIZE);
+            settings.code_size = Some(CODE_SIZE);
+        }
+        Ok(settings)
     }
 
     /// Read `path`; a missing or broken file gives the defaults (a broken
     /// one is reported on stderr, never fatal).
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+            Ok(text) => Self::from_json(&text).unwrap_or_else(|e| {
                 eprintln!("pinchline: ignoring {}: {e}", path.display());
                 Self::defaults()
             }),
@@ -185,6 +203,34 @@ fn resolve<T>(env: Option<T>, file: Option<T>, default: T) -> T {
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+}
+
+pub fn agent_model() -> Option<String> {
+    if env("PINCHLINE_AGENT_CMD").is_some() {
+        None
+    } else {
+        get().agent_model
+    }
+}
+
+pub fn agent_label(cmd: &str) -> String {
+    let base = with_model(cmd, "");
+    AGENTS
+        .iter()
+        .find(|(_, c)| *c == base)
+        .map(|(name, _)| name.to_string())
+        .unwrap_or_else(|| {
+            let first = cmd.split_whitespace().next().unwrap_or("agent");
+            let stem = std::path::Path::new(first)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("agent");
+            if stem.eq_ignore_ascii_case("codex-acp") {
+                "Codex".into()
+            } else {
+                stem.to_owned()
+            }
+        })
 }
 
 pub fn agent_cmd() -> String {
@@ -254,53 +300,17 @@ pub fn aurora() -> bool {
     backdrop_name() == "aurora" && !solid()
 }
 
-/// Opaque VS Code colours and square corners instead of liquid glass.
+/// Opaque surfaces instead of liquid glass.
 pub fn solid() -> bool {
     backdrop_name() == "solid" || shell::ported::find(&palette_id()).is_some()
 }
 
-/// The radius of a pill (a label, badge or bar that is fully round in
-/// Glass): a few px in Solid. Circles keep `rounded_full`.
+/// Shared geometry for solid and translucent themes.
 pub fn pill() -> f32 {
-    if solid() { 4. } else { 999. }
+    8.
 }
-
-/// A corner radius: as given for glass, nearly square for Solid.
 pub fn rr(v: f32) -> f32 {
-    if solid() { (v / 3.5).clamp(2., 4.) } else { v }
-}
-
-/// `None` = follow the system.
-pub fn reduced_motion() -> Option<bool> {
-    env("PINCHLINE_REDUCED_MOTION")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .or(get().reduced_motion)
-}
-
-/// Whether key presses animate (`PINCHLINE_KEY_MOTION=1`); off by default.
-pub fn key_motion() -> bool {
-    env("PINCHLINE_KEY_MOTION")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .or(get().key_motion)
-        .unwrap_or(false)
-}
-
-/// Whether anything animates (`PINCHLINE_ANIMATIONS=1`); off by default.
-pub fn animations() -> bool {
-    env("PINCHLINE_ANIMATIONS")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .or(get().animations)
-        .unwrap_or(false)
-}
-
-/// Whether the PR title flies into the sidebar when a review starts.
-pub fn title_motion() -> bool {
-    get().title_motion.unwrap_or(false)
-}
-
-/// Whether a tab change slides the new tab in.
-pub fn tab_motion() -> bool {
-    get().tab_motion.unwrap_or(false)
+    v.min(14.)
 }
 
 pub fn ui_font() -> Option<String> {
@@ -424,6 +434,14 @@ pub fn wrap_lines() -> bool {
 }
 
 /// The agent's notes show in the diff (T-144).
+/// Whether the queue prepares its top waiting PR by itself.
+pub fn prepare_top() -> bool {
+    env("PINCHLINE_PREPARE_TOP")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or(get().prepare_top)
+        .unwrap_or(true)
+}
+
 pub fn ai_notes() -> bool {
     get().ai_notes != Some(false)
 }
@@ -456,6 +474,36 @@ pub fn desc_style() -> (agent::describe::DescStyle, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_migrate_the_previous_default_font_profile() {
+        let old = r#"{"animations":null,"palette":"custom","ui_font":"OpenMono","ui_size":13,"code_font":"OpenMono Nerd","code_size":12}"#;
+        let migrated = Settings::from_json(old).unwrap();
+        assert_eq!(migrated.ui_font, None);
+        assert_eq!(migrated.ui_size, Some(DEFAULT_UI_SIZE));
+        assert_eq!(migrated.code_size, Some(CODE_SIZE));
+        assert_eq!(migrated.palette.as_deref(), Some("custom"));
+        for other in [old.replace("13", "15"), old.replace("animations", "other")] {
+            assert_eq!(
+                Settings::from_json(&other).unwrap().ui_font.as_deref(),
+                Some("OpenMono")
+            );
+        }
+    }
+
+    #[test]
+    fn retired_animation_options_are_ignored() {
+        let saved:Settings=serde_json::from_str(r#"{"animations":true,"title_motion":true,"tab_motion":true,"key_motion":true,"reduced_motion":false,"palette":"cursor-dark"}"#).unwrap();
+        assert_eq!(saved.palette.as_deref(), Some("cursor-dark"));
+        let keys = serde_json::to_value(saved).unwrap();
+        assert!(
+            !keys
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| k.contains("motion") || k == "animations")
+        );
+    }
 
     #[test]
     fn partial_files_keep_the_other_defaults_and_unknown_keys_are_ignored() {

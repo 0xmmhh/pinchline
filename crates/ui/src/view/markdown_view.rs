@@ -28,7 +28,7 @@ impl AppView {
                 .into_any_element();
         }
         let link_style = gpui::HighlightStyle {
-            color: Some(rgb(t.colors.brand).into()),
+            color: Some(rgb(t.colors.ink).into()),
             underline: Some(gpui::UnderlineStyle {
                 thickness: px(1.),
                 color: Some(rgba(components::with_alpha(t.colors.brand, 0x80)).into()),
@@ -171,9 +171,7 @@ impl AppView {
         let blocks = markdown::parse(text);
         let ink = self.theme.colors.ink;
         if full {
-            return self
-                .render_markdown_with(&blocks, ink, |_| 1.)
-                .into_any_element();
+            return self.render_markdown_with(&blocks, ink).into_any_element();
         }
         let plain = |s: String| Run {
             text: s,
@@ -229,7 +227,7 @@ impl AppView {
                 }
             }
         }
-        self.render_markdown_with(&[Block::Paragraph(runs)], ink, |_| 1.)
+        self.render_markdown_with(&[Block::Paragraph(runs)], ink)
             .into_any_element()
     }
 
@@ -237,10 +235,18 @@ impl AppView {
     /// the lines it puts there in green, under a small label.
     pub(super) fn suggestion_block(&self, old: &[String], new: &[String]) -> gpui::Div {
         let t = &self.theme;
+        let verdict = matches!(
+            self.nav.screen,
+            Screen::Workspace {
+                tab: Tab::Verdict,
+                ..
+            }
+        );
         let row = |marker: &'static str, text: &str, bg: u32, rail: u32| {
             div()
                 .flex()
-                .h(px(rows::SUGGESTION_LINE_H))
+                .min_h(px(rows::SUGGESTION_LINE_H))
+                .when(!verdict, |d| d.h(px(rows::SUGGESTION_LINE_H)))
                 .items_center()
                 .bg(rgb(bg))
                 .child(div().w(px(3.)).h_full().flex_none().bg(rgb(rail)))
@@ -256,8 +262,7 @@ impl AppView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .when(!verdict, |d| d.overflow_hidden().whitespace_nowrap())
                         .child(text.to_string()),
                 )
         };
@@ -268,21 +273,23 @@ impl AppView {
             .overflow_hidden()
             .border_1()
             .border_color(rgba(t.colors.hairline_strong))
-            .child(
-                div()
-                    .h(px(rows::SUGGESTION_HEAD_H))
-                    .flex()
-                    .items_center()
-                    .px(px(12.))
-                    .bg(rgba(t.colors.glass_subtle))
-                    .text_size(crate::components::fs(13.))
-                    .text_color(rgb(t.colors.muted))
-                    .child(if new.is_empty() {
-                        "Suggested change: delete these lines"
-                    } else {
-                        "Suggested change"
-                    }),
-            )
+            .when(!verdict || new.is_empty(), |d| {
+                d.child(
+                    div()
+                        .h(px(rows::SUGGESTION_HEAD_H))
+                        .flex()
+                        .items_center()
+                        .px(px(12.))
+                        .bg(rgba(t.colors.glass_subtle))
+                        .text_size(crate::components::fs(13.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(if new.is_empty() {
+                            "Suggested change: delete these lines"
+                        } else {
+                            "Suggested change"
+                        }),
+                )
+            })
             .child(
                 div()
                     .font_family(diffview::mono())
@@ -300,16 +307,13 @@ impl AppView {
     }
 
     pub(super) fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
-        self.render_markdown_with(blocks, self.theme.colors.muted, |_| 1.)
+        self.render_markdown_with(blocks, self.theme.colors.muted)
     }
 
-    /// Markdown whose block `i` shows at `alpha(i)` (fading in from a
-    /// little below).
     pub(super) fn render_markdown_with(
         &self,
         blocks: &[markdown::Block],
         prose_color: u32,
-        alpha: impl Fn(usize) -> f32,
     ) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
@@ -332,9 +336,7 @@ impl AppView {
                         gpui::HighlightStyle {
                             font_weight: st.bold.then_some(gpui::FontWeight::BOLD),
                             font_style: st.italic.then_some(gpui::FontStyle::Italic),
-                            color: if st.link {
-                                Some(rgb(t.colors.brand).into())
-                            } else if st.code {
+                            color: if st.link || st.code {
                                 Some(rgb(t.colors.ink).into())
                             } else {
                                 None
@@ -446,9 +448,8 @@ impl AppView {
                     .text_color(rgb(t.diff.text))
                     .children(code.lines().map(|l| div().child(l.to_string()))),
                 Block::Quote(runs) => div()
-                    .pl(px(14.))
-                    .border_l_2()
-                    .border_color(rgba(t.colors.hairline_strong))
+                    .pl(px(16.))
+                    .italic()
                     .text_color(rgb(t.colors.muted))
                     .child(styled(runs, body.0, body.1)),
                 Block::Rule => div()
@@ -496,13 +497,15 @@ impl AppView {
         // Consecutive list items form one tight list.
         let mut groups: Vec<gpui::Div> = Vec::new();
         let mut list: Option<gpui::Div> = None;
-        for (i, b) in blocks.iter().enumerate() {
-            let a = alpha(i);
-            let el = if a < 1. {
-                block(b).relative().top(px(6. * (1. - a))).opacity(a)
-            } else {
-                block(b)
-            };
+        for b in blocks {
+            // Prose keeps a readable measure (~80 characters, T-122); code
+            // and a suggested change take the whole width, like the card
+            // they sit in (UI review 2026-12-15, P).
+            let wide = matches!(
+                b,
+                Block::Suggestion { .. } | Block::Code(_) | Block::Table { .. }
+            );
+            let el = block(b).when(!wide, |d| d.max_w(px(720.)));
             if matches!(b, Block::Item { .. }) {
                 let l = list
                     .take()
@@ -514,12 +517,10 @@ impl AppView {
             }
         }
         groups.extend(list);
-        // A readable measure (~80 characters) however wide the sheet (T-122).
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .max_w(px(720.))
             .text_color(rgb(t.colors.muted))
             .children(groups)
     }

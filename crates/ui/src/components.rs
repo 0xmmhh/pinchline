@@ -12,31 +12,6 @@ use shell::theme::{Theme, scale};
 
 use crate::assets::Icon;
 
-/// A slim scroll indicator for the right edge of a scrolled area (put it in
-/// a `relative` box around the area): a rounded bar as long as the visible
-/// share of the content, at the place the content is scrolled to, in the
-/// theme's muted colour. `None` while everything fits or before the first
-/// layout.
-pub fn scroll_thumb(t: &Theme, handle: &gpui::ScrollHandle) -> Option<Div> {
-    let view = f32::from(handle.bounds().size.height);
-    let max = f32::from(handle.max_offset().y);
-    if view <= 0. || max <= 0.5 {
-        return None;
-    }
-    let bar = (view * view / (view + max)).clamp(18., view);
-    let top = (-f32::from(handle.offset().y)).clamp(0., max) / max * (view - bar);
-    Some(
-        div()
-            .absolute()
-            .top(px(top))
-            .right(px(0.))
-            .w(px(3.))
-            .h(px(bar))
-            .rounded_full()
-            .bg(rgba(with_alpha(t.colors.muted, 0x70))),
-    )
-}
-
 /// An outline icon tinted with `color` (`0xRRGGBB`).
 pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
     svg()
@@ -52,6 +27,20 @@ pub fn fs(v: f32) -> gpui::Pixels {
     px((v * crate::settings::ui_scale()).round())
 }
 
+fn prefers_reduced_motion() -> bool {
+    use std::sync::OnceLock;
+    static SYSTEM: OnceLock<bool> = OnceLock::new();
+    *SYSTEM.get_or_init(|| {
+        // Tests must not depend on the machine's accessibility setting
+        // (the CI runner has "Reduce motion" on).
+        !cfg!(test)
+            && cfg!(target_os = "macos")
+            && shell::platform::command("defaults")
+                .args(["read", "com.apple.universalaccess", "reduceMotion"])
+                .output()
+                .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+    })
+}
 static SPINNER_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The waiting animation: a braille spinner frame, the same everywhere. It
@@ -62,7 +51,7 @@ pub fn spinner() -> &'static str {
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // A spinner says "busy", it is not decoration: it turns even with
     // Animations off, unless the reviewer asked for reduced motion.
-    if crate::motion::prefers_reduced_motion() {
+    if prefers_reduced_motion() {
         return "…";
     }
     SPINNER_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -90,6 +79,7 @@ pub fn keycap_in(t: &Theme, label: impl Into<SharedString>, color: u32) -> Div {
     div()
         .flex_none()
         .h(px(KEYCAP_HEIGHT))
+        .font_family("OpenMono")
         .min_w(px(KEYCAP_HEIGHT))
         .px(px(scale::spacing(1.)))
         .flex()
@@ -138,18 +128,21 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .gap(px(scale::spacing(1.5)))
         .text_size(fs(scale::text("md").0))
         .text_color(rgb(t.colors.muted))
-        .child(keycap(t, key.to_string()))
+        .child(keycap(t, key.to_string()).group_hover("shortcut", |s| {
+            s.bg(rgba(t.colors.glass_hover))
+                .text_color(rgb(t.colors.ink))
+        }))
         .child(label.to_string())
 }
 
-/// UPPERCASE, faint, small, medium weight: "YOUR PULL REQUESTS", "12 STEPS".
+/// Quiet section headings keep their original capitalization.
 pub fn section_label(t: &Theme, text: &str) -> Div {
     div()
         .text_size(fs(scale::text("sm").0))
         .line_height(px(scale::text("sm").1))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(t.colors.faint))
-        .child(text.to_uppercase())
+        .child(text.to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +171,144 @@ pub fn button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let (frame, fg) = button_frame(t, id, kind, leading);
+    frame
+        .flex_none()
+        .child(label.to_string())
+        .when_some(key, |d, k| d.child(button_key(t, kind, k, fg)))
+}
+
+/// A [`button`] for a row that stays on one line as the window narrows
+/// (UI review 2026-12-16): past its first two words, which stay together,
+/// the label gives way to an ellipsis. The tooltip has it whole.
+pub fn fitted_button(
+    cx: &App,
+    t: &Theme,
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    leading: Option<Icon>,
+    label: &str,
+    key: Option<&str>,
+) -> Stateful<Div> {
+    let (head, rest) = match label.match_indices(' ').nth(1) {
+        Some((at, _)) => label.split_at(at),
+        None => (label, ""),
+    };
+    let size = fs(scale::text("md").0);
+    let gap = scale::spacing(1.5);
+    let ellipsis = text_width(cx, "…", size, FontWeight::MEDIUM);
+    // The narrowest it gets: padding, icon, the first two words and an
+    // ellipsis, the key, and the border of a filled one.
+    let min = 2. * scale::CONTROL_PADDING
+        + leading.map_or(0., |_| scale::ICON_SM + gap)
+        + text_width(cx, head, size, FontWeight::MEDIUM)
+        + if rest.is_empty() { 0. } else { ellipsis }
+        + key.map_or(0., |k| gap + keycap_width(cx, k))
+        + 2.;
+    let (frame, fg) = button_frame(t, id, kind, leading);
+    frame
+        .flex_shrink(1.)
+        .min_w(px(min.ceil()))
+        .overflow_hidden()
+        .tooltip(tooltip(t, label, key))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(head.to_string()),
+                )
+                .when(!rest.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .min_w(px(ellipsis))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(rest.to_string()),
+                    )
+                }),
+        )
+        .when_some(key, |d, k| d.child(button_key(t, kind, k, fg)))
+}
+
+/// The key chip of a [`button`].
+fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
+    match kind {
+        ButtonKind::Card => keycap_in(t, key.to_string(), fg),
+        _ => keycap(t, key.to_string()),
+    }
+}
+
+/// A [`keycap`]'s width for `key`.
+fn keycap_width(cx: &App, key: &str) -> f32 {
+    let text = shell::platform::key_text(key);
+    let ts = cx.text_system();
+    let font = ts.resolve_font(&gpui::font("OpenMono"));
+    let w: f32 = text
+        .chars()
+        .filter_map(|ch| ts.advance(font, fs(scale::text("sm").0), ch).ok())
+        .map(|a| f32::from(a.width))
+        .sum();
+    (w + 2. * scale::spacing(1.) + 2.).max(KEYCAP_HEIGHT)
+}
+
+/// The interface font at `weight`, as text is drawn.
+fn ui_font(weight: FontWeight) -> gpui::Font {
+    let family = crate::settings::ui_font().unwrap_or_else(|| ".SystemUIFont".into());
+    gpui::Font {
+        weight,
+        ..gpui::font(family)
+    }
+}
+
+/// How wide `text` is drawn in the interface font.
+pub fn text_width(cx: &App, text: &str, size: gpui::Pixels, weight: FontWeight) -> f32 {
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&ui_font(weight));
+    text.chars()
+        .filter_map(|c| ts.advance(id, size, c).ok())
+        .map(|a| f32::from(a.width))
+        .sum()
+}
+
+/// The line height that puts text of `size` on the baseline of `lead` text
+/// drawn `lead_lh` tall, when both boxes share a top edge. GPUI has no
+/// baseline alignment: aligned at the bottom, smaller text sat lower than a
+/// title beside it (UI review 2026-12-16).
+pub fn baseline_line_height(
+    cx: &App,
+    size: gpui::Pixels,
+    weight: FontWeight,
+    lead: (gpui::Pixels, FontWeight, gpui::Pixels),
+) -> gpui::Pixels {
+    let ts = cx.text_system();
+    let (lead_size, lead_weight, lead_lh) = lead;
+    let base = ts.baseline_offset(
+        ts.resolve_font(&gpui::Font {
+            weight: lead_weight,
+            ..gpui::font("OpenMono")
+        }),
+        lead_size,
+        lead_lh,
+    );
+    let id = ts.resolve_font(&ui_font(weight));
+    // baseline = (lh - ascent - descent) / 2 + ascent, solved for lh.
+    base * 2. - ts.ascent(id, size) + ts.descent(id, size)
+}
+
+/// A button's body without its label: the fill, border, hover, the leading
+/// icon; and the colour of its text.
+fn button_frame(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    leading: Option<Icon>,
+) -> (Stateful<Div>, u32) {
     let c = &t.colors;
     let (bg, hover, fg, border) = match kind {
         ButtonKind::Primary => (
@@ -197,15 +328,14 @@ pub fn button(
             None,
         ),
     };
-    div()
+    let frame = div()
         .id(id)
-        .flex_none()
         .h(px(scale::CONTROL_MD))
         .px(px(scale::CONTROL_PADDING))
         .flex()
         .items_center()
         .gap(px(scale::spacing(1.5)))
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .text_size(fs(scale::text("md").0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(fg))
@@ -213,12 +343,8 @@ pub fn button(
         .when_some(bg, |d, bg| d.bg(bg))
         .when_some(border, |d, b| d.border_1().border_color(b))
         .hover(move |s| s.bg(hover))
-        .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)))
-        .child(label.to_string())
-        .when_some(key, |d, k| match kind {
-            ButtonKind::Card => d.child(keycap_in(t, k.to_string(), fg)),
-            _ => d.child(keycap(t, k.to_string())),
-        })
+        .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)));
+    (frame, fg)
 }
 
 /// `color` pushed 40% towards the extreme (white or black) that stands out
@@ -244,7 +370,7 @@ pub fn icon_button(t: &Theme, id: impl Into<ElementId>, i: Icon, active: bool) -
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .cursor_pointer()
         .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
         .hover(|s| s.bg(rgba(t.colors.glass_hover)))
@@ -273,7 +399,7 @@ pub fn list_row_with(
         .flex()
         .items_center()
         .gap(px(scale::spacing(2.5)))
-        .rounded(px(crate::settings::rr(scale::RADIUS_XL)))
+        .rounded(px(crate::settings::rr(10.)))
         .cursor_pointer()
         .when(selected, |d| d.bg(rgb(t.colors.sunken2)))
         .when(!selected && hover, |d| {
@@ -305,7 +431,7 @@ pub fn badge(t: &Theme, text: impl Into<SharedString>) -> Div {
         .px(px(scale::spacing(1.5)))
         .flex()
         .items_center()
-        .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+        .rounded(px(crate::settings::rr(8.)))
         .bg(rgb(t.colors.note_bg))
         .text_size(fs(scale::text("sm").0))
         .font_weight(FontWeight::MEDIUM)
@@ -338,10 +464,23 @@ pub fn avatar(_t: &Theme, label: &str, size: f32, color: u32) -> Div {
 /// robot outline.
 pub fn agent_icon(t: &Theme, agent: &str, size: f32) -> gpui::AnyElement {
     let name = agent.to_ascii_lowercase();
+    if name.contains("codex") {
+        return svg()
+            .path("logos/codex.svg")
+            .flex_none()
+            .size(px(size))
+            .text_color(rgb(t.colors.ink))
+            .into_any_element();
+    }
     let logo = if name.contains("claude") {
         Some("logos/claude.svg")
     } else if name == "omp" || name.contains("oh-my-pi") {
-        Some("logos/omp.svg")
+        // Its white bar is drawn dark on a light palette.
+        Some(if t.appearance == shell::theme::Appearance::Light {
+            "logos/omp-light.svg"
+        } else {
+            "logos/omp.svg"
+        })
     } else {
         None
     };
@@ -359,7 +498,7 @@ pub fn progress_bar(t: &Theme, fraction: f32) -> Div {
     let fraction = fraction.clamp(0., 1.);
     div()
         .w_full()
-        .h(px(3.))
+        .h(px(4.))
         .rounded(px(crate::settings::pill()))
         .bg(rgba(t.colors.hairline_strong))
         .child(
@@ -392,7 +531,7 @@ impl Render for Tooltip {
             .gap(px(scale::spacing(1.5)))
             .px(px(scale::spacing(2.)))
             .py(px(scale::spacing(1.)))
-            .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
+            .rounded(px(crate::settings::rr(8.)))
             .bg(rgba(t.colors.tooltip_bg))
             .border_1()
             .border_color(rgba(t.colors.hairline_strong))

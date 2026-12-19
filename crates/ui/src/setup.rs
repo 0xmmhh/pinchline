@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// What the checks found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Check {
+    /// The git that runs (`git 2.47.1`): pull requests are checked out
+    /// with it.
+    pub git: Option<String>,
     /// `gh` runs.
     pub gh: bool,
     /// The GitHub login `gh` is signed in as.
@@ -31,7 +34,7 @@ pub struct Check {
 
 impl Check {
     pub fn all_good(&self) -> bool {
-        self.gh && self.user.is_some() && self.agent_ok
+        self.git.is_some() && self.gh && self.user.is_some() && self.agent_ok
     }
 }
 
@@ -44,18 +47,6 @@ fn path() -> String {
 fn program_name(cmd: &str) -> &str {
     let prog = cmd.split_whitespace().next().unwrap_or(cmd);
     prog.rsplit(['/', '\\']).next().unwrap_or(prog)
-}
-
-/// The agent as a person reads it: the program and the model it runs,
-/// `omp with ernie-5.5-flash-preview:free`, not the command line (T-205).
-/// A provider prefix (`baidu/`) is left out; no `--model` reads as the
-/// agent's default model.
-fn agent_label(cmd: &str) -> String {
-    let prog = program_name(cmd);
-    match crate::settings::model_of(cmd) {
-        Some(m) => format!("{prog} with {}", m.rsplit('/').next().unwrap_or(&m)),
-        None => format!("{prog} with its default model"),
-    }
 }
 
 /// Whether the configured agent's program is installed (T-167).
@@ -72,6 +63,7 @@ fn program_found(cmd: &str) -> bool {
 
 /// Run the checks (blocking: a few `gh` calls; run it in the background).
 pub fn run_checks() -> Check {
+    let git = git_version();
     let gh = program_found("gh");
     let out = gh
         .then(|| {
@@ -94,6 +86,7 @@ pub fn run_checks() -> Check {
         .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
         .filter(|e| crate::queue::is_network_error(e));
     Check {
+        git,
         offline,
         gh,
         user,
@@ -101,6 +94,34 @@ pub fn run_checks() -> Check {
         agents: crate::settings::installed_agents(),
     }
 }
+
+/// `git 2.47.1` from `git --version` ("git version 2.39.5 (Apple Git-154)").
+fn git_version() -> Option<String> {
+    let out = shell::platform::command("git")
+        .arg("--version")
+        .env("PATH", path())
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(git_label(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn git_label(version: &str) -> String {
+    match version.split_whitespace().nth(2) {
+        Some(v) => format!("git {v}"),
+        None => "git".into(),
+    }
+}
+
+/// How to get git where it is missing.
+const INSTALL_GIT: &str = if cfg!(target_os = "macos") {
+    "xcode-select --install"
+} else if cfg!(windows) {
+    "winget install --id Git.Git"
+} else {
+    "sudo apt install git"
+};
 
 /// The one-time code in a line of `gh auth login --web` output
 /// ("! First copy your one-time code: ABCD-1234").
@@ -222,6 +243,8 @@ pub enum Event {
     UseAgent(&'static str),
     Recheck,
     TestAgent,
+    /// Settings, where the agent is chosen.
+    Settings,
     Close,
 }
 
@@ -236,7 +259,7 @@ const INSTALL: &[(&str, &str)] = &[
         "npm install -g @zed-industries/claude-code-acp",
     ),
     ("Gemini", "npm install -g @google/gemini-cli"),
-    ("Codex", "npm install -g @zed-industries/codex-acp"),
+    ("Codex", "npm install -g @agentclientprotocol/codex-acp"),
     ("OpenCode", "npm install -g opencode-ai"),
 ];
 
@@ -268,15 +291,18 @@ pub fn test_agent() -> Result<String, String> {
     let cmd = crate::settings::agent_cmd();
     let cwd = std::env::temp_dir();
     let path = path();
-    let (client, info) =
-        agent::acp::AcpClient::spawn_within(&cmd, &cwd, Some(&path), Duration::from_secs(15))
-            .map_err(|e| e.0)?;
-    drop(client);
-    let name = info["agentInfo"]["name"].as_str().unwrap_or("The agent");
-    Ok(match info["agentInfo"]["version"].as_str() {
-        Some(v) => format!("{name} {v}"),
-        None => name.to_string(),
-    })
+    let (client, info) = agent::acp::AcpClient::spawn_within(
+        &cmd,
+        &cwd,
+        Some(&path),
+        Duration::from_secs(15),
+        agent::permissions::Policy::reading(&cwd),
+    )
+    .map_err(|e| e.0)?;
+    Ok(crate::settings::agent_model()
+        .or_else(|| crate::settings::model_of(&cmd))
+        .or_else(|| client.default_model(&info, &cwd))
+        .unwrap_or_else(|| "Default model".into()))
 }
 
 /// What a key does in the checklist (T-113): `↵` the next thing to do,
@@ -289,6 +315,7 @@ pub fn key(st: &State, key: &str) -> Option<Event> {
         "r" => Some(Event::Recheck),
         "t" if check.is_some_and(|c| c.agent_ok) => Some(Event::TestAgent),
         "enter" => Some(match (check, &st.login) {
+            (Some(c), _) if c.git.is_none() => Event::Copy(INSTALL_GIT.into()),
             (Some(c), _) if !c.gh => Event::Copy(INSTALL_GH.into()),
             (Some(c), _) if c.offline.is_some() => Event::Recheck,
             (Some(c), Login::Idle | Login::Failed(_)) if c.user.is_none() => Event::SignIn,
@@ -360,39 +387,54 @@ fn command(
                 .flex_none()
                 .cursor_pointer()
                 .text_size(crate::components::fs(13.))
-                .text_color(rgb(t.colors.brand))
+                .text_color(rgb(t.colors.ink))
                 .on_click(move |_, _, cx| on(Event::Copy(text.clone()), cx))
                 .child("Copy"),
         )
         .children(key.map(|k| components::keycap(t, k.to_string())))
 }
 
-fn item(
+/// One line of the list (user, 2026-12-15, the setup in
+/// `popups-mock.html`): its state as a small round mark, the name, what was
+/// found or what to do, and an action on the right.
+fn row(
     t: &Theme,
-    ok: Option<bool>,
-    wait: &'static str,
-    title: &str,
+    state: Option<bool>,
+    name: &str,
     body: gpui::Div,
+    right: Option<gpui::AnyElement>,
 ) -> gpui::Div {
-    let (mark, color) = match ok {
-        Some(true) => ("✓", t.colors.success),
-        Some(false) => ("✕", t.colors.deletion),
-        None => (wait, t.colors.muted),
+    let mark = match state {
+        Some(true) => div()
+            .bg(rgba(components::with_alpha(t.colors.success, 0x22)))
+            .text_color(rgb(t.colors.success))
+            .child("✓"),
+        Some(false) => div()
+            .bg(rgba(components::with_alpha(t.colors.deletion, 0x22)))
+            .text_color(rgb(t.colors.deletion))
+            .child("!"),
+        None => div()
+            .text_color(rgb(t.colors.ink))
+            .child(components::spinner()),
     };
+    // A row of one line centres its mark; a longer one keeps it by the name.
     div()
-        .flex()
-        .gap(px(14.))
+        .min_h(px(58.))
         .px(px(14.))
-        .py(px(12.))
-        .rounded(px(crate::settings::rr(10.)))
-        .bg(rgba(t.colors.glass_subtle))
+        .py(px(10.))
+        .flex()
+        .items_start()
+        .gap(px(12.))
         .child(
-            div()
-                .w(px(20.))
+            mark.size(px(22.))
+                .mt(px(8.))
                 .flex_none()
-                .text_size(crate::components::fs(17.))
-                .text_color(rgb(color))
-                .child(mark),
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(crate::components::fs(12.))
+                .font_weight(FontWeight::BOLD),
         )
         .child(
             div()
@@ -400,130 +442,182 @@ fn item(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(2.))
                 .child(
                     div()
-                        .text_size(crate::components::fs(16.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.to_string()),
+                        .child(name.to_string()),
                 )
                 .child(
-                    body.text_size(crate::components::fs(14.))
+                    body.text_size(crate::components::fs(13.))
                         .text_color(rgb(t.colors.muted)),
                 ),
         )
+        .children(right.map(|r| div().flex_none().mt(px(6.)).child(r)))
 }
 
-/// The checklist over a dimmed screen.
-pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
-    let wait = if st.check.is_none() || st.checking_since.is_some() {
-        components::spinner()
-    } else {
-        "…"
-    };
-    let github = match &st.check {
-        None => item(t, None, wait, "GitHub", div().child("Checking…")),
-        Some(c) if !c.gh => item(
+/// A quiet link on the right of a row: its words and its key.
+fn link(
+    t: &Theme,
+    id: &'static str,
+    label: &str,
+    key: &str,
+    ev: Event,
+    on: &Handler,
+) -> gpui::AnyElement {
+    let on = on.clone();
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(crate::components::fs(13.))
+        .text_color(rgb(t.colors.muted))
+        .hover(|d| d.text_color(rgb(t.colors.ink)))
+        .child(label.to_string())
+        .child(components::keycap(t, key.to_string()))
+        .on_click(move |_, _, cx| on(ev.clone(), cx))
+        .into_any_element()
+}
+
+fn git_row(t: &Theme, check: Option<&Check>, on: &Handler) -> gpui::Div {
+    match check {
+        None => row(t, None, "Git", div().child("Looking for git…"), None),
+        Some(Check { git: Some(v), .. }) => row(t, Some(true), "Git", div().child(v.clone()), None),
+        Some(_) => row(
             t,
             Some(false),
-            wait,
-            "GitHub CLI",
+            "Git",
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(
-                    "Pinchline talks to GitHub through the GitHub CLI. Install it, then check again:",
-                )
-                .child(command(t, ("copy-gh", 0), INSTALL_GH, Some("↵"), on)),
+                .child("Pull requests are checked out with git. Install it:")
+                .child(command(t, ("copy-git", 0), INSTALL_GIT, Some("↵"), on)),
+            None,
         ),
-        Some(Check {
-            offline: Some(e), ..
-        }) => item(
+    }
+}
+
+fn github_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
+    match &st.check {
+        None => row(
+            t,
+            None,
+            "GitHub",
+            div().child("Asking gh who you are…"),
+            None,
+        ),
+        Some(c) if !c.gh => row(
             t,
             Some(false),
-            wait,
             "GitHub",
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child("GitHub is unreachable. Check the internet connection, then check again.")
+                .child("Pinchline talks to GitHub through its CLI. Install it:")
+                .child(command(
+                    t,
+                    ("copy-gh", 0),
+                    INSTALL_GH,
+                    c.git.is_some().then_some("↵"),
+                    on,
+                )),
+            None,
+        ),
+        Some(Check {
+            offline: Some(e), ..
+        }) => row(
+            t,
+            Some(false),
+            "GitHub",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child("GitHub can't be reached. Check the connection.")
                 .child(
                     div()
                         .text_size(crate::components::fs(12.))
                         .text_color(rgb(t.colors.faint))
                         .child(e.lines().next().unwrap_or_default().to_string()),
                 ),
+            None,
         ),
-        Some(Check { user: Some(u), .. }) => item(
+        Some(Check { user: Some(u), .. }) => row(
             t,
             Some(true),
-            wait,
             "GitHub",
             div().child(format!("Signed in as {u}")),
+            None,
         ),
-        Some(_) => item(
-            t,
-            Some(false),
-            wait,
-            "GitHub",
-            match &st.login {
-                Login::Idle => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child("Sign in so Pinchline can list your pull requests and post your reviews.")
-                    .child(div().flex().child(button(
+        Some(_) => match &st.login {
+            Login::Idle => row(
+                t,
+                Some(false),
+                "GitHub",
+                div().child("gh is installed but not signed in."),
+                Some(
+                    button(
                         t,
                         "sign-in",
                         ButtonKind::Primary,
-                        "Sign in with GitHub",
+                        "Sign in",
                         "↵",
                         Event::SignIn,
                         on,
-                    ))),
-                Login::Starting => {
-                    div().child(format!("{} Starting the sign-in…", components::spinner()))
-                }
-                Login::Code(code) => div()
+                    )
+                    .into_any_element(),
+                ),
+            ),
+            Login::Starting => row(
+                t,
+                None,
+                "GitHub",
+                div().child("Starting the sign-in…"),
+                None,
+            ),
+            Login::Code(code) => row(
+                t,
+                None,
+                "GitHub",
+                div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(px(4.))
                     .child("Enter this code on GitHub (it is on your clipboard):")
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(
-                                div()
-                                    .font_family(crate::diffview::mono())
-                                    .text_size(crate::components::fs(22.))
-                                    .text_color(rgb(t.colors.ink))
-                                    .child(code.clone()),
-                            )
-                            .child(button(
-                                t,
-                                "device-page",
-                                ButtonKind::Card,
-                                "Open GitHub",
-                                "↵",
-                                Event::OpenDevicePage,
-                                on,
-                            )),
+                            .font_family(crate::diffview::mono())
+                            .text_size(crate::components::fs(20.))
+                            .text_color(rgb(t.colors.ink))
+                            .child(code.clone()),
+                    ),
+                Some(
+                    button(
+                        t,
+                        "device-page",
+                        ButtonKind::Card,
+                        "Open GitHub",
+                        "↵",
+                        Event::OpenDevicePage,
+                        on,
                     )
-                    .child("Pinchline continues by itself once you approve."),
-                Login::Failed(e) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_color(rgb(t.colors.deletion))
-                            .child(format!("Sign-in failed: {e}")),
-                    )
-                    .child(div().flex().child(button(
+                    .into_any_element(),
+                ),
+            ),
+            Login::Failed(e) => row(
+                t,
+                Some(false),
+                "GitHub",
+                div()
+                    .text_color(rgb(t.colors.deletion))
+                    .child(format!("Sign-in failed: {e}")),
+                Some(
+                    button(
                         t,
                         "sign-in",
                         ButtonKind::Primary,
@@ -531,113 +625,104 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         "↵",
                         Event::SignIn,
                         on,
-                    ))),
-            },
-        ),
-    };
-    let cmd_now = crate::settings::agent_cmd();
-    let agent = match &st.check {
-        None => item(t, None, wait, "Agent", div().child("Checking…")),
-        Some(c) if c.agent_ok => item(
-            t,
-            Some(!matches!(st.test, Test::Failed(_))),
-            wait,
-            "Agent",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(format!(
-                    "{} plans the review, writes notes and answers questions. Change it in \
-                     Settings ({}).",
-                    agent_label(&cmd_now),
-                    shell::platform::key_text("⌘,")
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(12.))
-                        .gap_y(px(6.))
-                        .child(button(
-                            t,
-                            "test-agent",
-                            ButtonKind::Card,
-                            if st.test == Test::Running {
-                                "Testing…"
-                            } else {
-                                "Test connection"
-                            },
-                            "t",
-                            Event::TestAgent,
-                            on,
-                        ))
-                        .child(match &st.test {
-                            Test::Idle => div(),
-                            Test::Running => div()
-                                .child(format!("{} Starting the agent…", components::spinner())),
-                            Test::Ok(name) => div()
-                                .text_color(rgb(t.colors.success))
-                                .child(format!("✓ Connected: {name}")),
-                            Test::Failed(e) => div()
-                                .min_w_0()
-                                .text_color(rgb(t.colors.deletion))
-                                .child(format!("✕ {}", crate::ask::tidy_error(e))),
-                        }),
+                    )
+                    .into_any_element(),
                 ),
+            ),
+        },
+    }
+}
+
+fn agent_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
+    let cmd_now = crate::settings::agent_cmd();
+    let settings = |on: &Handler| {
+        link(
+            t,
+            "agent-settings",
+            "Change in Settings",
+            "⌘,",
+            Event::Settings,
+            on,
+        )
+    };
+    match &st.check {
+        None => row(
+            t,
+            None,
+            "AI agent",
+            div().child("Looking for the agent…"),
+            None,
         ),
-        Some(c) => {
-            let installed = !c.agents.is_empty();
-            let keyed_install = !installed;
-            item(
+        Some(c) if c.agent_ok => match &st.test {
+            Test::Idle | Test::Running => row(
+                t,
+                None,
+                "AI agent",
+                div().child(format!(
+                    "Starting {} to check it answers…",
+                    program_name(&cmd_now)
+                )),
+                None,
+            ),
+            Test::Ok(model) => row(
+                t,
+                Some(true),
+                &crate::settings::agent_label(&cmd_now),
+                div().child(model.clone()),
+                Some(settings(on)),
+            ),
+            Test::Failed(e) => row(
                 t,
                 Some(false),
-                wait,
-                "Agent",
+                "AI agent",
+                div().text_color(rgb(t.colors.deletion)).child(format!(
+                    "{} did not answer: {}",
+                    program_name(&cmd_now),
+                    crate::ask::tidy_error(e)
+                )),
+                Some(link(
+                    t,
+                    "agent-retest",
+                    "Test again",
+                    "t",
+                    Event::TestAgent,
+                    on,
+                )),
+            ),
+        },
+        Some(c) => {
+            let installed = !c.agents.is_empty();
+            row(
+                t,
+                Some(false),
+                "AI agent",
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    // The program's name only: the full command (model flags,
-                    // maybe a key) says nothing to someone who never set it.
+                    .gap(px(6.))
                     .child(format!(
-                        "{} is not installed on this computer.",
+                        "{} isn't installed on this Mac.",
                         program_name(&cmd_now)
                     ))
                     .when(installed, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child("Installed here, use one:")
-                                .child(div().flex().flex_wrap().gap(px(8.)).children(
-                                    c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
-                                        let on = on.clone();
-                                        let key = (i + 1).to_string();
-                                        components::button(
-                                            t,
-                                            ("use-agent", i),
-                                            ButtonKind::Card,
-                                            None,
-                                            &format!("Use {name}"),
-                                            Some(&key),
-                                        )
-                                        .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
-                                    }),
-                                )),
-                        )
+                        d.child(div().flex().flex_wrap().gap(px(8.)).children(
+                            c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
+                                let on = on.clone();
+                                let key = (i + 1).to_string();
+                                components::button(
+                                    t,
+                                    ("use-agent", i),
+                                    ButtonKind::Card,
+                                    None,
+                                    &format!("Use {name}"),
+                                    Some(&key),
+                                )
+                                .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
+                            }),
+                        ))
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                "Or install one (it uses your own account with that provider), \
-                                 then check again:",
-                            )
+                    .when(!installed, |d| {
+                        d.child("Install one; it uses your own account with that provider:")
                             .children(INSTALL.iter().enumerate().map(|(i, (name, cmd))| {
                                 div()
                                     .flex()
@@ -645,9 +730,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                     .gap_x(px(10.))
                                     .child(
                                         div()
-                                            .w(px(104.))
+                                            .w(px(96.))
                                             .flex_none()
-                                            .text_size(crate::components::fs(13.))
                                             .text_color(rgb(t.colors.ink))
                                             .child(name.to_string()),
                                     )
@@ -655,22 +739,74 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                         t,
                                         ("copy-agent", i),
                                         cmd,
-                                        keyed_install.then(|| (i + 1).to_string()).as_deref(),
+                                        Some(&(i + 1).to_string()),
                                         on,
                                     ))
-                            })),
-                    )
-                    .child(div().text_size(crate::components::fs(13.)).child(format!(
-                        "Installed, but Pinchline does not see it? Put its full path in \
-                                 Settings ({}) and test it here.",
-                        shell::platform::key_text("⌘,")
-                    ))),
+                            }))
+                    }),
+                None,
             )
         }
+    }
+}
+
+/// The checklist over a dimmed screen: one list, one line a check, the
+/// checks (the agent's too) running by themselves.
+pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
+    let check = st.check.as_ref();
+    let ready = check.is_some_and(Check::all_good) && matches!(st.test, Test::Ok(_) | Test::Idle);
+    // GitHub works but no agent: reviewing without AI is fine.
+    let no_ai = check.is_some_and(|c| c.git.is_some() && c.user.is_some() && !c.agent_ok)
+        || matches!(st.test, Test::Failed(_));
+    let busy = st.checking_since.is_some() || st.test == Test::Running;
+    let rows = [
+        git_row(t, check, on),
+        github_row(t, st, on),
+        agent_row(t, st, on),
+    ];
+    let list = div()
+        .flex()
+        .flex_col()
+        .rounded(px(crate::settings::rr(10.)))
+        .border_1()
+        .border_color(rgba(t.colors.hairline_strong))
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(|(i, r)| {
+            r.when(i > 0, |d| {
+                d.border_t_1().border_color(rgba(t.colors.hairline))
+            })
+        }));
+    let main = if ready && !busy {
+        button(
+            t,
+            "setup-close",
+            ButtonKind::Primary,
+            "Start reviewing",
+            "↵",
+            Event::Close,
+            on,
+        )
+    } else if no_ai && !busy {
+        button(
+            t,
+            "setup-close",
+            ButtonKind::Secondary,
+            "Review without AI",
+            "↵",
+            Event::Close,
+            on,
+        )
+    } else {
+        button(
+            t,
+            "setup-close",
+            ButtonKind::Secondary,
+            "Later",
+            "esc",
+            Event::Close,
+            on,
+        )
     };
-    // An agent that is installed but failed its test is not ready either.
-    let ready =
-        st.check.as_ref().is_some_and(Check::all_good) && !matches!(st.test, Test::Failed(_));
     div()
         .absolute()
         .top_0()
@@ -685,64 +821,57 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
         .child(
             div()
                 .id("setup-card")
-                .w(px(640.))
+                .w(px(560.))
                 .max_w_full()
                 .max_h_full()
                 .overflow_y_scroll()
-                .rounded(px(crate::settings::rr(14.)))
+                .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_strong))
                 .shadow_lg()
-                .p(px(22.))
+                .p(px(20.))
                 .flex()
                 .flex_col()
                 .gap(px(14.))
                 .child(
                     div()
-                        .text_size(crate::components::fs(22.))
-                        .font_weight(FontWeight::BOLD)
-                        .child("Set up Pinchline"),
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(crate::components::fs(18.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("Set up Pinchline"),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::components::fs(13.))
+                                .text_color(rgb(t.colors.muted))
+                                .child(if busy {
+                                    "Checking this Mac…"
+                                } else {
+                                    "Checked on this Mac just now."
+                                }),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(crate::components::fs(14.))
-                        .text_color(rgb(t.colors.muted))
-                        .child("Two things and you are ready: a GitHub account and an AI agent."),
-                )
-                .child(github)
-                .child(agent)
+                .child(list)
                 .child(
                     div()
                         .flex()
-                        .justify_end()
+                        .items_center()
                         .gap(px(10.))
-                        .child(button(
+                        .child(link(
                             t,
                             "setup-recheck",
-                            ButtonKind::Secondary,
-                            &if st.checking_since.is_some() {
-                                format!("{} Checking…", components::spinner())
-                            } else {
-                                "Check again".to_string()
-                            },
+                            "check again",
                             "r",
                             Event::Recheck,
                             on,
                         ))
-                        .child(button(
-                            t,
-                            "setup-close",
-                            if ready {
-                                ButtonKind::Primary
-                            } else {
-                                ButtonKind::Secondary
-                            },
-                            if ready { "Start reviewing" } else { "Later" },
-                            if ready { "↵" } else { "esc" },
-                            Event::Close,
-                            on,
-                        )),
+                        .child(div().flex_1())
+                        .child(main),
                 ),
         )
 }
@@ -755,6 +884,7 @@ mod tests {
     fn unreachable_github_asks_to_check_again_not_to_sign_in() {
         let st = State {
             check: Some(Check {
+                git: Some("git 2.47.1".into()),
                 gh: true,
                 offline: Some("dial tcp 140.82.121.4:443: i/o timeout".into()),
                 ..Default::default()
@@ -765,18 +895,13 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_reads_as_program_and_model() {
+    fn setup_shows_the_provider_name() {
+        assert_eq!(crate::settings::agent_label("codex-acp"), "Codex");
         assert_eq!(
-            agent_label("omp --mode acp --model baidu/ernie-5.5-flash-preview:free"),
-            "omp with ernie-5.5-flash-preview:free"
-        );
-        assert_eq!(agent_label("omp --mode acp"), "omp with its default model");
-        assert_eq!(
-            agent_label("claude-code-acp --model=sonnet"),
-            "claude-code-acp with sonnet"
+            crate::settings::agent_label("claude-code-acp --model=sonnet"),
+            "Claude Code"
         );
     }
-
     #[test]
     fn the_message_names_the_program_not_the_command() {
         assert_eq!(program_name("omp --mode acp --model x/y:free"), "omp");
@@ -789,6 +914,7 @@ mod tests {
     fn keys_do_the_next_thing() {
         let mut st = State {
             check: Some(Check {
+                git: Some("git 2.47.1".into()),
                 gh: true,
                 user: None,
                 offline: None,
@@ -815,6 +941,7 @@ mod tests {
     fn test_key_needs_a_found_agent() {
         let mut st = State {
             check: Some(Check {
+                git: Some("git 2.47.1".into()),
                 gh: true,
                 user: Some("me".into()),
                 offline: None,
@@ -838,6 +965,15 @@ mod tests {
     }
 
     #[test]
+    fn git_reads_as_its_version() {
+        assert_eq!(
+            git_label("git version 2.39.5 (Apple Git-154)\n"),
+            "git 2.39.5"
+        );
+        assert_eq!(git_label("git version 2.47.1"), "git 2.47.1");
+    }
+
+    #[test]
     fn finds_the_device_code() {
         assert_eq!(
             device_code("! First copy your one-time code: AB12-CD34").as_deref(),
@@ -850,6 +986,7 @@ mod tests {
     #[test]
     fn ready_needs_all_three() {
         let mut c = Check {
+            git: Some("git 2.47.1".into()),
             gh: true,
             user: Some("me".into()),
             offline: None,
@@ -858,6 +995,9 @@ mod tests {
         };
         assert!(c.all_good());
         c.user = None;
+        assert!(!c.all_good());
+        c.user = Some("me".into());
+        c.git = None;
         assert!(!c.all_good());
     }
 }

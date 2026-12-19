@@ -281,6 +281,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
     (Mode::Normal, &["cmd-i"], KeyAction::AskAgent),
+    (Mode::Normal, &["cmd-b"], KeyAction::ToggleSidebar),
     (Mode::Normal, &["d"], KeyAction::ReadDescription),
     (Mode::Normal, &["c"], KeyAction::ConversationTab),
     (Mode::Normal, &["v"], KeyAction::VerdictTab),
@@ -288,6 +289,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-/"], KeyAction::Help),
     (Mode::Normal, &["q"], KeyAction::BackToQueue),
     (Mode::Normal, &["p"], KeyAction::ReviewFirst),
+    (Mode::Normal, &["a"], KeyAction::Prepare),
     (Mode::Normal, &["r"], KeyAction::Refresh),
     (Mode::Normal, &["o"], KeyAction::OpenOnGithub),
     (Mode::Normal, &["cmd-,"], KeyAction::Settings),
@@ -403,7 +405,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::FocusDiff, "Keys to the diff (Ask stays open)"),
             (KeyAction::FocusAsk, "Keys to the Ask field"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
-            (KeyAction::ReadDescription, "Sidebar with the description"),
+            (KeyAction::ToggleSidebar, "Toggle sidebar"),
+            (KeyAction::ReadDescription, "AI summary and description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
             (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::ToggleWrap, "Wrap long lines / scroll sideways"),
@@ -430,11 +433,12 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
                 "Command palette: commands, steps, files, themes",
             ),
             (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
-            (KeyAction::BackToQueue, "Back one level / quit"),
+            (KeyAction::BackToQueue, "Back one level"),
             (
                 KeyAction::ReviewFirst,
                 "Start with the first PR waiting for you",
             ),
+            (KeyAction::Prepare, "Generate the AI summary of this PR"),
             (KeyAction::Refresh, "Refresh from GitHub"),
             (KeyAction::Filter, "Filter the queue, or search the code"),
             (KeyAction::OpenLocal, "Open a local repository"),
@@ -804,8 +808,7 @@ mod tests {
         assert_eq!(l("ctrl-d"), "^D");
         assert_eq!(l("cmd-b"), "⌘B");
         let km = Keymap::default_bindings();
-        // ^B is vim's page up again: ⌘B is no longer bound (T-210).
-        assert!(!km.ctrl_means_cmd(&key("ctrl-b")));
+        assert!(km.ctrl_means_cmd(&key("ctrl-b")));
         assert!(km.ctrl_means_cmd(&key("ctrl-j")));
         assert!(km.ctrl_means_cmd(&key("ctrl-enter")));
         assert!(!km.ctrl_means_cmd(&key("ctrl-d")), "vim ^D stays");
@@ -1024,8 +1027,14 @@ mod tests {
             press(&mut km, Mode::Normal, "shift-/", 0),
             acts(&[KeyAction::Help])
         );
-        // The sidebar is `d` now (T-210).
-        assert_eq!(press(&mut km, Mode::Normal, "cmd-b", 0), Feed::Unbound);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "cmd-b", 0),
+            acts(&[KeyAction::ToggleSidebar])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "d", 0),
+            acts(&[KeyAction::ReadDescription])
+        );
         // macOS sends tab as key "tab" with the char "\t".
         let tab = Key::from_platform("tab", Some("\t"), false, false, false, false);
         assert_eq!(km.feed(Mode::Normal, &tab, 0), acts(&[KeyAction::NextTab]));
@@ -1334,7 +1343,8 @@ mod tests {
                     ("⌥⌘←", "Keys to the diff (Ask stays open)"),
                     ("⌥⌘→", "Keys to the Ask field"),
                     ("⌘.", "Stop the agent's answer"),
-                    ("d", "Sidebar with the description"),
+                    ("⌘B", "Toggle sidebar"),
+                    ("d", "AI summary and description"),
                     ("gd", "Draft your PR's description"),
                     ("s", "Unified / split view"),
                     ("zw", "Wrap long lines / scroll sideways"),
@@ -1355,8 +1365,9 @@ mod tests {
                     ("?", "All keys"),
                     ("⌘⇧P", "Command palette: commands, steps, files, themes"),
                     ("H", "Show or hide the key bar"),
-                    ("q", "Back one level / quit"),
+                    ("q", "Back one level"),
                     ("p", "Start with the first PR waiting for you"),
+                    ("a", "Generate the AI summary of this PR"),
                     ("r", "Refresh from GitHub"),
                     ("/", "Filter the queue, or search the code"),
                     ("O", "Open a local repository"),

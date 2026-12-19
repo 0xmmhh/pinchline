@@ -9,7 +9,7 @@
 //!   queue filter, Finish review: approve).
 //! - `hold j 8 [ms]`: press a key 8 times, 45 ms apart (or `ms`), so the
 //!   cursor visibly travels.
-//! - `until workspace|description|plan|answer|submitted [seconds]`: wait for that state
+//! - `until workspace|description|plan|answer|submitted|suggested [seconds]`: wait for that state
 //!   (default at most 120 s).
 //! - `mark name`: only a log line.
 //!
@@ -68,7 +68,9 @@ impl AppView {
                     }
             }
             "answer" => !self.ask_running(),
-            "submitted" => !self.submitting,
+            "submitted" => self.submitting.is_none(),
+            // "Suggest with AI" has filled the code box (or given up).
+            "suggested" => !self.suggest_busy,
             _ => true,
         }
     }

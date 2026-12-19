@@ -91,7 +91,7 @@ impl AppView {
         let Some(d) = self.s.pr.clone() else {
             return;
         };
-        if self.submitting {
+        if self.submitting.is_some() {
             return;
         }
         if self.detail.as_ref().is_some_and(|latest| {
@@ -148,11 +148,29 @@ impl AppView {
         }
         let store = self.s.store.clone();
         let key = self.s.key.clone();
-        self.submitting = true;
+        self.submitting = Some(verdict);
         self.composing = None;
         self.focus_field = Some(None);
         let sent_pr = d.pr.clone();
+        // Dev: `PINCHLINE_SUBMIT_DRY=1` acts as if GitHub took the review and
+        // sends nothing (demo recordings of the whole review on a real PR).
+        let dry = std::env::var_os("PINCHLINE_SUBMIT_DRY").is_some();
         let job = cx.background_executor().spawn(async move {
+            if dry {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                let (effective, notice) = git::resolve_verdict(d.viewer_is_author, verdict);
+                return Ok(git::SubmittedReview {
+                    event: match effective {
+                        git::EffectiveVerdict::Approve => "APPROVE",
+                        git::EffectiveVerdict::RequestChanges => "REQUEST_CHANGES",
+                        git::EffectiveVerdict::Comment => "COMMENT",
+                    }
+                    .to_string(),
+                    notice: notice.map(str::to_string),
+                    comment_count: comments.len(),
+                    joined: 0,
+                });
+            }
             GithubRest::new(SystemRunner).submit_review(
                 &d.pr,
                 &d.head_sha,
@@ -165,7 +183,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
-                view.submitting = false;
+                view.submitting = None;
                 let msg = match result {
                     Ok(done) => {
                         if let Some(store) = &store {
@@ -237,13 +255,9 @@ impl AppView {
             .as_ref()
             .map_or(String::new(), |d| d.author.clone());
         let (icon, color, title) = match x.event.as_str() {
-            "APPROVE" => (
-                Icon::Check,
-                t.colors.success,
-                "You approved this pull request",
-            ),
-            "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "You requested changes"),
-            _ => (Icon::MessageSquare, t.colors.brand, "You commented"),
+            "APPROVE" => (Icon::Check, t.colors.success, "Review approved"),
+            "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "Changes requested"),
+            _ => (Icon::MessageSquare, t.colors.ink, "Comment posted"),
         };
         let with = match x.comments {
             None | Some(0) => String::new(),
@@ -307,6 +321,8 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -403,20 +419,110 @@ impl AppView {
         (self.s.pr.as_ref()?.pr == *pr).then_some(*n)
     }
 
-    pub(super) fn render_verdict(&self) -> gpui::Div {
+    fn review_draft(
+        &self,
+        i: usize,
+        draft: &store::Draft,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let (k, line) = self.s.draft_pos(draft)?;
+        let h = &self.s.hunks[k];
+        let file = h.path.rsplit('/').next().unwrap_or(&h.path);
+        let no = h.lines.get(line).and_then(|l| l.new_no.or(l.old_no));
+        let at = match no {
+            Some(n) => match &draft.start {
+                Some((_, first)) if *first != n => format!("{file}:{first}–{n}"),
+                _ => format!("{file}:{n}"),
+            },
+            None => file.to_string(),
+        };
+        let draft_id = draft.id;
+        let blocks = markdown::parse(&self.draft_body(draft, k, line));
+        let is_suggestion = blocks
+            .iter()
+            .any(|b| matches!(b, markdown::Block::Suggestion { .. }));
+        let target = self.s.steps.iter().enumerate().find_map(|(step, st)| {
+            st.hunks
+                .iter()
+                .position(|&id| id == k)
+                .map(|pos| (step, pos))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(6.))
+                .px(px(12.))
+                .py(px(9.))
+                .rounded(px(crate::settings::rr(8.)))
+                .bg(rgba(t.colors.glass_subtle))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(components::fs(13.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(if is_suggestion {
+                            "Suggestion"
+                        } else {
+                            "Comment"
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id(("review-draft", i))
+                                .min_w_0()
+                                .truncate()
+                                .when_some(target, |d, (step, pos)| {
+                                    d.cursor_pointer()
+                                        .text_color(rgb(t.colors.ink))
+                                        .tooltip(components::tooltip(
+                                            t,
+                                            &format!("Open {}", h.path),
+                                            None,
+                                        ))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            if v.composing == Some(Field::Verdict) {
+                                                v.composing = None;
+                                                v.focus_field = Some(None);
+                                            }
+                                            v.jump_to_note(step, pos, line);
+                                            if let Some(id) = draft_id {
+                                                let key = format!("draft{id}");
+                                                v.hidden_comments.remove(&key);
+                                                v.expanded_comments
+                                                    .insert(rows::earlier_key(k, line));
+                                                v.annotation = Some(key);
+                                                v.frame_cards.borrow_mut().clear();
+                                            }
+                                            cx.notify();
+                                        }))
+                                })
+                                .child(at),
+                        ),
+                )
+                .child(self.render_markdown_with(&blocks, t.colors.ink)),
+        )
+    }
+
+    pub(super) fn render_verdict(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
         let drafts = self.s.drafts();
         let held = drafts.len();
         let unmatched = drafts
-            .into_iter()
+            .iter()
             .filter(|draft| self.s.draft_pos(draft).is_none());
+        let included = held - unmatched.clone().count();
         let label = |text: &str| {
             div()
                 .text_size(crate::components::fs(13.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(t.colors.faint))
-                .child(text.to_uppercase())
+                .child(text.to_owned())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
@@ -440,17 +546,25 @@ impl AppView {
             components::button(t, id, kind, None, text, key)
         };
         let actions = self.s.pr.as_ref().map(|_| {
+            if let Some(verdict) = self.submitting {
+                let label = match verdict {
+                    git::Verdict::Approve => "Sending approval…",
+                    git::Verdict::RequestChanges => "Requesting changes…",
+                    git::Verdict::Comment => "Posting comment…",
+                };
+                return div()
+                    .h(px(if self.win_w < 640. && !own { 66. } else { 36. }))
+                    .flex()
+                    .items_center()
+                    .text_color(rgb(t.colors.muted))
+                    .child(format!("{} {label}", components::spinner()));
+            }
             div()
                 .flex()
+                .flex_wrap()
+                .min_w_0()
                 .justify_end()
                 .gap(px(10.))
-                .when(self.submitting, |d| {
-                    d.child(
-                        div()
-                            .text_color(rgb(t.colors.muted))
-                            .child(format!("{} Submitting…", components::spinner())),
-                    )
-                })
                 .child(
                     submit(
                         "submit-comment",
@@ -488,7 +602,7 @@ impl AppView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(crate::components::fs(17.))
+                            .text_size(components::fs(21.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(verdict_title),
                     )
@@ -523,93 +637,112 @@ impl AppView {
                         )),
                 )
             })
+            // What goes out with it, before you press anything (UI review
+            // 2026-12-15, J): the held comments, each with its line, and
+            // the changes not marked reviewed yet.
+            .when(!p.is_complete(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(crate::settings::rr(8.)))
+                        .bg(rgba(components::with_alpha(t.colors.note_fg, 0x1f)))
+                        .text_size(crate::components::fs(14.))
+                        .text_color(rgb(t.colors.ink))
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(t.colors.note_fg)))
+                        .flex_wrap()
+                        .child(match p.total.saturating_sub(p.approved){1=>"1 change left".into(),n=>format!("{n} changes left")})
+                        .child(div().id("remaining").cursor_pointer().text_color(rgb(t.colors.ink)).child("Review first →").on_click(|_,w,cx|crate::chrome::send(w,Box::new(FirstUnreviewed),cx))),
+                )
+            })
+            .when(included > 0, |d| {
+                d.child(label(&format!("Included in this review ({included})")))
+                    .child(div().flex().flex_none().flex_col().gap(px(8.))
+                    .children(drafts.iter().enumerate().filter_map(|(i, draft)| {
+                        self.review_draft(i, draft, cx)
+                    })))
+            })
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {
                 div().flex().flex_col().gap(px(6.)).child(
                     "Unmatched draft — its original line is no longer in this diff. This review cannot be submitted while the draft is unmatched.",
-                ).child(draft.text)
-            }))
-            // T-115: one row — the way out to an agent and the writing hint
-            // on the left, the verdicts on the right.
+                 ).child(self.render_markdown(&markdown::parse(&draft.text)))
+            }));
+        // Keep the entire verdict row reachable even with many drafts.
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            // Your own PR: hand what reviewers asked for to a coding
+            // agent. On someone else's PR it has no use (T-116).
+            .when(own, |d| {
+                d.child(
+                    components::button(
+                        t,
+                        "copy-for-agent",
+                        ButtonKind::Ghost,
+                        Some(Icon::Bot),
+                        "Copy as AI prompt",
+                        Some(&self.kl(KeyAction::CopyForAgent)),
+                    )
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
+                )
+            })
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(12.))
-                    // Your own PR: hand what reviewers asked for to a coding
-                    // agent. On someone else's PR it has no use (T-116).
-                    .when(own, |d| {
-                        d.child(
-                            components::button(
-                                t,
-                                "copy-for-agent",
-                                ButtonKind::Ghost,
-                                Some(Icon::Bot),
-                                "Copy as AI prompt",
-                                Some(&self.kl(KeyAction::CopyForAgent)),
-                            )
-                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(14.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(if self.composing == Some(Field::Verdict) {
-                                self.act_btn("verdict-cancel", "esc", "cancel writing", || {
-                                    Box::new(CancelAct)
-                                })
-                                .into_any_element()
-                            } else {
-                                self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(div().flex_1())
-                    .children(actions),
-            );
+                    .text_size(crate::components::fs(14.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(if self.composing == Some(Field::Verdict) {
+                        self.act_btn("verdict-cancel", "esc", "cancel writing", || {
+                            Box::new(CancelAct)
+                        })
+                        .into_any_element()
+                    } else {
+                        self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
+                            .into_any_element()
+                    }),
+            )
+            .child(div().flex_1())
+            .children(actions);
         let sent = self.sent_view();
-        let verdict = match &sent {
-            Some(x) if held == 0 => self.render_sent(x),
-            _ => verdict_form,
+        let (verdict, footer) = match &sent {
+            Some(x) if held == 0 => (self.render_sent(x), None),
+            _ => (
+                verdict_form,
+                Some(
+                    controls
+                        .flex_none()
+                        .py(px(8.))
+                        .px(px(6.))
+                        .border_t_1()
+                        .border_color(rgba(t.colors.hairline)),
+                ),
+            ),
         };
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.
-        div().size_full().flex().flex_col().child(
-            div()
-                .id("verdict")
-                .track_scroll(&self.verdict_scroll)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .pb(px(24.))
-                .child(
-                    div()
-                        .pt(px(8.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        // Only what is still open, and only when the sidebar
-                        // (which carries the same counter) is not on screen;
-                        // a sent or finished review needs no sentence (T-145).
-                        .when(
-                            sent.is_none() && !p.is_complete() && !self.sidebar_shown(),
-                            |d| {
-                                d.child(
-                                    div()
-                                        .text_size(crate::components::fs(16.))
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(p.headline_remaining()),
-                                )
-                            },
-                        ),
-                )
-                .child(verdict.flex_none()),
-        )
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("verdict")
+                    .track_scroll(&self.verdict_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .pb(px(24.))
+                    .child(verdict.flex_none()),
+            )
+            .children(footer)
     }
 }

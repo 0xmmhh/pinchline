@@ -5,6 +5,7 @@
 
 pub mod acp;
 pub mod describe;
+pub mod permissions;
 pub mod planning;
 pub mod style;
 

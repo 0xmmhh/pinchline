@@ -77,6 +77,18 @@ pub fn timeline_where(entries: &[Entry], unsent: bool) -> Vec<Item<'_>> {
     items
 }
 
+/// The diff groups discussions by line, with the most recently active one visible.
+/// Conversation retains its original timeline order.
+pub fn diff_threads(entries: &[Entry]) -> Vec<Item<'_>> {
+    let mut items = timeline_where(entries, true);
+    items.retain(|item| matches!(item, Item::Thread { .. }));
+    items.sort_by_key(|item| match item {
+        Item::Thread { entries, .. } => entries.last().map(|e| e.created_at.as_str()),
+        _ => None,
+    });
+    items
+}
+
 /// One line of a diff hunk, as shown under a review comment.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HunkLine {
@@ -240,6 +252,23 @@ mod tests {
             },
             "x",
         )
+    }
+
+    #[test]
+    fn latest_reply_brings_its_thread_to_the_front_of_the_diff() {
+        let mut entries = vec![
+            api(1, None, Some(3)),
+            api(2, None, Some(3)),
+            api(3, Some(1), Some(3)),
+        ];
+        for (i, e) in entries.iter_mut().enumerate() {
+            e.created_at = format!("2026-12-19T10:0{i}:00Z");
+        }
+        let items = diff_threads(&entries);
+        assert!(matches!(items.last(),Some(Item::Thread{entries,..}) if entries.len()==2));
+        assert!(
+            matches!(timeline(&entries).last(),Some(Item::Thread{entries,..}) if entries.len()==1)
+        );
     }
 
     #[test]

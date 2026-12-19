@@ -84,12 +84,12 @@ pub fn plan_prompt(req: &PlanRequest) -> String {
 
 Split these hunks into an ordered list of review steps so a reviewer understands the foundations first, then what builds on them. Reply with ONLY one JSON object, no prose and no code fence, in English:
 
-{{"summary":"Moves the path cache to the standard library. It also changes when the cache evicts entries.","steps":[{{"title":"Check the cache size limit","instruction":"Check that inserting a new key at capacity stays within the limit, and that replacing a key at capacity does not evict an unrelated entry.","hunks":[{{"id":"<hunk id>"}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Risk","title":"Replacement at capacity can evict another key","text":"If replacement takes this branch, it can evict an unrelated key. Check the at-capacity replacement test."}}]}}
+{{"summary":"Moves the path cache to the standard library. It also changes when the cache evicts entries.","steps":[{{"title":"Check the cache size limit","instruction":"Verify that replacing a cached value keeps unrelated entries.\n\n1. Fill a two-entry cache with A and B. Replace A and verify B is still present.\n2. Insert C and check that the size stays at two and only the oldest entry is evicted.","hunks":[{{"id":"<hunk id>"}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Risk","title":"Replacement at capacity can evict another key","text":"If replacement takes this branch, it can evict an unrelated key. Check the at-capacity replacement test."}}]}}
 
 Rules:
 - Every hunk id above appears in exactly one step. Use the ids exactly as given.
 - 3 to 12 steps; fewer for a small change. Group hunks that belong to one idea, across files if needed.
-- title: imperative, at most 60 characters. instruction: one or two sentences naming a concrete behavior, invariant, or edge case and how to verify it, for example by tracing a named caller or checking a test's expected result. Do not merely restate the diff or claim a check passed without evidence.
+- title: imperative, at most 60 characters. instruction: begin with one short sentence explaining what could break and why it matters. After a blank line give 2 or 3 numbered checks in Markdown. Point to a specific changed symbol or test, trace a concrete input or sequence, and tell the reviewer what result to expect. Include a boundary case or a missing assertion when relevant. Only name code present in the supplied diff or files you read. Do not merely restate the diff or claim a check passed without evidence.
 - Label trivial hunks (imports, formatting, lockfiles, generated code, renames) with category "Low risk". Do not set collapsed or imply approval.
 - summary: 2 or 3 plain sentences on what changes and why. Do not repeat the title or list detailed risks here; put those in notes.
 - notes: at most 5, prioritize actionable Risk and Question notes over Interesting observations. State the consequence or question and what to verify. Use the exact file line printed before `|`, never a position within the hunk; side is "old" for a `-` line, else "new". title: at most 8 words naming the topic, not the full note; the text explains it.
@@ -182,13 +182,15 @@ pub fn parse_plan(answer: &str, req: &PlanRequest) -> Result<Plan, String> {
 /// Blocks until the agent is done (minutes for a big PR).
 pub fn run(
     cmd: &str,
+    model: Option<&str>,
     cwd: &std::path::Path,
     path: Option<&str>,
     req: &PlanRequest,
+    policy: crate::permissions::Policy,
 ) -> Result<Plan, String> {
     use crate::acp::{AcpClient, Update};
-    let client = AcpClient::spawn(cmd, cwd, path).map_err(|e| e.0)?;
-    let session = client.new_session(cwd).map_err(|e| e.0)?;
+    let client = AcpClient::spawn(cmd, cwd, path, policy).map_err(|e| e.0)?;
+    let session = client.session_with_model(cwd, model).map_err(|e| e.0)?;
     let mut answer = String::new();
     client
         .prompt(&session, &plan_prompt(req), |u| {
@@ -363,6 +365,10 @@ mod tests {
         let p = plan_prompt(&r);
         assert!(p.contains("### hunk h1 in a.rs") && p.contains("### hunk h2 in b.rs"));
         assert!(p.contains("Fix the cache"));
+        let sample: serde_json::Value =
+            serde_json::from_str(p.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+        let instruction = sample["steps"][0]["instruction"].as_str().unwrap();
+        assert!(instruction.contains("\n\n1. ") && instruction.contains("\n2. "));
         // The PR's own text sits inside the fence, the rules outside it.
         let (start, end) = (p.find("<pr_data>").unwrap(), p.rfind("</pr_data>").unwrap());
         assert!(start < p.find("Fix the cache").unwrap() && p.find("### hunk h2").unwrap() < end);

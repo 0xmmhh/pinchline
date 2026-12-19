@@ -65,10 +65,13 @@ pub enum KeyAction {
     /// `?` cheat sheet.
     Help,
     /// `q` one level back: a tab → the code, the code → the description,
-    /// the description → the queue; on the queue, quit.
+    /// the description → the queue. At the queue, stay there.
     BackToQueue,
     /// `p` review first (top of WAITING FOR YOU).
     ReviewFirst,
+    /// `a` on the queue: the agent prepares the selected PR (checks it out
+    /// and plans it) while you stay in the queue.
+    Prepare,
     /// `r` refresh from GitHub (queue, conversation, CI checks).
     Refresh,
     /// `o` open the PR on github.com.
@@ -178,6 +181,7 @@ impl KeyAction {
             KeyAction::Help => "?",
             KeyAction::BackToQueue => "q",
             KeyAction::ReviewFirst => "p",
+            KeyAction::Prepare => "a",
             KeyAction::Refresh => "r",
             KeyAction::OpenOnGithub => "o",
             KeyAction::Settings => "⌘,",

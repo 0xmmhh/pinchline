@@ -9,6 +9,8 @@ use gpui::{AssetSource, Result, SharedString};
 /// Every icon the app can draw. `path()` is what `svg().path(..)` loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    Command,
+    Help,
     ArrowLeft,
     ArrowRight,
     Bot,
@@ -18,9 +20,11 @@ pub enum Icon {
     ChevronsUpDown,
     CircleCheck,
     CornerDownLeft,
+    GitBranch,
     GitPullRequest,
     Github,
     House,
+    List,
     Inbox,
     MessageSquare,
     PanelLeft,
@@ -36,6 +40,8 @@ pub enum Icon {
 impl Icon {
     pub fn path(self) -> &'static str {
         match self {
+            Icon::Command => "icons/command.svg",
+            Icon::Help => "icons/help.svg",
             Icon::ArrowLeft => "icons/arrow-left.svg",
             Icon::ArrowRight => "icons/arrow-right.svg",
             Icon::Bot => "icons/bot.svg",
@@ -45,9 +51,11 @@ impl Icon {
             Icon::ChevronsUpDown => "icons/chevrons-up-down.svg",
             Icon::CircleCheck => "icons/circle-check.svg",
             Icon::CornerDownLeft => "icons/corner-down-left.svg",
+            Icon::GitBranch => "icons/git-branch.svg",
             Icon::GitPullRequest => "icons/git-pull-request.svg",
             Icon::Github => "icons/github.svg",
             Icon::House => "icons/house.svg",
+            Icon::List => "icons/list.svg",
             Icon::Inbox => "icons/inbox.svg",
             Icon::MessageSquare => "icons/message-square.svg",
             Icon::PanelLeft => "icons/panel-left.svg",
@@ -64,6 +72,9 @@ impl Icon {
 
 fn embedded(path: &str) -> Option<&'static [u8]> {
     Some(match path {
+        "AppIcon.svg" => include_bytes!("../assets/AppIcon.svg"),
+        "icons/command.svg" => include_bytes!("../assets/icons/command.svg"),
+        "icons/help.svg" => include_bytes!("../assets/icons/help.svg"),
         "icons/arrow-left.svg" => include_bytes!("../assets/icons/arrow-left.svg"),
         "icons/arrow-right.svg" => include_bytes!("../assets/icons/arrow-right.svg"),
         "icons/bot.svg" => include_bytes!("../assets/icons/bot.svg"),
@@ -73,9 +84,11 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/chevrons-up-down.svg" => include_bytes!("../assets/icons/chevrons-up-down.svg"),
         "icons/circle-check.svg" => include_bytes!("../assets/icons/circle-check.svg"),
         "icons/corner-down-left.svg" => include_bytes!("../assets/icons/corner-down-left.svg"),
+        "icons/git-branch.svg" => include_bytes!("../assets/icons/git-branch.svg"),
         "icons/git-pull-request.svg" => include_bytes!("../assets/icons/git-pull-request.svg"),
         "icons/github.svg" => include_bytes!("../assets/icons/github.svg"),
         "icons/house.svg" => include_bytes!("../assets/icons/house.svg"),
+        "icons/list.svg" => include_bytes!("../assets/icons/list.svg"),
         "icons/inbox.svg" => include_bytes!("../assets/icons/inbox.svg"),
         "icons/message-square.svg" => include_bytes!("../assets/icons/message-square.svg"),
         "icons/panel-left.svg" => include_bytes!("../assets/icons/panel-left.svg"),
@@ -87,8 +100,11 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/undo-2.svg" => include_bytes!("../assets/icons/undo-2.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
         // Agent logos, drawn in their own colours with `img`.
+        "logos/codex.svg" => include_bytes!("../assets/logos/codex.svg"),
         "logos/claude.svg" => include_bytes!("../assets/logos/claude.svg"),
         "logos/omp.svg" => include_bytes!("../assets/logos/omp.svg"),
+        // For light palettes: the white bar vanished on them (UI review F).
+        "logos/omp-light.svg" => include_bytes!("../assets/logos/omp-light.svg"),
         _ => return None,
     })
 }
@@ -122,9 +138,11 @@ pub const ALL_ICONS: &[Icon] = &[
     Icon::ChevronsUpDown,
     Icon::CircleCheck,
     Icon::CornerDownLeft,
+    Icon::GitBranch,
     Icon::GitPullRequest,
     Icon::Github,
     Icon::House,
+    Icon::List,
     Icon::Inbox,
     Icon::MessageSquare,
     Icon::PanelLeft,
@@ -156,7 +174,12 @@ mod tests {
             }
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
-        for logo in ["logos/claude.svg", "logos/omp.svg"] {
+        for logo in [
+            "logos/codex.svg",
+            "logos/claude.svg",
+            "logos/omp.svg",
+            "logos/omp-light.svg",
+        ] {
             assert!(Assets.load(logo).unwrap().is_some(), "{logo}");
         }
         assert_eq!(Assets.list("icons/").unwrap().len(), ALL_ICONS.len());

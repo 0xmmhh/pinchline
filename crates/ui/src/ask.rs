@@ -45,25 +45,9 @@ impl Msg {
     }
 }
 
-/// An agent error without its repeats: providers send the same sentence
-/// several times (`…retry later; …retry later;`), and a long raw message
-/// hides what to do. Whole `;`-separated sentences that repeat are kept once,
-/// and the result is cut at 240 characters (T-136).
+/// Preserve the provider's full message for the scrollable details and clipboard.
 pub fn tidy_error(raw: &str) -> String {
-    let mut seen: Vec<String> = Vec::new();
-    for part in raw.split(';') {
-        let p = part.trim();
-        if !p.is_empty() && !seen.iter().any(|s| s == p) {
-            seen.push(p.to_string());
-        }
-    }
-    let joined = seen.join("; ");
-    if joined.chars().count() > 240 {
-        let cut: String = joined.chars().take(239).collect();
-        format!("{cut}…")
-    } else {
-        joined
-    }
+    raw.trim().to_owned()
 }
 
 /// Fold one streamed update into the answer being written.
@@ -96,6 +80,22 @@ pub fn apply(msg: &mut Msg, update: Update) {
                 {
                     t.done = Some(ok);
                 }
+            }
+        }
+        // What was refused, and pages the agent was let open, show in
+        // the answer's tool log (security layer 1).
+        Update::Permission { what, allowed } => {
+            if !allowed || what.starts_with("open ") {
+                let n = parts.len();
+                parts.push(Part::Tool(ToolLine {
+                    id: format!("permission-{n}"),
+                    title: if allowed {
+                        format!("Allowed: {what}")
+                    } else {
+                        format!("Refused: {what}")
+                    },
+                    done: Some(allowed),
+                }));
             }
         }
     }
@@ -162,19 +162,47 @@ pub fn question_prompt(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn repeated_error_sentences_are_kept_once() {
-        let raw = "acp failed: provider returned 529 overloaded_error, retry later; ".repeat(5);
-        let t = tidy_error(&raw);
-        assert_eq!(
-            t,
-            "acp failed: provider returned 529 overloaded_error, retry later"
-        );
-        assert_eq!(tidy_error("one; two; one"), "one; two");
-        let long = "x".repeat(400);
-        assert_eq!(tidy_error(&long).chars().count(), 240);
+    fn long_errors_keep_their_context_and_recovery_steps() {
+        let raw = format!("{}; retry; retry; replace the key", "é".repeat(400));
+        assert_eq!(tidy_error(&raw), raw);
     }
 
     use super::*;
+
+    #[test]
+    fn refusals_and_opened_pages_show_in_the_tool_log() {
+        let mut m = Msg::answer();
+        let perm = |what: &str, allowed| Update::Permission {
+            what: what.into(),
+            allowed,
+        };
+        apply(&mut m, perm("read src/a.rs", true));
+        apply(
+            &mut m,
+            perm("read outside the review's folder: /etc/passwd", false),
+        );
+        apply(&mut m, perm("open https://docs.rs/x (allowed site)", true));
+        let Msg::Agent { parts, .. } = &m else {
+            unreachable!()
+        };
+        let titles: Vec<_> = parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Tool(t) => Some((t.title.as_str(), t.done)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                (
+                    "Refused: read outside the review's folder: /etc/passwd",
+                    Some(false)
+                ),
+                ("Allowed: open https://docs.rs/x (allowed site)", Some(true)),
+            ]
+        );
+    }
 
     #[test]
     fn updates_build_the_answer_and_its_tool_log() {

@@ -11,43 +11,43 @@ use std::ops::Range;
 pub const HEADER_H: f32 = 40.;
 pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
-/// The inline comment composer under a line (C.5, v1-05), with three rows
-/// of text.
-pub const COMPOSER_H: f32 = 150.;
+/// One visible input row, padding and a single action row.
+pub const COMPOSER_H: f32 = 106.;
 
 /// A suggested change in a comment: its label row and each code line.
 pub const SUGGESTION_HEAD_H: f32 = 28.;
 pub const SUGGESTION_LINE_H: f32 = 20.;
 
-/// The composer with `rows` rows of comment text (fewer than three count
-/// as three).
+/// Grow from the single input row reserved by the compact editor.
 pub fn composer_h(rows: u8) -> f32 {
-    COMPOSER_H + f32::from(rows.max(3) - 3) * LINE_H
+    COMPOSER_H + f32::from(rows.saturating_sub(1)) * LINE_H
 }
 
-/// The composer's suggested-change box with `code` rows of code: its label
-/// row, the field (padding 16) and the hint under it, with their gaps and
-/// the gap above; less the comment row it saves (the comment, only a reason
-/// then, gets two rows instead of three).
-pub fn suggest_box_h(code: u8) -> f32 {
-    SUGGEST_LABEL_H + 6. + suggest_code_h(code) + 6. + SUGGEST_HINT_H + 8. - LINE_H
+/// Keep long proposals scrollable without reserving blank lines for short ones.
+pub fn proposal_h(code: &str) -> f32 {
+    74. + LINE_H * code.lines().count().clamp(1, 4) as f32
 }
-pub const SUGGEST_HINT_H: f32 = 18.;
-pub const SUGGEST_LABEL_H: f32 = 24.;
+/// Reserve room for the original, the replacement and the two action rows.
+pub fn suggest_box_h(code: u8, original: usize) -> f32 {
+    12. + suggest_code_h(code) + original_h(original)
+}
+pub fn original_h(lines: usize) -> f32 {
+    12. + lines.clamp(1, 3) as f32 * LINE_H
+}
 pub fn suggest_code_h(code: u8) -> f32 {
     f32::from(code.max(1)) * LINE_H + 16.
 }
-/// A second row for the composer's buttons when one row is too narrow.
-pub const COMPOSER_BUTTONS_H: f32 = 28. + 8.;
-/// A note or comment card without its text: the space around it (10 px a
-/// side), its padding (11 above, 14 below), header and button rows (24 px
-/// each), the gaps between the rows (6 px each) and the border.
-const CARD_CHROME: f32 = 20. + 11. + 14. + 24. + 24. + 6. + 6. + 2.;
-/// An agent note card under its line (C.4, v1-06), two lines of text.
-pub const NOTE_H: f32 = CARD_CHROME + 2. * NOTE_LINE_H;
-/// Width of a character of a note's 15 px text, px, ×100. Measured from the
+/// A divider, top padding, header, gap and bottom padding.
+const CARD_CHROME: f32 = 1. + 6. + 20. + 3. + 7.;
+/// An agent note card under its line (C.4, v1-06), one line of text.
+pub const NOTE_H: f32 = CARD_CHROME + NOTE_LINE_H;
+/// A note or comment shows its whole text up to this many lines; a longer
+/// one folds to `NOTE_FOLDED` lines and offers "Show more".
+pub const NOTE_FOLD: usize = 6;
+pub const NOTE_FOLDED: u8 = 4;
+/// Width of a character of a note's 13 px text, px, ×100. Measured from the
 /// real font by the view (`set_body_em`); until then the monospace guess.
-static BODY_EM_X100: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(850);
+static BODY_EM_X100: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(740);
 
 /// Tell the note layout how wide the average character of the body text is.
 pub fn set_body_em(px: f32) {
@@ -67,13 +67,33 @@ fn body_em() -> f32 {
 /// the last column, and bold and code runs are wider.
 const BODY_SLACK: f32 = 1.04;
 
-/// One text line of a note card.
-pub const NOTE_LINE_H: f32 = 21.;
+/// One text line of a note card (13 px text).
+pub const NOTE_LINE_H: f32 = 18.;
 
-/// A comment card: drawn like a note, but a one-line comment keeps one
-/// line (user, 2026-12-07: no empty line between the text and its buttons).
+/// The row above the latest of several comments on one line that shows or
+/// folds the earlier ones (UI review 2026-12-16, option A).
+pub const EARLIER_H: f32 = 30.;
+
+/// The key of the "earlier comments" row of line `line` of
+/// `Session::hunks[k]`: its focus and whether it is open.
+pub fn earlier_key(k: usize, line: usize) -> String {
+    format!("earlier{k}:{line}")
+}
+
+/// The (`Session::hunks` index, line) an [`earlier_key`] names.
+pub fn parse_earlier_key(key: &str) -> Option<(usize, usize)> {
+    let (k, line) = key.strip_prefix("earlier")?.split_once(':')?;
+    Some((k.parse().ok()?, line.parse().ok()?))
+}
+
+/// A comment card: drawn like a note; a resolved thread shows its header
+/// only (`lines` 0).
 pub fn comment_height(lines: u8) -> f32 {
-    card_height(lines.max(1))
+    if lines == 0 {
+        CARD_CHROME - 3.
+    } else {
+        card_height(lines)
+    }
 }
 
 /// A note or comment card showing exactly `lines` lines of text.
@@ -81,34 +101,49 @@ pub fn card_height(lines: u8) -> f32 {
     CARD_CHROME + NOTE_LINE_H * f32::from(lines)
 }
 
-/// A note card showing `lines` lines of its text (`NOTE_H` holds two).
+/// A note card showing `lines` lines of its text (at least one).
 pub fn note_height(lines: u8) -> f32 {
-    NOTE_H + NOTE_LINE_H * (f32::from(lines.max(2)) - 2.)
+    NOTE_H + NOTE_LINE_H * f32::from(lines.max(1) - 1)
+}
+
+/// The lines a note or comment of `needed` lines shows: all of them up to
+/// `NOTE_FOLD`, else `NOTE_FOLDED` until it is expanded.
+pub fn shown_lines(needed: usize, expanded: bool) -> u8 {
+    if expanded || needed <= NOTE_FOLD {
+        needed.clamp(1, 40) as u8
+    } else {
+        NOTE_FOLDED
+    }
 }
 
 /// About how many `NOTE_LINE_H` lines the markdown `text` fills in a note
-/// card of a diff column `width` px wide, drawn in full (proportional 15 px
+/// card of a diff column `width` px wide, drawn in full (proportional 13 px
 /// text, ~0.5 em a character; rounded up so the card is never short). The
 /// block heights follow `AppView::render_markdown_with`.
 pub fn note_md_lines(text: &str, width: f32) -> usize {
     md_lines(text, width, body_em() * BODY_SLACK)
 }
 
-/// Whether `text` fills more than the two lines a folded note shows. Judged
-/// on the measured width without slack, so "Show more" is not offered for a
-/// note that already fits.
+/// Whether `text` is long enough to fold (more than `NOTE_FOLD` lines).
+/// Judged on the measured width without slack, so "Show more" is not
+/// offered for a note that already fits.
 pub fn note_overflows(text: &str, width: f32) -> bool {
-    md_lines(text, width, body_em()) > 2
+    md_lines(text, width, body_em()) > NOTE_FOLD
 }
 
 fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
     use crate::markdown::{Block, parse, plain};
-    // The renderer's measure is at most 720 px.
-    let room = (width - 70.).clamp(100., 720.);
+    // The renderer's measure is at most 720 px. Around the text: the card's
+    // 16 px padding either side, the diff frame's own 20, and a few px
+    // spare.
+    let room = (width - 56.).clamp(100., 720.);
+    // Greedy word wrap, as the text is drawn: a word that does not fit
+    // starts a new line, and the end of the line before stays empty (a
+    // long identifier left whole lines short, so a note was cut off).
     let wrap = |s: &str, room: f32, em: f32| -> f32 {
         let cols = (room / em).floor().max(10.) as usize;
         s.lines()
-            .map(|l| l.chars().count().div_ceil(cols).max(1))
+            .map(|l| word_wrap_rows(l, cols))
             .sum::<usize>()
             .max(1) as f32
     };
@@ -147,6 +182,29 @@ fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
         };
     }
     ((height / NOTE_LINE_H).ceil() as usize).max(1)
+}
+
+/// Rows `line` takes when wrapped at word boundaries in `cols` columns; a
+/// word longer than a row breaks across rows.
+fn word_wrap_rows(line: &str, cols: usize) -> usize {
+    let cols = cols.max(1);
+    let mut rows = 1;
+    let mut used = 0;
+    for word in line.split(' ') {
+        let n = word.chars().count();
+        let need = if used == 0 { n } else { used + 1 + n };
+        if need <= cols {
+            used = need;
+            continue;
+        }
+        if used > 0 {
+            rows += 1;
+        }
+        // The word on fresh rows: whole ones while it is longer than a row.
+        rows += n.saturating_sub(1) / cols;
+        used = n - (n.saturating_sub(1) / cols) * cols;
+    }
+    rows
 }
 
 /// One hunk of the step with everything the layout needs.
@@ -228,9 +286,10 @@ pub enum Row {
         idx: usize,
         tag: String,
         text: String,
-        /// Text lines shown: 2 folded, more when expanded.
+        /// Text lines shown: all up to `NOTE_FOLD`, else `NOTE_FOLDED`
+        /// until expanded; 0 for a resolved thread's header only.
         lines: u8,
-        /// The text needs more than two lines, so it can be expanded.
+        /// The text needs more than `NOTE_FOLD` lines, so it can fold.
         long: bool,
         /// Too narrow for the buttons' key hints.
         narrow: bool,
@@ -241,15 +300,43 @@ pub enum Row {
         hunk: usize,
         body: usize,
         card: CommentCard,
-        /// Text lines shown: 2 folded, more when expanded.
+        /// Text lines shown: all up to `NOTE_FOLD`, else `NOTE_FOLDED`
+        /// until expanded; 0 for a resolved thread's header only.
         lines: u8,
-        /// The text needs more than two lines, so it can be expanded.
+        /// The text needs more than `NOTE_FOLD` lines, so it can fold.
         long: bool,
         /// Too narrow for the buttons' key hints.
         narrow: bool,
         /// Shown whole ("Show more" pressed).
         expanded: bool,
     },
+    /// Above the latest of several comments on one line: "3 earlier
+    /// comments", or "Show only the latest" once they are shown.
+    Earlier {
+        hunk: usize,
+        body: usize,
+        /// [`earlier_key`] of the line.
+        key: String,
+        /// Comments before the latest one.
+        count: usize,
+        open: bool,
+        /// Too narrow for the key hint.
+        narrow: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub author: String,
+    pub when: String,
+    pub text: String,
+    pub lines: u8,
+}
+
+impl Reply {
+    pub fn height(&self) -> f32 {
+        26. + NOTE_LINE_H * f32::from(self.lines)
+    }
 }
 
 /// What a comment card shows.
@@ -266,9 +353,9 @@ pub struct CommentCard {
     pub pending: bool,
     /// "3h ago", or empty.
     pub when: String,
-    /// The comment, then its replies, as markdown.
+    /// The root comment as markdown.
     pub text: String,
-    pub replies: usize,
+    pub replies: Vec<Reply>,
     /// The review thread's state on GitHub, when known (T-225).
     pub thread: Option<ThreadMark>,
 }
@@ -321,7 +408,10 @@ impl Row {
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { h, .. } => *h,
             Row::Note { lines, .. } => note_height(*lines),
-            Row::Comment { lines, .. } => comment_height(*lines),
+            Row::Comment { lines, card, .. } => {
+                comment_height(*lines) + card.replies.iter().map(Reply::height).sum::<f32>()
+            }
+            Row::Earlier { .. } => EARLIER_H,
         }
     }
 }
@@ -460,8 +550,7 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
     cards
 }
 
-/// Put `row` right under the line `body` of the step's hunk `hunk` (after
-/// any rows already hanging there). No-op when that line is not drawn.
+/// Keep the editor next to its target. Append annotations in display order.
 pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row) {
     for card in cards.iter_mut().filter(|c| c.hunks.contains(&hunk)) {
         let Some(mut at) = card.rows.iter().position(
@@ -470,10 +559,17 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
             continue;
         };
         at += 1;
-        while matches!(
-            card.rows.get(at),
-            Some(Row::Comment { .. } | Row::Composer { .. } | Row::Note { .. })
-        ) {
+        while !matches!(row, Row::Composer { .. })
+            && matches!(
+                card.rows.get(at),
+                Some(
+                    Row::Comment { .. }
+                        | Row::Composer { .. }
+                        | Row::Note { .. }
+                        | Row::Earlier { .. }
+                )
+            )
+        {
             at += 1;
         }
         card.rows.insert(at, row);
@@ -937,6 +1033,7 @@ mod tests {
                 Row::Composer { .. } => "composer".into(),
                 Row::Comment { card, .. } => card.key.clone(),
                 Row::Note { idx, .. } => format!("note{idx}"),
+                Row::Earlier { key, .. } => key.clone(),
             })
             .collect()
     }
@@ -1141,29 +1238,40 @@ mod tests {
 
     #[test]
     fn show_more_only_for_notes_that_do_not_fit() {
+        // Up to six lines show whole; 97 characters a line at 7.4 px.
         assert!(!note_overflows("short", 800.));
-        // Two lines of text at 8.5 px a character in a 730 px measure.
-        assert!(!note_overflows(&"x".repeat(150), 800.));
-        assert!(note_overflows(&"x".repeat(200), 800.));
-        // A bullet list of three is four lines.
-        assert!(note_overflows("- a\n- b\n- c", 800.));
+        assert!(!note_overflows(&"x".repeat(500), 800.));
+        assert!(note_overflows(&"x".repeat(700), 800.));
+        // A list of three fits, a list of eight does not.
+        assert!(!note_overflows("- a\n- b\n- c", 800.));
+        assert!(note_overflows(&"- a\n".repeat(8), 800.));
+    }
+
+    #[test]
+    fn words_wrap_whole_and_long_ones_break() {
+        assert_eq!(word_wrap_rows("aaaa bbbb", 6), 2);
+        assert_eq!(word_wrap_rows(&"a".repeat(13), 5), 3);
+        assert_eq!(word_wrap_rows("aa bbbbbbbbbbbb", 5), 4);
+        assert_eq!(word_wrap_rows("", 5), 1);
     }
 
     #[test]
     fn a_note_grows_by_its_wrapped_lines() {
-        assert_eq!(note_height(2), NOTE_H);
+        assert_eq!(note_height(1), NOTE_H);
         assert_eq!(note_height(0), NOTE_H);
-        assert_eq!(note_height(5), NOTE_H + 3. * NOTE_LINE_H);
-        // 800 px wide: the measure caps at 720 px, 84 characters a line.
+        assert_eq!(note_height(5), NOTE_H + 4. * NOTE_LINE_H);
+        // A one-line note is about three code lines (it was 149 px).
+        const { assert!(NOTE_H < 3.2 * LINE_H) };
+        // 800 px wide: the measure caps at 720 px, 93 characters a line.
         assert_eq!(note_md_lines("short", 800.), 1);
         assert_eq!(note_md_lines(&"x".repeat(200), 800.), 3);
-        // 600 px wide: 62 characters a line, so 66 wrap to two.
-        assert_eq!(note_md_lines(&"x".repeat(66), 600.), 2);
+        // 600 px wide: 69 characters a line, so 75 wrap to two.
+        assert_eq!(note_md_lines(&"x".repeat(75), 600.), 2);
         // Two paragraphs: two lines and the 12 px between them.
         assert_eq!(note_md_lines("one\n\ntwo", 800.), 3);
         // A list is tight, a code block adds its lines and padding.
         assert_eq!(note_md_lines("- a\n- b\n- c", 800.), 4);
-        assert_eq!(note_md_lines("```\nlet a = 1;\nlet b = 2;\n```", 800.), 3);
+        assert_eq!(note_md_lines("```\nlet a = 1;\nlet b = 2;\n```", 800.), 4);
         assert!(note_md_lines("# Title\n\ntext", 800.) >= 4);
     }
 
@@ -1183,7 +1291,7 @@ mod tests {
                 pending: true,
                 when: String::new(),
                 text: "nit".into(),
-                replies: 0,
+                replies: Vec::new(),
                 thread: None,
             },
             lines: 2,
@@ -1203,11 +1311,31 @@ mod tests {
             },
         );
         insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
-        assert_eq!(kinds(&cards[0]), ["10", "11", "draft1", "composer", "12"]);
+        assert_eq!(kinds(&cards[0]), ["10", "11", "composer", "draft1", "12"]);
+        // The editor stays next to its target, ahead of the thread.
+        let mut thread = draft(3);
+        if let Row::Comment { card, .. } = &mut thread {
+            card.replies.push(Reply {
+                author: "bot".into(),
+                when: "now".into(),
+                text: "ok".into(),
+                lines: 1,
+            });
+        }
+        let thread_height = thread.height();
+        assert_eq!(thread_height, comment_height(2) + 26. + NOTE_LINE_H);
+        insert_under(&mut cards, 0, 1, thread);
+        assert_eq!(
+            kinds(&cards[0]),
+            ["10", "11", "composer", "draft1", "draft3", "12"]
+        );
         // The cursor below them moves down by their heights.
         assert_eq!(
             cursor_offset(&cards, 0, 2),
-            Some((0, HEADER_H + 2. * LINE_H + comment_height(2) + COMPOSER_H))
+            Some((
+                0,
+                HEADER_H + 2. * LINE_H + comment_height(2) + COMPOSER_H + thread_height
+            ))
         );
     }
 
@@ -1262,8 +1390,7 @@ mod tests {
                 h: COMPOSER_H,
             },
         );
-        // 0..20 line, 20..170 composer, 170..190, 190..210.
-        assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
+        assert_eq!(window(&rows, 100., 25. + COMPOSER_H), (1..3, 20., 20.));
     }
 
     #[test]
@@ -1303,7 +1430,7 @@ mod tests {
                 pending: true,
                 when: String::new(),
                 text: String::new(),
-                replies: 0,
+                replies: Vec::new(),
                 thread: None,
             },
             lines: 2,
