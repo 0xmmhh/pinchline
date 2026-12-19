@@ -4,6 +4,32 @@ use super::*;
 /// unfold the cards are laid out a frame or two later.
 const CENTER_FRAMES: u8 = 8;
 
+/// GPUI clips a scroll viewport to a rectangle. Paint the outside of the
+/// curve over the rows, then the outline, without intercepting scrolling.
+fn diff_frame_edges(radius: f32, surface: u32, border: u32) -> gpui::Div {
+    // Cover the full corner outside a 14 px radius, including the gutter stripe.
+    let edge = || div().absolute().top_0().left_0().size_full();
+    edge()
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top(px(-8.))
+                .bottom(px(-8.))
+                .left(px(-8.))
+                .right(px(-8.))
+                .rounded(px(radius + 8.))
+                .border_8()
+                .border_color(rgb(surface)),
+        )
+        .child(
+            edge()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(rgba(border)),
+        )
+}
+
 /// A diff narrower than this (px) has no room for the key hints on a note's
 /// buttons: Hide, Show more and Hide notes with their keys need ~360 px.
 const NOTE_NARROW: f32 = 400.;
@@ -1791,15 +1817,9 @@ impl AppView {
             focus,
             height: content_h,
         } = cards;
-        // T-128: the frame is as tall as its code, up to the window (flex
-        // basis auto, may shrink): the layout alone decides, nothing is
-        // measured. T-124 measured last frame's viewport to decide, and that
-        // feedback loop flickered. Only the bottom edge's *style* depends on
-        // the size, and only roughly: short code gets a closed, rounded frame.
+        // Let flex size the frame to its content, up to the viewport.
+        let radius = crate::settings::rr(scale::RADIUS_2XL);
         let fit = content_h < 520.;
-        // T-120: one fixed frame under the step header. Its top row names
-        // the file at the top of the view; only the code below it scrolls,
-        // so nothing shows through the frame's rounded corners.
         let frame_border = diffview::mix_rgba(
             t.colors.hairline_strong,
             components::with_alpha(t.colors.accent_border, 0xff),
@@ -1947,20 +1967,13 @@ impl AppView {
                     .child(
                         div()
                             .flex_initial()
-                            .when(fit, |d| {
-                                d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
-                            })
+                            .relative()
                             .min_h_0()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .rounded_t(px(crate::settings::rr(scale::RADIUS_2XL)))
-                            .border_1()
-                            .when(!fit && !has_footer, |d| d.border_b_0())
-                            .when(has_footer, |d| {
-                                d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
-                            })
-                            .border_color(rgba(frame_border))
+                            .rounded(px(radius))
+                            .p(px(1.))
                             .bg(rgba(t.colors.card))
                             .children(head)
                             .child(
@@ -1997,18 +2010,8 @@ impl AppView {
                                             .when_some(self.render_step_done(step, cx), |d, s| {
                                                 d.child(s)
                                             })
-                                            // Room under the last card for the floating bars
-                                            // (T-167); a frame that fits its content is
-                                            // short and clear of them.
-                                            .when(fit || has_footer, |d| {
-                                                d.child(div().h(px(6.)).flex_none())
-                                            })
-                                            .when(!fit, |d| {
-                                                d.child(
-                                                    div()
-                                                        .h(px(if has_footer { 24. } else { 64. }))
-                                                        .flex_none(),
-                                                )
+                                            .when(!fit && !has_footer, |d| {
+                                                d.child(div().h(px(64.)).flex_none())
                                             }),
                                     )
                                     // With the key bar docked, toasts float just
@@ -2017,7 +2020,8 @@ impl AppView {
                                     .when_some(inner_pill, |d, (pill, left)| {
                                         d.child(place_pill(pill, left, 10.))
                                     }),
-                            ),
+                            )
+                            .child(diff_frame_edges(radius, t.colors.surface, frame_border)),
                     )
                     .when_some(outer_pill, |d, (pill, left)| {
                         d.child(place_pill(pill, left, 16.))
@@ -2063,7 +2067,7 @@ impl AppView {
         let k = |a: KeyAction| self.keymap.label(a);
         // About 7.5 px a character at 13 px, the keycap's padding and the gap.
         let cost = |cap: &str, label: &str| {
-            (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 34.
+            (cap.chars().count() + label.chars().count()) as f32 * 7.5 + 43.
         };
         let width = f32::from(self.scroll.bounds().size.width).min(self.win_w - 90.);
         let ask_label = format!("Ask {}", agent_name());
@@ -2077,7 +2081,7 @@ impl AppView {
         let mut row = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(3.))
             .min_w_0()
             .overflow_hidden();
         if self.visual.is_some() {
@@ -2233,7 +2237,7 @@ impl AppView {
                 room -= cost(&cap, label);
                 row = match action {
                     Some(a) => row.child(self.key_btn(id, &cap, label, a, cx)),
-                    None => row.child(self.hint(&cap, label)),
+                    None => row.child(div().px(px(9.)).child(self.hint(&cap, label))),
                 };
             }
             if room >= cost(&help.0, help.1) {

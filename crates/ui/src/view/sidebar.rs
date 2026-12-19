@@ -302,10 +302,19 @@ impl AppView {
             .h_full()
             .flex()
             .flex_col()
-            .pt(px(self.workspace_top_inset()))
+            .pt(px(if self.compact_review() {
+                self.workspace_top_inset()
+            } else {
+                let top = if split && self.sidebar_shown() {
+                    -1.
+                } else {
+                    chrome::TITLEBAR_HEIGHT
+                };
+                top + (workspace::REVIEW_HEADER_H - scale::CONTROL_MD) / 2.
+            }))
             .px(px(12.))
             .pb(px(10.))
-            .gap(px(if short { 6. } else { 12. }))
+            .gap(px(if short { 6. } else { 8. }))
             .when(!split, |d| d.bg(rgba(t.colors.panel)))
             .when(split, |d| {
                 d.rounded(px(card_radius()))
@@ -588,7 +597,9 @@ impl AppView {
             .flex_col()
             .items_center()
             .gap(px(10.))
-            .pt(px(self.workspace_top_inset()))
+            .pt(px(
+                chrome::TITLEBAR_HEIGHT + (workspace::REVIEW_HEADER_H - 26.) / 2.
+            ))
             .pb(px(12.))
             .bg(rgba(t.colors.panel))
             .child(gpui::img("AppIcon.svg").size(px(26.)))

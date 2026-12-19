@@ -128,7 +128,10 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .gap(px(scale::spacing(1.5)))
         .text_size(fs(scale::text("md").0))
         .text_color(rgb(t.colors.muted))
-        .child(keycap(t, key.to_string()))
+        .child(keycap(t, key.to_string()).group_hover("shortcut", |s| {
+            s.bg(rgba(t.colors.glass_hover))
+                .text_color(rgb(t.colors.ink))
+        }))
         .child(label.to_string())
 }
 

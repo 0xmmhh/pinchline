@@ -11,18 +11,56 @@ impl Render for AppView {
 }
 
 impl AppView {
+    fn toolbar_action(
+        &self,
+        id: &'static str,
+        icon: Icon,
+        label: &'static str,
+        key: KeyAction,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = &self.theme;
+        chrome::no_drag(
+            components::icon_button(t, id, icon, false)
+                .tooltip(components::tooltip(t, label, Some(&self.kl(key))))
+                .on_click(cx.listener(move |this, _, _, cx| this.dispatch(key, cx))),
+        )
+    }
+
+    pub(super) fn review_tools(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .child(self.history_button(
+                "title-back",
+                Icon::ArrowLeft,
+                self.history.target(-1, &self.open).is_some(),
+                -1,
+                cx,
+            ))
+            .child(self.history_button(
+                "title-forward",
+                Icon::ArrowRight,
+                self.history.target(1, &self.open).is_some(),
+                1,
+                cx,
+            ))
+            .child(self.toolbar_action(
+                "title-commands",
+                Icon::Command,
+                "Command palette",
+                KeyAction::CommandPalette,
+                cx,
+            ))
+            .child(self.toolbar_action("title-help", Icon::Help, "All keys", KeyAction::Help, cx))
+    }
+
     /// The empty space between the app mark and the actions remains draggable.
     fn toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let workspace = matches!(self.nav.screen, Screen::Workspace { .. });
         let wide = self.win_w >= 820.;
-        let action = |id: &'static str, icon, label: &'static str, key| {
-            chrome::no_drag(
-                components::icon_button(t, id, icon, false)
-                    .tooltip(components::tooltip(t, label, Some(&self.kl(key))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.dispatch(key, cx))),
-            )
-        };
         let left = if cfg!(target_os = "macos") && !chrome::pc_chrome() {
             82.
         } else {
@@ -66,11 +104,12 @@ impl AppView {
                 .items_center()
                 .gap(px(4.))
                 .child(gpui::img("AppIcon.svg").size(px(24.)))
-                .child(action(
+                .child(self.toolbar_action(
                     "compact-queue",
                     Icon::Inbox,
                     "Review queue",
                     KeyAction::BackToQueue,
+                    cx,
                 ))
                 .child(
                     div()
@@ -91,11 +130,12 @@ impl AppView {
                         }
                     ),
                     |d| {
-                        d.child(action(
+                        d.child(self.toolbar_action(
                             "compact-code",
                             Icon::ArrowLeft,
                             "Back to code",
                             KeyAction::Cancel,
+                            cx,
                         ))
                     },
                 )
@@ -161,48 +201,23 @@ impl AppView {
                 .top_0()
                 .left(px(left))
                 .right(px(right))
-                .h(px(self.workspace_top_inset() - 4.))
+                .h(px(chrome::TITLEBAR_HEIGHT))
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(action(
+                .child(self.toolbar_action(
                     "title-sidebar",
                     Icon::PanelLeft,
                     "Toggle sidebar",
                     KeyAction::ToggleSidebar,
+                    cx,
                 ))
-                .child(action(
+                .child(self.toolbar_action(
                     "title-queue",
                     Icon::Inbox,
                     "Review queue",
                     KeyAction::BackToQueue,
-                ))
-                .child(div().flex_1())
-                .child(self.history_button(
-                    "title-back",
-                    Icon::ArrowLeft,
-                    self.history.target(-1, &self.open).is_some(),
-                    -1,
                     cx,
-                ))
-                .child(self.history_button(
-                    "title-forward",
-                    Icon::ArrowRight,
-                    self.history.target(1, &self.open).is_some(),
-                    1,
-                    cx,
-                ))
-                .child(action(
-                    "title-commands",
-                    Icon::Command,
-                    "Command palette",
-                    KeyAction::CommandPalette,
-                ))
-                .child(action(
-                    "title-help",
-                    Icon::Help,
-                    "All keys",
-                    KeyAction::Help,
                 ));
         }
         div()
@@ -230,23 +245,20 @@ impl AppView {
                     ),
             ))
             .child(div().flex_1())
-            .child(action(
+            .child(self.toolbar_action(
                 "title-commands",
                 Icon::Command,
                 "Command palette",
                 KeyAction::CommandPalette,
+                cx,
             ))
-            .child(action(
-                "title-help",
-                Icon::Help,
-                "All keys",
-                KeyAction::Help,
-            ))
-            .child(action(
+            .child(self.toolbar_action("title-help", Icon::Help, "All keys", KeyAction::Help, cx))
+            .child(self.toolbar_action(
                 "title-settings",
                 Icon::Settings,
                 "Settings",
                 KeyAction::Settings,
+                cx,
             ))
             .when_some(self.viewer.as_ref().filter(|_| wide), |d, login| {
                 d.child(
