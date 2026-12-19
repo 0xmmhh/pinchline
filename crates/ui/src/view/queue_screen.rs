@@ -894,16 +894,7 @@ impl AppView {
                         "all keys",
                         KeyAction::Help,
                         cx,
-                    ))
-                    .when(self.win_w >= 800. && !split, |d| {
-                        d.child(self.key_btn(
-                            "queue-quit",
-                            &self.kl(KeyAction::BackToQueue),
-                            "quit",
-                            KeyAction::BackToQueue,
-                            cx,
-                        ))
-                    }),
+                    )),
             )
     }
 

@@ -349,5 +349,7 @@ mod tests {
         n.back();
         n.back();
         assert_eq!(n.screen, Screen::Queue);
+        n.back();
+        assert_eq!(n.screen, Screen::Queue);
     }
 }

@@ -199,8 +199,7 @@ pub fn outcome(params: &Value, allow: bool) -> Value {
     }
 }
 
-/// Keys under which agents put a path in a tool's input (Claude Code
-/// `file_path`, Gemini `absolute_path`, others `path`, `paths`, …).
+/// Common path fields in agent tool inputs.
 const PATH_KEYS: &[&str] = &[
     "file_path",
     "filePath",

@@ -65,7 +65,7 @@ pub enum KeyAction {
     /// `?` cheat sheet.
     Help,
     /// `q` one level back: a tab → the code, the code → the description,
-    /// the description → the queue; on the queue, quit.
+    /// the description → the queue. At the queue, stay there.
     BackToQueue,
     /// `p` review first (top of WAITING FOR YOU).
     ReviewFirst,
