@@ -368,7 +368,7 @@ impl AppView {
                                 .py(px(5.))
                                 .rounded(px(crate::settings::pill()))
                                 .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
-                                .text_color(rgb(t.colors.brand))
+                                .text_color(rgb(t.colors.ink))
                                 .text_size(crate::components::fs(14.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(format!("{waiting} waiting for you")),
@@ -416,7 +416,7 @@ impl AppView {
                             // count carries the accent (T-135).
                             .when(*section == Some(QueueSection::WaitingForYou), |d| {
                                 d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
-                                    .text_color(rgb(t.colors.brand))
+                                    .text_color(rgb(t.colors.ink))
                             })
                             .when(*section != Some(QueueSection::WaitingForYou), |d| {
                                 d.bg(rgba(t.colors.glass_hover))

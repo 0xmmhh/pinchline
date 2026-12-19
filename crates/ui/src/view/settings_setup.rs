@@ -38,7 +38,9 @@ impl AppView {
             message: message.into(),
             request: request.clone(),
         });
-        self.settings_scroll.scroll_to_item(selected);
+        panel.choice_scroll = gpui::ScrollHandle::new();
+        panel.choice_scroll.scroll_to_item(selected);
+        self.settings_scroll.set_offset(gpui::Point::default());
         if !models {
             return;
         }
@@ -49,7 +51,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |v, cx| {
-                let Some(c) = v.settings.as_mut().and_then(|p| p.choices.as_mut()) else {
+                let Some(panel)=v.settings.as_mut() else {return;}; let Some(c) = panel.choices.as_mut() else {
                     return;
                 };
                 if !std::sync::Arc::ptr_eq(&request, &c.request) {
@@ -63,7 +65,7 @@ impl AppView {
                             .map_or(0, |i| i + 1);
                         c.models = list;
                         c.message.clear();
-                        v.settings_scroll.scroll_to_item(c.selected);
+                        panel.choice_scroll.scroll_to_item(c.selected);
                     }
                     Ok(_) => c.message = "This agent did not provide a model list.".into(),
                     Err(()) => {
@@ -101,6 +103,9 @@ impl AppView {
         let Some(panel) = self.settings.as_mut() else {
             return;
         };
+        if !matches!(ev, Event::Pick(_)) {
+            panel.choices = None;
+        }
         match ev {
             Event::Choose(item) => self.choose_agent_setting(item, cx),
             Event::Back => {
@@ -589,7 +594,7 @@ impl AppView {
                                 .border_1()
                                 .border_color(rgb(t.colors.brand))
                                 .text_size(crate::components::fs(13.))
-                                .text_color(rgb(t.colors.brand))
+                                .text_color(rgb(t.colors.ink))
                                 .child("press a key…")
                         } else {
                             div()

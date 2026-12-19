@@ -28,7 +28,7 @@ impl AppView {
                 .into_any_element();
         }
         let link_style = gpui::HighlightStyle {
-            color: Some(rgb(t.colors.brand).into()),
+            color: Some(rgb(t.colors.ink).into()),
             underline: Some(gpui::UnderlineStyle {
                 thickness: px(1.),
                 color: Some(rgba(components::with_alpha(t.colors.brand, 0x80)).into()),
@@ -336,9 +336,7 @@ impl AppView {
                         gpui::HighlightStyle {
                             font_weight: st.bold.then_some(gpui::FontWeight::BOLD),
                             font_style: st.italic.then_some(gpui::FontStyle::Italic),
-                            color: if st.link {
-                                Some(rgb(t.colors.brand).into())
-                            } else if st.code {
+                            color: if st.link || st.code {
                                 Some(rgb(t.colors.ink).into())
                             } else {
                                 None

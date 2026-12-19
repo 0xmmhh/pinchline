@@ -265,7 +265,7 @@ impl AppView {
             .max_w(px(320.))
             .overflow_hidden()
             .font_family(crate::diffview::mono())
-            .child(div().text_color(rgb(t.colors.brand)).child("/"))
+            .child(div().text_color(rgb(t.colors.ink)).child("/"))
             .child(
                 div()
                     .text_color(rgb(t.colors.ink))

@@ -257,7 +257,7 @@ impl AppView {
         let (icon, color, title) = match x.event.as_str() {
             "APPROVE" => (Icon::Check, t.colors.success, "Review approved"),
             "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "Changes requested"),
-            _ => (Icon::MessageSquare, t.colors.brand, "Comment posted"),
+            _ => (Icon::MessageSquare, t.colors.ink, "Comment posted"),
         };
         let with = match x.comments {
             None | Some(0) => String::new(),
@@ -478,7 +478,7 @@ impl AppView {
                                 .truncate()
                                 .when_some(target, |d, (step, pos)| {
                                     d.cursor_pointer()
-                                        .text_color(rgb(t.colors.brand))
+                                        .text_color(rgb(t.colors.ink))
                                         .tooltip(components::tooltip(
                                             t,
                                             &format!("Open {}", h.path),
@@ -655,7 +655,7 @@ impl AppView {
                         .child(div().size(px(7.)).rounded_full().bg(rgb(t.colors.note_fg)))
                         .flex_wrap()
                         .child(match p.total.saturating_sub(p.approved){1=>"1 change left".into(),n=>format!("{n} changes left")})
-                        .child(div().id("remaining").cursor_pointer().text_color(rgb(t.colors.brand)).child("Review first →").on_click(|_,w,cx|crate::chrome::send(w,Box::new(FirstUnreviewed),cx))),
+                        .child(div().id("remaining").cursor_pointer().text_color(rgb(t.colors.ink)).child("Review first →").on_click(|_,w,cx|crate::chrome::send(w,Box::new(FirstUnreviewed),cx))),
                 )
             })
             .when(included > 0, |d| {

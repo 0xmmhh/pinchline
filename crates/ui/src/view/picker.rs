@@ -560,7 +560,7 @@ impl AppView {
                     (
                         r,
                         gpui::HighlightStyle {
-                            color: Some(rgb(t.colors.brand).into()),
+                            color: Some(rgb(t.colors.ink).into()),
                             font_weight: Some(gpui::FontWeight::BOLD),
                             ..Default::default()
                         },

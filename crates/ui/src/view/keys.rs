@@ -939,10 +939,10 @@ impl AppView {
                             1
                         })
                         % n;
+                    panel.choice_scroll.scroll_to_item(index);
                     if let Some(c) = self.settings.as_mut().and_then(|p| p.choices.as_mut()) {
-                        c.selected = index
+                        c.selected = index;
                     }
-                    self.settings_scroll.scroll_to_item(index);
                     cx.notify()
                 }
                 _ => {}

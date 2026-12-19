@@ -401,7 +401,7 @@ impl AppView {
             chips = chips.child(match it.section {
                 QueueSection::WaitingForYou => chip(
                     "Waiting for you".into(),
-                    t.colors.brand,
+                    t.colors.ink,
                     components::with_alpha(t.colors.brand, 0x2e),
                 ),
                 s => chip(

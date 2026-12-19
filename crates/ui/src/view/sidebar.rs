@@ -56,38 +56,23 @@ impl AppView {
 
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     pub(super) fn sidebar_shown(&self) -> bool {
-        !self.sidebar_hidden && self.sidebar && self.sidebar_room()
+        self.sidebar && self.sidebar_room()
     }
 
-    /// ⌘B and the rail's button: show or hide the sidebar beside the diff, or,
-    /// with no room for that, open it over the diff and close it again
-    /// (T-134: the button used to do nothing in a narrow window).
+    /// Toggle between the sidebar and the step rail. Narrow windows use an overlay.
     pub(super) fn toggle_sidebar(&mut self) {
-        if std::mem::take(&mut self.sidebar_hidden) {
-            self.sidebar = true;
-            self.side_overlay = !self.sidebar_room();
-        } else if self.sidebar_room() {
+        if self.summary_open {
+            let overlay = !self.sidebar_shown();
+            self.close_summary();
+            if overlay {
+                return;
+            }
+        }
+        if self.sidebar_room() {
             self.sidebar = !self.sidebar;
         } else {
             self.side_overlay = !self.side_overlay;
         }
-    }
-
-    fn hide_sidebar_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = &self.theme;
-        chrome::no_drag(
-            components::icon_button(t, id, Icon::X, false)
-                .tooltip(components::tooltip(
-                    t,
-                    "Hide sidebar and step numbers",
-                    None,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.side_overlay = false;
-                    this.sidebar_hidden = true;
-                    cx.notify();
-                })),
-        )
     }
 
     /// The sidebar's width for this window (T-120).
@@ -337,21 +322,17 @@ impl AppView {
                     .gap(px(8.))
                     .child(
                         div()
-                            .id("queue-return")
                             .flex()
                             .flex_1()
                             .gap(px(9.))
                             .items_center()
-                            .cursor_pointer()
-                            .tooltip(components::tooltip(t, "Review queue", None))
                             .child(gpui::img("AppIcon.svg").size(px(26.)))
                             .child(
                                 div()
                                     .text_size(components::fs(18.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("Pinchline"),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.go_to_queue(cx))),
+                            ),
                     )
                     .child(
                         components::icon_button(t, "sidebar-search", Icon::Search, false)
@@ -558,17 +539,16 @@ impl AppView {
             )
     }
 
-    /// The collapsed sidebar (T-112): back to the queue, one dot per step
-    /// (number, ✓ when done, mint when current; click to go there) and the
-    /// button that opens the sidebar again.
+    /// Keep step navigation visible while the sidebar is collapsed.
     pub(super) fn render_rail(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let steps = self.s.steps.iter().enumerate().map(|(i, _)| {
+        let steps = self.s.steps.iter().enumerate().map(|(i, step_info)| {
             let (done, total) = self.step_done(i);
             let complete = done == total && total > 0;
             let cur = i == step;
             div()
                 .id(("rail-step", i))
+                .tooltip(components::tooltip(t, &step_info.title, None))
                 .cursor_pointer()
                 .size(px(28.))
                 .flex_none()
@@ -600,16 +580,6 @@ impl AppView {
                 })
         });
         let steps: Vec<_> = steps.collect();
-        let icon_button = |id: &'static str, icon: Icon, tip: &'static str, key: Option<String>| {
-            div()
-                .id(id)
-                .tooltip(components::tooltip(t, tip, key.as_deref()))
-                .cursor_pointer()
-                .p(px(6.))
-                .rounded(px(crate::settings::rr(8.)))
-                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                .child(components::icon(icon, 16., t.colors.muted))
-        };
         div()
             .w(px(RAIL_W))
             .flex_none()
@@ -621,47 +591,7 @@ impl AppView {
             .pt(px(self.workspace_top_inset()))
             .pb(px(12.))
             .bg(rgba(t.colors.panel))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(chrome::no_drag(
-                        icon_button(
-                            "rail-open",
-                            Icon::PanelLeft,
-                            "Show the sidebar",
-                            Some(self.keymap.label(KeyAction::ToggleSidebar)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.sidebar_room() {
-                                this.sidebar = true;
-                            } else {
-                                this.side_overlay = true;
-                            }
-                            cx.notify();
-                        })),
-                    ))
-                    .child(self.hide_sidebar_button("hide-rail", cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(self.history_button(
-                        "rail-back",
-                        Icon::ArrowLeft,
-                        self.history.target(-1, &self.open).is_some(),
-                        -1,
-                        cx,
-                    ))
-                    .child(self.history_button(
-                        "rail-forward",
-                        Icon::ArrowRight,
-                        self.history.target(1, &self.open).is_some(),
-                        1,
-                        cx,
-                    )),
-            )
+            .child(gpui::img("AppIcon.svg").size(px(26.)))
             .child(
                 div()
                     .w(px(24.))
@@ -679,6 +609,11 @@ impl AppView {
                     .items_center()
                     .gap(px(6.))
                     .children(steps),
+            )
+            .child(
+                components::icon_button(t, "rail-settings", Icon::SlidersHorizontal, false)
+                    .tooltip(components::tooltip(t, "Settings", None))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
             )
     }
 

@@ -396,7 +396,7 @@ impl AppView {
                         div()
                             .w(px(28.))
                             .flex_none()
-                            .text_color(rgb(t.colors.brand))
+                            .text_color(rgb(t.colors.ink))
                             .child(format!("{}.", i + 1)),
                     )
                     .child(div().flex_1().min_w_0().child(step_title(&step.title)))
@@ -463,7 +463,7 @@ impl AppView {
                 .text_size(crate::components::fs(15.))
                 .when(!drafting, |d| {
                     d.cursor_pointer()
-                        .text_color(rgb(t.colors.brand))
+                        .text_color(rgb(t.colors.ink))
                         .child(format!("Draft the description with {agent}"))
                         .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
                         .on_click(|_, w, cx| crate::chrome::send(w, Box::new(DraftDesc), cx))

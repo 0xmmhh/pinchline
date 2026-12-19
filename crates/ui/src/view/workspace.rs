@@ -49,7 +49,7 @@ impl AppView {
     }
 
     pub(super) fn compact_review(&self) -> bool {
-        self.narrow || self.sidebar_hidden || !self.sidebar
+        self.narrow
     }
 
     /// Shared top edge for the workspace and the Ask card, below Windows chrome.
@@ -63,21 +63,6 @@ impl AppView {
             .flex_none()
             .flex()
             .items_end()
-            .when(self.sidebar_hidden, |d| {
-                d.child(chrome::no_drag(
-                    components::icon_button(t, "show-sidebar", Icon::PanelLeft, false)
-                        .tooltip(components::tooltip(
-                            t,
-                            "Show sidebar",
-                            Some(&self.kl(KeyAction::ToggleSidebar)),
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_sidebar();
-                            cx.notify();
-                        })),
-                ))
-                .child(div().w(px(6.)))
-            })
             .children(
                 // Finishing the review is a tab of its own: "Code" stayed
                 // lit over it (UI review 2026-12-15, J).
@@ -137,6 +122,16 @@ impl AppView {
         let footer = (tab == Tab::Changes && step < self.s.steps.len())
             .then(|| self.diff_footer(cx))
             .flatten();
+        let ask_bottom = if footer.is_some()
+            && self.compact_review()
+            && !self.in_composer()
+            && self.visual.is_none()
+            && self.search().is_none()
+        {
+            40.
+        } else {
+            changes::FOOTER_H + 2.
+        };
         let main = match tab {
             Tab::Changes => self.render_changes(step, footer.is_some(), cx),
             Tab::Conversation => self.render_conversation(),
@@ -264,16 +259,16 @@ impl AppView {
                                 div()
                                     .absolute()
                                     .top(px(self.ask_top()))
-                                    .bottom(px(12.))
+                                    .bottom(px(ask_bottom))
                                     .left_0()
                                     .right(px(12.))
                                     .rounded(px(card_radius()))
                                     .bg(rgb(self.theme.colors.surface)),
                             )
-                            .child(self.render_ask()),
+                            .child(self.render_ask(ask_bottom)),
                     )
                 } else {
-                    d.child(self.render_ask())
+                    d.child(self.render_ask(ask_bottom))
                 }
             })
     }
