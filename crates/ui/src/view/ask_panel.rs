@@ -213,7 +213,8 @@ impl AppView {
         let msgs: Vec<gpui::Div> = self
             .ask_msgs
             .iter()
-            .map(|m| match m {
+            .enumerate()
+            .map(|(i, m)| match m {
                 ask::Msg::User { anchor, text } => div().flex().justify_end().child(
                     div()
                         .max_w(px(360.))
@@ -292,12 +293,7 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(
-                                    div()
-                                        .text_size(crate::components::fs(14.))
-                                        .text_color(rgb(t.colors.deletion))
-                                        .child(ask::tidy_error(&e)),
-                                )
+                                .child(self.error_details(&format!("ask-error-{i}"), &e))
                                 // A way out: ask the same question again (T-136).
                                 .child(
                                     div()

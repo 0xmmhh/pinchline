@@ -419,14 +419,104 @@ impl AppView {
         (self.s.pr.as_ref()?.pr == *pr).then_some(*n)
     }
 
-    pub(super) fn render_verdict(&self) -> gpui::Div {
+    fn review_draft(
+        &self,
+        i: usize,
+        draft: &store::Draft,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let (k, line) = self.s.draft_pos(draft)?;
+        let h = &self.s.hunks[k];
+        let file = h.path.rsplit('/').next().unwrap_or(&h.path);
+        let no = h.lines.get(line).and_then(|l| l.new_no.or(l.old_no));
+        let at = match no {
+            Some(n) => match &draft.start {
+                Some((_, first)) if *first != n => format!("{file}:{first}–{n}"),
+                _ => format!("{file}:{n}"),
+            },
+            None => file.to_string(),
+        };
+        let draft_id = draft.id;
+        let blocks = markdown::parse(&self.draft_body(draft, k, line));
+        let is_suggestion = blocks
+            .iter()
+            .any(|b| matches!(b, markdown::Block::Suggestion { .. }));
+        let target = self.s.steps.iter().enumerate().find_map(|(step, st)| {
+            st.hunks
+                .iter()
+                .position(|&id| id == k)
+                .map(|pos| (step, pos))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(6.))
+                .px(px(12.))
+                .py(px(9.))
+                .rounded(px(crate::settings::rr(8.)))
+                .bg(rgba(t.colors.glass_subtle))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(components::fs(13.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(if is_suggestion {
+                            "Suggestion"
+                        } else {
+                            "Comment"
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id(("review-draft", i))
+                                .min_w_0()
+                                .truncate()
+                                .when_some(target, |d, (step, pos)| {
+                                    d.cursor_pointer()
+                                        .text_color(rgb(t.colors.brand))
+                                        .tooltip(components::tooltip(
+                                            t,
+                                            &format!("Open {}", h.path),
+                                            None,
+                                        ))
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            if v.composing == Some(Field::Verdict) {
+                                                v.composing = None;
+                                                v.focus_field = Some(None);
+                                            }
+                                            v.jump_to_note(step, pos, line);
+                                            if let Some(id) = draft_id {
+                                                let key = format!("draft{id}");
+                                                v.hidden_comments.remove(&key);
+                                                v.expanded_comments
+                                                    .insert(rows::earlier_key(k, line));
+                                                v.annotation = Some(key);
+                                                v.frame_cards.borrow_mut().clear();
+                                            }
+                                            cx.notify();
+                                        }))
+                                })
+                                .child(at),
+                        ),
+                )
+                .child(self.render_markdown_with(&blocks, t.colors.ink)),
+        )
+    }
+
+    pub(super) fn render_verdict(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
         let drafts = self.s.drafts();
         let held = drafts.len();
         let unmatched = drafts
-            .into_iter()
+            .iter()
             .filter(|draft| self.s.draft_pos(draft).is_none());
+        let included = held - unmatched.clone().count();
         let label = |text: &str| {
             div()
                 .text_size(crate::components::fs(13.))
@@ -568,69 +658,19 @@ impl AppView {
                         .child(div().id("remaining").cursor_pointer().text_color(rgb(t.colors.brand)).child("Review first →").on_click(|_,w,cx|crate::chrome::send(w,Box::new(FirstUnreviewed),cx))),
                 )
             })
-            .when(held > 0, |d| {
-                d.child(label(&match held {
-                    1 => "1 comment goes with it".to_string(),
-                    n => format!("{n} comments go with it"),
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .children(self.s.drafts().into_iter().map(|draft| {
-                            let at = self
-                                .s
-                                .draft_pos(&draft)
-                                .map(|(k, line)| {
-                                    let h = &self.s.hunks[k];
-                                    let file = h.path.rsplit('/').next().unwrap_or(&h.path);
-                                    let no = h.lines.get(line).and_then(|l| l.new_no.or(l.old_no));
-                                    match no {
-                                        Some(n) => match &draft.start { Some((_,first)) if *first!=n => format!("{file}:{first}–{n}"),_=>format!("{file}:{n}")},
-                                        None => file.to_string(),
-                                    }
-                                })
-                                .unwrap_or_default();
-                            let first = draft
-                                .text
-                                .lines()
-                                .find(|l| !l.trim().is_empty())
-                                .unwrap_or("")
-                                .to_string();
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .px(px(12.))
-                                .py(px(7.))
-                                .rounded(px(crate::settings::rr(6.)))
-                                .bg(rgba(t.colors.glass_subtle))
-                                .text_size(crate::components::fs(14.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(t.colors.ink))
-                                        .child(first),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(crate::components::fs(13.))
-                                        .text_color(rgb(t.colors.brand))
-                                        .child(at),
-                                )
-                        })),
-                )
+            .when(included > 0, |d| {
+                d.child(label(&format!("Included in this review ({included})")))
+                    .child(div().flex().flex_none().flex_col().gap(px(8.))
+                    .children(drafts.iter().enumerate().filter_map(|(i, draft)| {
+                        self.review_draft(i, draft, cx)
+                    })))
             })
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {
                 div().flex().flex_col().gap(px(6.)).child(
                     "Unmatched draft — its original line is no longer in this diff. This review cannot be submitted while the draft is unmatched.",
-                ).child(draft.text)
+                 ).child(self.render_markdown(&markdown::parse(&draft.text)))
             }));
         // Keep the entire verdict row reachable even with many drafts.
         let controls = div()

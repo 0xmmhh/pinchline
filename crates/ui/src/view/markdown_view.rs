@@ -235,10 +235,18 @@ impl AppView {
     /// the lines it puts there in green, under a small label.
     pub(super) fn suggestion_block(&self, old: &[String], new: &[String]) -> gpui::Div {
         let t = &self.theme;
+        let verdict = matches!(
+            self.nav.screen,
+            Screen::Workspace {
+                tab: Tab::Verdict,
+                ..
+            }
+        );
         let row = |marker: &'static str, text: &str, bg: u32, rail: u32| {
             div()
                 .flex()
-                .h(px(rows::SUGGESTION_LINE_H))
+                .min_h(px(rows::SUGGESTION_LINE_H))
+                .when(!verdict, |d| d.h(px(rows::SUGGESTION_LINE_H)))
                 .items_center()
                 .bg(rgb(bg))
                 .child(div().w(px(3.)).h_full().flex_none().bg(rgb(rail)))
@@ -254,8 +262,7 @@ impl AppView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .when(!verdict, |d| d.overflow_hidden().whitespace_nowrap())
                         .child(text.to_string()),
                 )
         };
@@ -266,21 +273,23 @@ impl AppView {
             .overflow_hidden()
             .border_1()
             .border_color(rgba(t.colors.hairline_strong))
-            .child(
-                div()
-                    .h(px(rows::SUGGESTION_HEAD_H))
-                    .flex()
-                    .items_center()
-                    .px(px(12.))
-                    .bg(rgba(t.colors.glass_subtle))
-                    .text_size(crate::components::fs(13.))
-                    .text_color(rgb(t.colors.muted))
-                    .child(if new.is_empty() {
-                        "Suggested change: delete these lines"
-                    } else {
-                        "Suggested change"
-                    }),
-            )
+            .when(!verdict || new.is_empty(), |d| {
+                d.child(
+                    div()
+                        .h(px(rows::SUGGESTION_HEAD_H))
+                        .flex()
+                        .items_center()
+                        .px(px(12.))
+                        .bg(rgba(t.colors.glass_subtle))
+                        .text_size(crate::components::fs(13.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(if new.is_empty() {
+                            "Suggested change: delete these lines"
+                        } else {
+                            "Suggested change"
+                        }),
+                )
+            })
             .child(
                 div()
                     .font_family(diffview::mono())

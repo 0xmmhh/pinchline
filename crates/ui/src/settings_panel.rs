@@ -808,11 +808,13 @@ pub fn render(
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .flex_1()
                     .min_w_0()
                     .child({
                         let shown = value(s, item);
                         div()
                             .id(("set-value", i))
+                            .flex_1()
                             .when(shown.chars().count() > 36, |d| {
                                 d.tooltip(components::tooltip(t, &shown, None))
                             })
@@ -833,12 +835,15 @@ pub fn render(
                     .flex()
                     .items_center()
                     .gap(px(4.))
+                    .flex_1()
+                    .min_w_0()
                     .child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
                     .child(
                         div()
-                            .min_w(px(150.))
-                            .flex()
-                            .justify_center()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_center()
                             .when(item == Item::UiFont, |d| {
                                 d.when_some(s.ui_font.clone(), |d, f| d.font_family(f))
                             })
@@ -906,7 +911,8 @@ pub fn render(
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .justify_end()
+                        .items_center()
+                        .min_h(px(36.))
                         .rounded(px(8.))
                         .bg(rgb(t.colors.sunken))
                         .px(px(8.))

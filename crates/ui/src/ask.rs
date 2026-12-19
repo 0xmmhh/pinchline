@@ -45,25 +45,9 @@ impl Msg {
     }
 }
 
-/// An agent error without its repeats: providers send the same sentence
-/// several times (`…retry later; …retry later;`), and a long raw message
-/// hides what to do. Whole `;`-separated sentences that repeat are kept once,
-/// and the result is cut at 240 characters (T-136).
+/// Preserve the provider's full message for the scrollable details and clipboard.
 pub fn tidy_error(raw: &str) -> String {
-    let mut seen: Vec<String> = Vec::new();
-    for part in raw.split(';') {
-        let p = part.trim();
-        if !p.is_empty() && !seen.iter().any(|s| s == p) {
-            seen.push(p.to_string());
-        }
-    }
-    let joined = seen.join("; ");
-    if joined.chars().count() > 240 {
-        let cut: String = joined.chars().take(239).collect();
-        format!("{cut}…")
-    } else {
-        joined
-    }
+    raw.trim().to_owned()
 }
 
 /// Fold one streamed update into the answer being written.
@@ -178,16 +162,9 @@ pub fn question_prompt(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn repeated_error_sentences_are_kept_once() {
-        let raw = "acp failed: provider returned 529 overloaded_error, retry later; ".repeat(5);
-        let t = tidy_error(&raw);
-        assert_eq!(
-            t,
-            "acp failed: provider returned 529 overloaded_error, retry later"
-        );
-        assert_eq!(tidy_error("one; two; one"), "one; two");
-        let long = "x".repeat(400);
-        assert_eq!(tidy_error(&long).chars().count(), 240);
+    fn long_errors_keep_their_context_and_recovery_steps() {
+        let raw = format!("{}; retry; retry; replace the key", "é".repeat(400));
+        assert_eq!(tidy_error(&raw), raw);
     }
 
     use super::*;

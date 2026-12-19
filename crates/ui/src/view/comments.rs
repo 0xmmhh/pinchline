@@ -384,6 +384,12 @@ impl AppView {
         {
             a.update(cx, |r, cx| r.set_value("", window, cx));
         }
+        if let Some(question) = self.note_question.take()
+            && let Some(field) = self.ask_field.clone()
+            && field.read(cx).value().trim().is_empty()
+        {
+            field.update(cx, |r, cx| r.set_value(question, window, cx));
+        }
         if self.agent_field.is_none() {
             let field = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -451,17 +457,13 @@ impl AppView {
             f.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if self.comment_field.is_none() {
-            let field = cx.new(|cx| {
-                TextareaState::new(window, cx).placeholder("Leave a comment on this line")
-            });
+            let field = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write a comment…"));
             // The composer grows with its text, for a suggestion's code (T-224).
             cx.subscribe(&field, |this, f, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     let rows = this.composer_rows(f.read(cx).value().as_ref());
-                    if rows != this.composer_lines.max(3) {
-                        this.composer_lines = rows;
-                        cx.notify();
-                    }
+                    this.composer_lines = rows;
+                    cx.notify();
                 }
             })
             .detach();
@@ -505,10 +507,7 @@ impl AppView {
             let hint = if self.suggesting {
                 "Comment (optional)".to_string()
             } else {
-                format!(
-                    "Leave a comment on {}",
-                    range.as_deref().unwrap_or("this line")
-                )
+                range.map_or_else(|| "Write a comment…".into(), |r| format!("Comment on {r}…"))
             };
             if self.comment_hint != hint {
                 self.comment_hint = hint.clone();

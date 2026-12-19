@@ -104,7 +104,7 @@ impl AppView {
                         if n == 1 { "" } else { "s" }
                     )
                 }
-                Err(e) => format!("Could not hold the comment: {e}"),
+                Err(e) => return self.show_toast(format!("Could not save your draft: {e}"), cx),
             };
             self.show_toast(msg, cx);
         }
@@ -478,15 +478,13 @@ pub(super) fn suggestion_block(lines: &[&str]) -> String {
     format!("```suggestion\n{}\n```", lines.join("\n"))
 }
 
-/// Rows `text` takes in a field `cols` characters wide (3 to 14): wrapped
-/// lines count, and one more for the cursor.
-pub(super) fn text_rows(text: &str, cols: usize) -> u8 {
-    let cols = cols.max(20);
+/// Count explicit and wrapped lines, including a new empty line under the caret.
+fn text_rows(text: &str, cols: usize) -> u8 {
     let rows: usize = text
-        .lines()
-        .map(|l| l.chars().count().div_ceil(cols).max(1))
+        .split('\n')
+        .map(|line| line.chars().count().div_ceil(cols.max(20)).max(1))
         .sum();
-    (rows + 1).clamp(3, 14) as u8
+    rows.min(12) as u8
 }
 
 impl AppView {
@@ -542,6 +540,27 @@ fn chrono_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comment_starts_small_and_grows_with_wraps_and_newlines() {
+        assert_eq!(text_rows("", 40), 1);
+        assert_eq!(text_rows("a\n", 40), 2);
+        assert_eq!(text_rows(&"x".repeat(80), 40), 2);
+        assert_eq!(text_rows(&"x\n".repeat(50), 40), 12);
+    }
+
+    #[test]
+    fn draft_preview_keeps_the_reason_and_both_versions_of_the_code() {
+        use crate::markdown::{Block, parse, show_replaced};
+        let replacement = suggestion_block(&["    return 2;"]);
+        for reason in ["", "Check the limit.\n\n"] {
+            let body = format!("{reason}{replacement}");
+            let shown = parse(&show_replaced(&body, &["    return 1;".to_string()]));
+            assert_eq!(shown.len(), 1 + usize::from(!reason.is_empty()));
+            assert!(matches!(shown.last(),Some(Block::Suggestion {old,new})
+                if old==&["    return 1;"] && new==&["    return 2;"]));
+        }
+    }
 
     #[test]
     fn suggestion_keeps_relative_indent_and_blank_lines() {

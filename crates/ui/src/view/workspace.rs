@@ -140,7 +140,7 @@ impl AppView {
         let main = match tab {
             Tab::Changes => self.render_changes(step, footer.is_some(), cx),
             Tab::Conversation => self.render_conversation(),
-            Tab::Verdict => self.render_verdict(),
+            Tab::Verdict => self.render_verdict(cx),
         };
         let tabs = self.render_folder_tabs(tab, cx);
         div()

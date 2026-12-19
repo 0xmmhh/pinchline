@@ -511,8 +511,8 @@ impl AppView {
                 .get(&pr.key())?
                 .detail
                 .as_ref()
-                .map(|d| format!("{} → {}", d.head_ref, d.base_ref)),
-            Target::Local => Some(self.local_session().branch.clone()),
+                .map(|d| (d.head_ref.clone(), Some(d.base_ref.clone()))),
+            Target::Local => Some((self.local_session().branch.clone(), None)),
         });
         // Reserve the action width before truncating a long branch name.
         div()
@@ -532,7 +532,15 @@ impl AppView {
                     .font_family("OpenMono")
                     .text_size(components::fs(12.))
                     .text_color(rgb(t.colors.muted))
-                    .children(branch),
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .when_some(branch, |d, (head, base)| {
+                        d.child(branch_chip(t, &head)).when_some(base, |d, name| {
+                            d.child(components::icon(Icon::ArrowRight, 14., t.colors.muted))
+                                .child(branch_chip(t, &name))
+                        })
+                    }),
             )
             .child(
                 components::button(
