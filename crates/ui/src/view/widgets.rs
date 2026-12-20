@@ -62,7 +62,7 @@ impl AppView {
             )
     }
 
-    fn shortcut_button(
+    pub(super) fn shortcut_button(
         &self,
         id: impl Into<gpui::ElementId>,
         cap: &str,

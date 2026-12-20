@@ -189,27 +189,19 @@ impl AppView {
         }
     }
 
-    /// Where the Ask panel starts: level with the box under the folder tabs,
-    /// so the panel and the diff begin on one line (user, 2026-12-06).
-    pub(super) fn ask_top(&self) -> f32 {
-        let tabs = self
-            .tabs_spot
-            .get()
-            .map_or(36., |b| f32::from(b.size.height));
-        self.workspace_top_inset() + tabs
+    pub(super) fn close_ask(&mut self) {
+        self.ask_open = false;
+        if self.composing == Some(Field::Ask) {
+            self.composing = None;
+            self.focus_field = Some(None);
+        }
     }
 
-    /// The Ask panel lies over the diff: even beside the rail the diff
-    /// would be too narrow to read.
-    pub(super) fn ask_overlays(&self) -> bool {
-        self.win_w - (if self.compact_review() { 0. } else { RAIL_W }) - ASK_W < MAIN_OVERLAY_W
-    }
-
-    pub(super) fn render_ask(&self, bottom: f32) -> gpui::Div {
+    pub(super) fn render_ask(&self) -> gpui::Div {
         let t = &self.theme;
         let name = agent_name();
         let running = self.ask_running();
-        let writing = self.composing == Some(Field::Ask);
+        let tight = self.ask_width() < 325. * crate::settings::ui_scale();
         let msgs: Vec<gpui::Div> = self
             .ask_msgs
             .iter()
@@ -323,12 +315,9 @@ impl AppView {
             .collect();
         let context = self.ask_context();
         div()
-            .w(px(ASK_W))
+            .w(px(self.ask_width() - 10.))
             .flex_none()
             .h_full()
-            .pt(px(self.ask_top()))
-            .pr(px(12.))
-            .pb(px(bottom))
             .child(
                 self.card()
                     .size_full()
@@ -336,8 +325,9 @@ impl AppView {
                     .flex_col()
                     .child(
                         div()
-                            .px(px(16.))
-                            .py(px(12.))
+                            .flex_none()
+                            .px(px(if tight { 10. } else {16.}))
+                            .py(px(if self.win_h < 550. { 6. } else {12.}))
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -346,17 +336,10 @@ impl AppView {
                                 div()
                                     .flex_1()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("Ask {name}")),
+                                    .min_w_0().truncate()
+                                    .child(name.clone()),
                             )
-                            .child(if writing {
-                                self.act_btn("ask-back", "esc", "Close", || Box::new(AskBackAct))
-                                    .into_any_element()
-                            } else {
-                                self.act_btn("ask-focus", &self.kl(KeyAction::AskAgent), "Ask", || {
-                                    Box::new(OpenAsk)
-                                })
-                                .into_any_element()
-                            }),
+                            .child(self.act_btn("ask-back", "esc", "Close", || Box::new(AskBackAct))),
                     )
                     .child(
                         div()
@@ -383,6 +366,7 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .px(px(12.))
                             .pb(px(12.))
                             .pt(px(8.))
@@ -413,7 +397,8 @@ impl AppView {
                                     .justify_between()
                                     .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
-                                    .child("⇧↵ for a new line")
+                                    .when(!tight,|d| d.child("⇧↵ for a new line"))
+                                    .when(tight,|d| d.child(div().flex_1()))
                                     .child(if running {
                                         components::button(
                                             t,
@@ -427,7 +412,10 @@ impl AppView {
                                     } else {
                                         components::button(
                                             t,
-"ask-send",ButtonKind::Secondary,None,&format!("Ask {name}"),
+                                            "ask-send",
+                                            ButtonKind::Secondary,
+                                            None,
+                                            &format!("Ask {name}"),
                                             Some("↵"),
                                         )
                                         .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitAsk), cx))

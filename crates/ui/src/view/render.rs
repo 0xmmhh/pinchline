@@ -71,7 +71,7 @@ impl AppView {
         } else {
             16.
         };
-        if workspace && self.compact_review() {
+        if workspace && self.compact_review() && !self.ask_open {
             let step = self.nav.step;
             let total = self.s.steps.len();
             let disabled = self.composing.is_some();
@@ -87,7 +87,6 @@ impl AppView {
                             .when(!enabled || disabled, |d| d.opacity(0.35))
                             .when(enabled && !disabled, |d| {
                                 d.on_click(cx.listener(move |v, _, _, cx| {
-                                    v.close_overlay_ask();
                                     v.go_step(delta);
                                     cx.notify()
                                 }))
@@ -218,7 +217,9 @@ impl AppView {
                     "Review queue",
                     KeyAction::BackToQueue,
                     cx,
-                ));
+                ))
+                .child(div().flex_1())
+                .child(self.review_tools(cx));
         }
         div()
             .absolute()
@@ -485,7 +486,7 @@ impl AppView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &AskBackAct, _w, cx| {
-                this.dispatch(KeyAction::Cancel, cx);
+                this.close_ask();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &VisualYankAct, _w, cx| {

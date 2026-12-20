@@ -168,9 +168,6 @@ fn keep_in_view(scroll: &ScrollHandle, row: gpui::Bounds<gpui::Pixels>) {
 /// Width of the collapsed sidebar below the title bar.
 const RAIL_W: f32 = 60.;
 
-/// Width of the docked Ask panel, its padding included.
-const ASK_W: f32 = 440.;
-
 /// Space between the file cards of a step.
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
@@ -182,10 +179,6 @@ const SIDEBAR_MAX_W: f32 = 320.;
 const NARROW_W: f32 = 860.;
 /// A pause longer than this does not count as time spent reviewing.
 const IDLE: Duration = Duration::from_secs(90);
-/// The diff column's least width beside the Ask panel before the sidebar
-/// folds to the rail, and before the panel lies over the diff (T-116).
-const MAIN_MIN_W: f32 = 560.;
-const MAIN_OVERLAY_W: f32 = 420.;
 use shell::{KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -265,8 +258,6 @@ pub struct AppView {
     center_note: u8,
     /// The description's floating start bar, measured (T-217).
     desc_bar_spot: crate::transitions::Spot,
-    /// The folder tabs' box, measured: the Ask panel starts below it.
-    tabs_spot: crate::transitions::Spot,
     /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
     /// `None` until then: shown when the window is wide enough.
     key_bar: Option<bool>,
@@ -799,7 +790,6 @@ impl AppView {
             scroll: ScrollHandle::new(),
             follow: false,
             desc_bar_spot: Default::default(),
-            tabs_spot: Default::default(),
             key_bar: None,
             side_overlay: false,
             notes_hidden: false,

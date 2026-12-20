@@ -245,7 +245,7 @@ fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
 }
 
 /// A [`keycap`]'s width for `key`.
-fn keycap_width(cx: &App, key: &str) -> f32 {
+pub(crate) fn keycap_width(cx: &App, key: &str) -> f32 {
     let text = shell::platform::key_text(key);
     let ts = cx.text_system();
     let font = ts.resolve_font(&gpui::font("OpenMono"));

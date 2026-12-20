@@ -30,19 +30,9 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn close_overlay_ask(&mut self) {
-        if self.ask_open && self.ask_overlays() {
-            self.ask_open = false;
-            if self.composing == Some(Field::Ask) {
-                self.composing = None;
-                self.focus_field = Some(None);
-            }
-        }
-    }
-
     /// A click on a workspace tab: what its key does.
     pub(super) fn select_tab(&mut self, tab: Tab) {
-        self.close_overlay_ask();
+        self.side_overlay = false;
         match tab {
             Tab::Changes => self.nav.set_tab(Tab::Changes),
             Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
@@ -85,11 +75,13 @@ impl AppView {
                         div()
                             .id(("folder-tab", index))
                             .flex_none()
-                            .px(px(if self.win_w < 720. { 8. } else { 12. }))
+                            .px(px(if self.review_width() < 460. { 6. } else { 12. }))
                             .py(px(6.))
                             .rounded(px(8.))
                             .font_family("OpenMono")
-                            .text_size(components::fs(13.))
+                            .text_size(
+                                components::fs(13.).min(px((self.review_width() - 70.) / 20.)),
+                            )
                             .when(active, |d| d.bg(rgb(t.colors.sunken2)))
                             .when(enabled && !active, |d| {
                                 d.hover(|d| d.bg(rgba(t.colors.glass_hover)))
@@ -124,32 +116,46 @@ impl AppView {
             )
             .gap(px(4.))
             .child(div().flex_1())
-            .child(self.review_tools(cx))
     }
 
     pub(super) fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
         let step = self.nav.step;
-        let footer = (tab == Tab::Changes && step < self.s.steps.len())
-            .then(|| self.diff_footer(cx))
-            .flatten();
-        let ask_bottom = if footer.is_some()
-            && self.compact_review()
-            && !self.in_composer()
-            && self.visual.is_none()
-            && self.search().is_none()
-        {
-            40.
+        let footer = if tab == Tab::Changes && step < self.s.steps.len() {
+            self.diff_footer(cx)
+        } else if self.ask_open && self.key_bar_shown() {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(changes::FOOTER_H))
+                    .child(self.key_btn(
+                        "footer-steps",
+                        &self.kl(KeyAction::ToggleSidebar),
+                        "steps",
+                        KeyAction::ToggleSidebar,
+                        cx,
+                    ))
+                    .child(self.key_btn(
+                        "footer-help",
+                        &self.kl(KeyAction::Help),
+                        "keys",
+                        KeyAction::Help,
+                        cx,
+                    )),
+            )
         } else {
-            changes::FOOTER_H + 2.
+            None
         };
+        let compact = self.compact_review() && !self.ask_open;
+        let inset = if compact { 6. } else { 10. };
+        let ask_width = self.ask_width();
         let main = match tab {
             Tab::Changes => self.render_changes(step, footer.is_some(), cx),
             Tab::Conversation => self.render_conversation(),
             Tab::Verdict => self.render_verdict(cx),
         };
-        let tabs = self.render_folder_tabs(tab, cx);
         let style = crate::settings::get().pane_style;
-        let divider = self.sidebar_shown() && style.as_deref() == Some("divider");
+        let divider = !self.compact_review() && style.as_deref() == Some("divider");
         let split = self.sidebar_shown() && style.as_deref() == Some("split");
         let summary_overlay = self.summary_open && tab == Tab::Changes && !self.sidebar_shown();
         div()
@@ -180,47 +186,49 @@ impl AppView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .pb(px(if footer.is_some() { 2. } else { 12. }))
+                    .pb(px(if footer.is_some() { 2. } else { 10. }))
                     .when(divider, |d| {
-                        d.border_l_1()
-                            .border_color(rgba(self.theme.colors.hairline_strong))
+                        d.relative().child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(chrome::TITLEBAR_HEIGHT))
+                                .bottom_0()
+                                .w(px(1.))
+                                .bg(rgba(self.theme.colors.hairline_strong)),
+                        )
                     })
-                    .px(px(if self.compact_review() {
-                        6.
-                    } else if divider {
-                        0.
-                    } else {
-                        10.
-                    }))
+                    .px(px(inset))
                     .pt(px(self.workspace_top_inset()))
                     .flex()
                     .flex_col()
+                    .when(!compact, |d| d.child(self.render_folder_tabs(tab, cx)))
+                    // One row owns both panel edges, including when a tab has no footer.
                     .child(
                         div()
-                            .relative()
-                            .flex_none()
-                            .when(!self.compact_review(), |d| d.child(tabs))
-                            .child(crate::transitions::probe(&self.tabs_spot)),
-                    )
-                    .child(
-                        div()
+                            .flex()
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .when(!divider, |d| {
-                                d.rounded(px(card_radius()))
+                            .gap(px(inset))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .rounded(px(card_radius()))
                                     .border_1()
                                     .border_color(rgba(self.theme.colors.hairline))
-                            })
-                            .bg(rgb(self.theme.colors.surface))
-                            .p(px(8.))
-                            .child(main),
+                                    .bg(rgb(self.theme.colors.surface))
+                                    .p(px(8.))
+                                    .child(main),
+                            )
+                            .when(self.ask_open, |d| d.child(self.render_ask())),
                     )
-                    .children(footer),
+                    .when_some(footer, |d, f| {
+                        d.child(div().flex_none().pr(px(ask_width)).child(f))
+                    }),
             )
-            // No room beside the diff: the sidebar opens over it; a click
-            // outside, esc or picking a step closes it (T-134). It covers the
-            // rail too: beside it, the steps and buttons showed twice (T-208).
             .when(
                 (self.side_overlay || summary_overlay) && !self.sidebar_shown(),
                 |d| {
@@ -230,9 +238,10 @@ impl AppView {
                             .absolute()
                             .top_0()
                             .left_0()
-                            .right_0()
-                            .h_full()
+                            .right(px(ask_width))
+                            .bottom_0()
                             .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
+                            .occlude()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.side_overlay = false;
                                 this.close_summary();
@@ -249,40 +258,36 @@ impl AppView {
                             .border_r_1()
                             .border_color(rgba(self.theme.colors.hairline))
                             .shadow_lg()
+                            .occlude()
                             .child(self.render_sidebar(step, cx)),
                     )
                 },
             )
-            // The Ask panel docks on the right; the diff narrows (D). With
-            // no room for both, it lies over the diff instead (T-116).
-            .when(self.ask_open, |d| {
-                if self.ask_overlays() {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .h_full()
-                            .w(px(ASK_W))
-                            // The panel is glass; over the diff it needs a
-                            // solid layer or the text underneath shows
-                            // through (T-126).
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(self.ask_top()))
-                                    .bottom(px(ask_bottom))
-                                    .left_0()
-                                    .right(px(12.))
-                                    .rounded(px(card_radius()))
-                                    .bg(rgb(self.theme.colors.surface)),
-                            )
-                            .child(self.render_ask(ask_bottom)),
-                    )
+    }
+
+    /// Horizontal space reserved for Ask, including the gap.
+    pub(super) fn ask_width(&self) -> f32 {
+        if self.ask_open {
+            ask_width(self.win_w)
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn review_width(&self) -> f32 {
+        let sidebar = if self.sidebar_shown() {
+            self.sidebar_w()
+                + if crate::settings::get().pane_style.as_deref() == Some("split") {
+                    8.
                 } else {
-                    d.child(self.render_ask(ask_bottom))
+                    0.
                 }
-            })
+        } else if self.compact_review() {
+            0.
+        } else {
+            RAIL_W
+        };
+        (self.win_w - sidebar - self.ask_width()).max(0.)
     }
 
     pub(super) fn sync_layout(&mut self, window: &mut Window) {
@@ -353,6 +358,29 @@ impl AppView {
         }
         if seen_pending {
             window.request_animation_frame();
+        }
+    }
+}
+
+fn ask_width(window: f32) -> f32 {
+    (window * 0.36).clamp(270., 414.).min(window * 0.44).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ask_leaves_room_for_the_review() {
+        for (window, ask) in [
+            (620., 270.),
+            (860., 310.),
+            (950., 342.),
+            (1080., 389.),
+            (1440., 414.),
+        ] {
+            assert_eq!(ask_width(window), ask);
+            let rail = if window < NARROW_W { 0. } else { RAIL_W };
+            assert!(window - rail - ask >= 350.);
         }
     }
 }

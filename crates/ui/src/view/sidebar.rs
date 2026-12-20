@@ -50,8 +50,7 @@ impl AppView {
 
     /// Room for the full sidebar beside the diff (and the Ask panel).
     pub(super) fn sidebar_room(&self) -> bool {
-        let ask = self.ask_open;
-        !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
+        !self.narrow && (!self.ask_open || self.win_w - self.sidebar_w() - self.ask_width() >= 460.)
     }
 
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
@@ -79,7 +78,7 @@ impl AppView {
     pub(super) fn sidebar_w(&self) -> f32 {
         (self.win_w * 0.24)
             .clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
-            .min(self.win_w)
+            .min((self.win_w - self.ask_width() - 12.).max(0.))
     }
 
     /// `login`'s GitHub picture, or the letter avatar until it is downloaded.
@@ -296,6 +295,44 @@ impl AppView {
                     )
             })
             .collect::<Vec<_>>();
+        if self.side_overlay && self.ask_open && !summary {
+            return div()
+                .w(px(self.sidebar_w()))
+                .h_full()
+                .pt(px(self.workspace_top_inset()))
+                .px(px(10.))
+                .pb(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .px(px(8.))
+                        .child("Review steps")
+                        .child(
+                            components::icon_button(t, "steps-close", Icon::X, false).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.dispatch(KeyAction::ToggleSidebar, cx)
+                                }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("overlay-steps")
+                        .track_scroll(&self.steps_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(steps),
+                );
+        }
         div()
             .w(px(self.sidebar_w()))
             .flex_none()
@@ -600,7 +637,7 @@ impl AppView {
             .pt(px(
                 chrome::TITLEBAR_HEIGHT + (workspace::REVIEW_HEADER_H - 26.) / 2.
             ))
-            .pb(px(12.))
+            .pb(px(11.))
             .bg(rgba(t.colors.panel))
             .child(gpui::img("AppIcon.svg").size(px(26.)))
             .child(
@@ -622,7 +659,7 @@ impl AppView {
                     .children(steps),
             )
             .child(
-                components::icon_button(t, "rail-settings", Icon::SlidersHorizontal, false)
+                components::icon_button(t, "rail-settings", Icon::Settings, false)
                     .tooltip(components::tooltip(t, "Settings", None))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
             )
