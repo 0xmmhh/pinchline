@@ -4,6 +4,10 @@ impl AppView {
     /// Scroll the queue so the selected row is on screen (T-124), from the
     /// rows' last painted places.
     pub(super) fn queue_follow_selection(&self) {
+        if self.github && !self.queue_split() {
+            self.align_queue_row.set(true);
+            return;
+        }
         let Some(i) = self.queue.selected_row_index() else {
             return;
         };
@@ -366,13 +370,9 @@ impl AppView {
                 .count();
             format!("{n} matching \"{}\"", self.queue.filter.trim())
         };
-        // Translucent like the rest of the queue (it looked solid at 88%).
-        let header = self
-            .card()
-            .bg(rgba(t.colors.glass_surface))
-            .shadow_lg()
-            .px(px(20.))
-            .py(px(12.))
+        let header = div()
+            .px(px(6.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_between()
@@ -539,20 +539,36 @@ impl AppView {
                         gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
                         self.queue.is_selected(&row),
                         // The author's GitHub picture.
-                        self.user_avatar(&it.author, 30.),
+                        self.user_avatar(&it.author, 24.),
                         queue::plain_title(&it.title),
                         if split {
                             (it.pr.repo.clone(), format!(" #{}", it.pr.number))
                         } else {
                             (
                                 format!("{}/{}", it.pr.owner, it.pr.repo),
-                                format!(" #{}, {}{}", it.pr.number, it.author, comments),
+                                format!(
+                                    " #{}{}{}",
+                                    it.pr.number,
+                                    if it.author == it.pr.owner {
+                                        String::new()
+                                    } else {
+                                        format!(", {}", it.author)
+                                    },
+                                    comments
+                                ),
                             )
                         },
                         queue::relative_time(&it.updated_at, now),
                         it.is_draft,
                         split,
                         cx,
+                    )
+                    .when(
+                        !split
+                            && self.github
+                            && self.queue.is_selected(&row)
+                            && !self.inline_collapsed,
+                        |d| d.child(self.inline_preview(&it.pr, cx)),
                     )
                 }
                 QueueRow::ShowOlder { section, hidden } => {
@@ -635,68 +651,63 @@ impl AppView {
         });
         // One row however narrow the window (UI review 2026-12-16): the
         // labels shorten to their first two words instead of wrapping.
-        let open_buttons =
-            div()
-                .min_w_0()
-                .flex()
-                .gap(px(8.))
-                // "Restart to update" / "What's new" in line with the rest.
-                .children(self.update_buttons(cx))
-                .child(
+        let open_buttons = div()
+            .min_w_0()
+            .flex()
+            .gap(px(8.))
+            // "Restart to update" / "What's new" in line with the rest.
+            .children(self.update_buttons(cx))
+            .child(
+                components::fitted_button(
+                    cx,
+                    t,
+                    "open-local-repository",
+                    ButtonKind::Ghost,
+                    None,
+                    "Open local repository…",
+                    Some(&self.kl(KeyAction::OpenLocal)),
+                )
+                .on_click(pick_local),
+            )
+            .when(self.github, |d| {
+                d.child(
                     components::fitted_button(
                         cx,
                         t,
-                        "open-local-repository",
+                        "open-pr-link",
                         ButtonKind::Ghost,
                         None,
-                        "Open local repository…",
-                        Some(&self.kl(KeyAction::OpenLocal)),
+                        "Open PR from link…",
+                        Some(&self.kl(KeyAction::OpenPrLink)),
                     )
-                    .on_click(pick_local),
+                    .on_click(open_pr_link),
                 )
-                .when(self.github, |d| {
-                    d.child(
-                        components::fitted_button(
-                            cx,
-                            t,
-                            "open-pr-link",
-                            ButtonKind::Ghost,
-                            None,
-                            "Open PR from link…",
-                            Some(&self.kl(KeyAction::OpenPrLink)),
-                        )
-                        .on_click(open_pr_link),
-                    )
-                })
-                // The selected PR's page, beside the other two (user,
-                // 2026-12-15: it was under the PR's title).
-                .when(
-                    split && matches!(self.queue.target(), Some(Target::Pr(_))),
-                    |d| {
-                        d.child(
-                            components::fitted_button(
-                                cx,
-                                t,
-                                "preview-github",
-                                ButtonKind::Ghost,
-                                Some(Icon::Github),
-                                "Open on GitHub",
-                                Some(&self.kl(KeyAction::OpenOnGithub)),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(KeyAction::OpenOnGithub, cx)
-                            })),
-                        )
-                    },
-                );
+            })
+            .when(
+                split && matches!(self.queue.target(), Some(Target::Pr(_))),
+                |d| d.child(self.github_action(cx)),
+            );
+        let align = self
+            .align_queue_row
+            .take()
+            .then(|| self.queue.selected_row_index())
+            .flatten();
         let rows_box = div()
             .on_children_prepainted({
                 let rows_at = self.queue_rows.clone();
                 let scroll = self.queue_scroll.clone();
                 // Kept in content coordinates, so they stay right while the
                 // list scrolls.
-                move |bounds, _, _| {
+                move |bounds, window, _| {
                     let dy = scroll.offset().y;
+                    // Opening another row moves every row below the previous
+                    // preview. Align using the newly laid out positions.
+                    if let Some(b) = align.and_then(|i| bounds.get(i)) {
+                        let mut offset = scroll.offset();
+                        offset.y += scroll.bounds().top() + px(8.) - b.top();
+                        scroll.set_offset(offset);
+                        window.on_next_frame(|w, _| w.refresh());
+                    }
                     *rows_at.borrow_mut() = bounds
                         .into_iter()
                         .map(|mut b| {
@@ -844,6 +855,7 @@ impl AppView {
             .relative()
             .flex()
             .flex_col()
+            .px(px(12.))
             .items_center()
             // Same top margin as the description sheet, so the column
             // clears the window buttons and floats evenly (T-146).
@@ -860,12 +872,16 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .pb(px(24.))
-                    .when(!clear, |d| d.child(header))
                     .when(!clear, |d| {
                         d.child(
-                            open_buttons
-                                .mt(px(12.))
-                                .when(!self.queue_has_rows(), |d| d.justify_center()),
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(header.flex_1().min_w(px(250.)))
+                                .child(open_buttons.flex_wrap()),
                         )
                     })
                     .children(filter_box.map(|f| f.mt(px(12.))))
@@ -876,6 +892,7 @@ impl AppView {
                     .when(has_rows, |d| {
                         d.child(
                             div()
+                                .flex_none()
                                 .mt(px(12.))
                                 .px(px(8.))
                                 .pb(px(8.))
@@ -923,7 +940,7 @@ impl AppView {
                                 KeyAction::Confirm,
                                 cx,
                             ))
-                            .when(split && self.can_generate_summary(), |d| {
+                            .when(self.can_generate_summary(), |d| {
                                 d.child(self.key_btn(
                                     "queue-prepare",
                                     &self.kl(KeyAction::Prepare),
@@ -1001,7 +1018,8 @@ impl AppView {
             components::text_width(cx, &title, components::fs(15.), gpui::FontWeight::SEMIBOLD)
                 > room;
         let id: gpui::ElementId = id.into();
-        div().child(
+        let inline = !compact && matches!(row, QueueRow::Item(_)) && self.github;
+        div().pb(px(8.)).child(
             components::list_row_with(t, id, false, false)
                 .when(!selected, |d| {
                     d.hover(|d| d.bg(rgba(t.colors.glass_subtle)))
@@ -1009,17 +1027,21 @@ impl AppView {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
-                        if !compact || ev.click_count() >= 2 {
+                        if inline {
+                            this.inline_collapsed = selected && !this.inline_collapsed;
+                            this.align_queue_row.set(true);
+                            cx.notify();
+                        } else if !compact || ev.click_count() >= 2 {
                             this.dispatch(KeyAction::Confirm, cx);
                         } else {
                             cx.notify();
                         }
                     }
                 }))
-                .rounded(px(crate::settings::rr(if compact { 10. } else { 12. })))
-                .px(px(if compact { 10. } else { 12. }))
-                .py(px(if compact { 12. } else { 10. }))
-                .gap(px(if compact { 10. } else { 14. }))
+                .rounded(px(crate::settings::rr(9.)))
+                .px(px(10.))
+                .py(px(4.))
+                .gap(px(10.))
                 .border_1()
                 .border_color(rgba(0))
                 .when(selected, |d| {
@@ -1098,7 +1120,18 @@ impl AppView {
                         .text_color(rgb(t.colors.muted))
                         .opacity(0.75)
                         .child(right),
-                ),
+                )
+                .when(inline, |d| {
+                    d.child(components::icon(
+                        if selected && !self.inline_collapsed {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        14.,
+                        t.colors.muted,
+                    ))
+                }),
         )
     }
 }

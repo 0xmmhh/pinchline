@@ -383,6 +383,8 @@ pub struct AppView {
     /// PR was prepared this run.
     previews: HashMap<String, queue_preview::Preview>,
     preview_for: Option<PrRef>,
+    inline_collapsed: bool,
+    align_queue_row: std::cell::Cell<bool>,
     preview_gen: u64,
     prepare_when_fetched: Option<PrRef>,
     auto_prepared: bool,
@@ -901,6 +903,8 @@ impl AppView {
             win_w: 1280.,
             previews: HashMap::new(),
             preview_for: None,
+            inline_collapsed: false,
+            align_queue_row: Default::default(),
             preview_gen: 0,
             prepare_when_fetched: None,
             auto_prepared: false,

@@ -197,7 +197,12 @@ impl AppView {
         if workspace {
             return div()
                 .absolute()
-                .top_0()
+                // macOS centers its 14-point window buttons at y = 21.
+                .top(px(if cfg!(target_os = "macos") {
+                    21. - chrome::TITLEBAR_HEIGHT / 2.
+                } else {
+                    0.
+                }))
                 .left(px(left))
                 .right(px(right))
                 .h(px(chrome::TITLEBAR_HEIGHT))

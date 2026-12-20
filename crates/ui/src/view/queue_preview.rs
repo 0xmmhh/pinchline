@@ -10,8 +10,7 @@ use crate::session::{ReadyPlan, load_ready};
 
 /// How long the cursor rests on a row before GitHub is asked about it.
 const SETTLE: Duration = Duration::from_millis(150);
-/// The preview needs this much room beside the list; narrower, the list
-/// stands alone.
+/// The preview needs this much room beside the list; narrower windows show it inline.
 pub(super) const SPLIT_MIN_W: f32 = 940.;
 
 /// What the preview knows about one PR.
@@ -60,7 +59,7 @@ impl AppView {
     /// Called every frame on the queue: follow the selected row, and start
     /// the automatic preparation once the queue has loaded.
     pub(super) fn preview_follow(&mut self, cx: &mut Context<Self>) {
-        if !self.queue_split() {
+        if !self.github {
             return;
         }
         let selected = match self.queue.target() {
@@ -68,6 +67,7 @@ impl AppView {
             _ => None,
         };
         if selected != self.preview_for {
+            self.inline_collapsed = false;
             self.preview_for = selected.clone();
             if let Some(pr) = selected {
                 self.preview_load_cached(&pr);
@@ -434,6 +434,30 @@ impl AppView {
             )
     }
 
+    pub(super) fn github_action(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        components::fitted_button(
+            cx,
+            &self.theme,
+            "preview-github",
+            ButtonKind::Ghost,
+            Some(Icon::Github),
+            "Open on GitHub",
+            Some(&self.kl(KeyAction::OpenOnGithub)),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.dispatch(KeyAction::OpenOnGithub, cx)))
+    }
+
+    pub(super) fn inline_preview(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .px(px(10.))
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.preview_pr(pr, cx))
+            .child(self.preview_start(cx))
+    }
+
     fn preview_pr(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let now = std::time::SystemTime::now()
@@ -568,15 +592,23 @@ impl AppView {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(meta)
+            .when(self.queue_split(), |d| {
+                d.child(meta).child(
+                    div()
+                        .text_size(crate::components::fs(24.))
+                        .line_height(crate::components::fs(30.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(queue::plain_title(&title)),
+                )
+            })
             .child(
-                div()
-                    .text_size(crate::components::fs(24.))
-                    .line_height(crate::components::fs(30.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(queue::plain_title(&title)),
+                chips
+                    .items_center()
+                    .child(ci_badge(t, entry.and_then(|p| p.ci)))
+                    .when(!self.queue_split(), |d| {
+                        d.child(div().flex_1()).child(self.github_action(cx))
+                    }),
             )
-            .child(chips.child(ci_badge(t, entry.and_then(|p| p.ci))))
             .child(self.preview_ai_box(pr, cx))
             .child(
                 div()
@@ -588,9 +620,7 @@ impl AppView {
             )
     }
 
-    /// "Start the review", at the right at the foot of the preview
-    /// as on the description page (user, 2026-12-15); "Open on GitHub" is in
-    /// the top bar.
+    /// Start the review at the foot of either preview.
     fn preview_start(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         if self.start_when_ready {
@@ -623,7 +653,7 @@ impl AppView {
             .border_t_1()
             .border_color(rgba(t.colors.hairline))
             .flex()
-            .px(px(20.))
+            .px(px(if self.queue_split() { 20. } else { 0. }))
             .items_center()
             .gap(px(12.))
             .child(
@@ -768,19 +798,15 @@ impl AppView {
                     Some(
                         link(("preview-step", i), Link::Step(h.id.clone()))
                             .bg(rgba(t.colors.glass_subtle))
-                            .px(px(12.))
-                            .py(px(10.))
+                            .px(px(11.))
+                            .py(px(5.))
                             .rounded(px(crate::settings::rr(9.)))
                             .child(
                                 div()
                                     .flex_none()
                                     .text_size(components::fs(12.))
-                                    .text_color(rgb(t.colors.muted))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .bg(rgb(t.colors.sunken2))
-                                    .px(px(7.))
-                                    .py(px(3.))
-                                    .rounded(px(6.))
+                                    .min_w(px(44.))
                                     .text_color(rgb(t.colors.ink))
                                     .child(format!("Step {}", i + 1)),
                             )
@@ -853,7 +879,7 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
+                            .gap(px(8.))
                             .child(components::suggested_steps(t))
                             .children(steps),
                     )
