@@ -607,6 +607,9 @@ impl AppView {
             {
                 self.desc_to_preview(cx)
             }
+            "escape" if self.summary_docked() && self.composing == Some(Field::Ask) => {
+                self.close_summary()
+            }
             "escape" if self.side_overlay || self.composing == Some(Field::Ask) => {
                 self.dispatch(KeyAction::Cancel, cx);
             }

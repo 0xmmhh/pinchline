@@ -379,6 +379,14 @@ impl AppView {
             .detach();
             self.ask_field = Some(field);
         }
+        if self.ask_draft_anchor.is_some()
+            && self
+                .ask_field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).value().trim().is_empty())
+        {
+            self.ask_draft_anchor = None;
+        }
         if let Some(a) = self.ask_field.clone()
             && std::mem::take(&mut self.clear_ask)
         {

@@ -8,8 +8,7 @@ impl AppView {
             self.show_toast(format!("No agent set up. {keys} opens Settings."), cx);
             return;
         }
-        // One pane on the right at a time.
-        self.close_summary();
+        self.summary_keys = false;
         self.ask_open = true;
         self.composing = Some(Field::Ask);
         self.focus_field = Some(Some(Field::Ask));
@@ -73,13 +72,23 @@ impl AppView {
         if question.is_empty() || self.ask_running() {
             return;
         }
-        let (label, code) = self
-            .ask_context()
-            .unwrap_or_else(|| (self.s.repo_name.clone(), String::new()));
+        let (label, code, path) = self.ask_draft_anchor.take().unwrap_or_else(|| {
+            let (label, code) = self
+                .ask_context()
+                .unwrap_or_else(|| (self.s.repo_name.clone(), String::new()));
+            (
+                label,
+                code,
+                self.current_hunk()
+                    .map(|h| h.path.clone())
+                    .unwrap_or_default(),
+            )
+        });
         let rules = self.s.review_style().answer_rules();
-        let full_anchor = match self.step_hunks().get(self.hunk_cur) {
-            Some(&k) => format!("{} ({label})", self.s.hunks[k].path),
-            None => label.clone(),
+        let full_anchor = if path.is_empty() {
+            label.clone()
+        } else {
+            format!("{path} ({label})")
         };
         self.last_question = Some(question.clone());
         self.ask_msgs.push(ask::Msg::User {
@@ -313,11 +322,20 @@ impl AppView {
                     }),
             })
             .collect();
-        let context = self.ask_context();
+        let context = self
+            .ask_draft_anchor
+            .as_ref()
+            .map(|(label, _, _)| (label.clone(), String::new()))
+            .or_else(|| self.ask_context());
         div()
-            .w(px(self.ask_width() - 10.))
             .flex_none()
-            .h_full()
+            .map(|d| {
+                if self.stack_ask() {
+                    d.w_full().h(px((self.win_h * 0.34).clamp(182., 250.)))
+                } else {
+                    d.w(px(self.ask_width() - 10.)).h_full()
+                }
+            })
             .child(
                 self.card()
                     .size_full()

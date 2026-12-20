@@ -1735,11 +1735,11 @@ impl AppView {
                 if open {
                     "Close the AI summary"
                 } else {
-                    "Open the AI summary, the notes and the description"
+                    "Open the AI summary and findings"
                 },
                 Some(&key),
             ))
-            .child(components::icon(Icon::Sparkles, 13., t.colors.brand))
+            .child(components::icon(Icon::Sparkles, 13., t.colors.ink))
             .child("AI summary")
             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
     }

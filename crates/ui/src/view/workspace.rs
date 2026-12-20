@@ -162,13 +162,13 @@ impl AppView {
         let style = crate::settings::get().pane_style;
         let divider = !self.compact_review() && style.as_deref() == Some("divider");
         let split = self.sidebar_shown() && style.as_deref() == Some("split");
-        let summary_overlay = self.summary_open && tab == Tab::Changes && !self.sidebar_shown();
+
         div()
             .relative()
             .flex()
             .size_full()
             .map(|d| {
-                if self.compact_review() {
+                if self.compact_review() && !self.summary_docked() {
                     return d;
                 }
                 let shown = self.sidebar_shown();
@@ -216,11 +216,13 @@ impl AppView {
                             .min_h_0()
                             .min_w_0()
                             .gap(px(inset))
+                            .when(self.stack_ask(), |d| d.flex_col())
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .h_full()
+                                    .min_h_0()
+                                    .when(!self.stack_ask(), |d| d.h_full())
                                     .rounded(px(card_radius()))
                                     .border_1()
                                     .border_color(rgba(self.theme.colors.hairline))
@@ -234,45 +236,56 @@ impl AppView {
                         d.child(div().flex_none().pr(px(ask_width)).child(f))
                     }),
             )
-            .when(
-                (self.side_overlay || summary_overlay) && !self.sidebar_shown(),
-                |d| {
-                    d.child(
-                        div()
-                            .id("side-backdrop")
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right(px(ask_width))
-                            .bottom_0()
-                            .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
-                            .occlude()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.side_overlay = false;
-                                this.close_summary();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h_full()
-                            .bg(rgb(self.theme.colors.surface))
-                            .border_r_1()
-                            .border_color(rgba(self.theme.colors.hairline))
-                            .shadow_lg()
-                            .occlude()
-                            .child(self.render_sidebar(step, cx)),
-                    )
-                },
+            .when(self.side_overlay && !self.sidebar_shown(), |d| {
+                d.child(
+                    div()
+                        .id("side-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right(px(ask_width))
+                        .bottom_0()
+                        .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.side_overlay = false;
+                            this.close_summary();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .bg(rgb(self.theme.colors.surface))
+                        .border_r_1()
+                        .border_color(rgba(self.theme.colors.hairline))
+                        .shadow_lg()
+                        .occlude()
+                        .child(self.render_sidebar(step, cx)),
+                )
+            })
+    }
+
+    pub(super) fn summary_docked(&self) -> bool {
+        self.summary_open
+            && matches!(
+                self.nav.screen,
+                Screen::Workspace {
+                    tab: Tab::Changes,
+                    ..
+                }
             )
+    }
+    pub(super) fn stack_ask(&self) -> bool {
+        self.ask_open && self.summary_docked() && self.win_w < 840.
     }
 
     /// Horizontal space reserved for Ask, including the gap.
     pub(super) fn ask_width(&self) -> f32 {
-        if self.ask_open {
+        if self.ask_open && !self.stack_ask() {
             ask_width(self.win_w)
         } else {
             0.

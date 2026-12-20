@@ -652,6 +652,9 @@ impl AppView {
         self.reply_error = None;
         self.annotation = None;
         self.ask_msgs.clear();
+        self.ask_draft_anchor = None;
+        self.summary_return_ask = false;
+        self.close_summary();
         self.approved = self.s.approvals();
         self.expand.clear();
         self.expand_below.clear();
