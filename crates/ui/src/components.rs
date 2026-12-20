@@ -143,6 +143,20 @@ pub fn control_fill(t: &Theme) -> u32 {
     with_alpha(t.colors.ink, 0x18)
 }
 
+/// Match the first line of the step title, even at larger interface sizes.
+pub fn step_number() -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(fs(24.))
+        .h(fs(22.))
+        .text_size(fs(14.))
+        .line_height(fs(22.))
+        .font_weight(FontWeight::MEDIUM)
+}
+
 pub fn suggested_steps(t: &Theme) -> Div {
     div()
         .flex()

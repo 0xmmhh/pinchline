@@ -180,7 +180,7 @@ impl AppView {
                         cx.notify();
                     }))
                     .flex()
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .px(px(10.))
                     .pt(px(10.))
                     .pb(px(8.))
@@ -190,16 +190,8 @@ impl AppView {
                     .when(!cur, |d| d.hover(|d| d.bg(rgba(t.colors.glass_subtle))))
                     .border_color(rgba(fade(t.colors.hairline, hl)))
                     .child(
-                        div()
-                            .size(px(22.))
-                            .flex_none()
-                            // Slightly rounded like the app's buttons, not a
-                            // circle (user, 2026-12-06).
+                        components::step_number()
                             .rounded(px(crate::settings::rr(6.)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(crate::components::fs(13.))
                             .bg(rgba(components::with_alpha(
                                 t.colors.ink,
                                 (255. * hl).round() as u8,
@@ -240,6 +232,7 @@ impl AppView {
                                             .min_w_0()
                                             .overflow_hidden()
                                             .line_clamp(2)
+                                            .line_height(components::fs(22.))
                                             .text_ellipsis()
                                             .text_size(components::fs(14.))
                                             .font_weight(gpui::FontWeight::MEDIUM)

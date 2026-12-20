@@ -801,11 +801,7 @@ impl AppView {
                             .py(px(5.))
                             .rounded(px(crate::settings::rr(9.)))
                             .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(components::fs(12.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .min_w(px(18.))
+                                components::step_number()
                                     .text_color(rgb(t.colors.ink))
                                     .child((i + 1).to_string()),
                             )

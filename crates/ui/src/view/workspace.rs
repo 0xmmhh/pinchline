@@ -197,7 +197,12 @@ impl AppView {
                             div()
                                 .absolute()
                                 .left_0()
-                                .top_0()
+                                // The narrow rail ends inside the window controls.
+                                .top(px(if self.sidebar_shown() {
+                                    0.
+                                } else {
+                                    chrome::TITLEBAR_HEIGHT
+                                }))
                                 .bottom_0()
                                 .w(px(1.))
                                 .bg(rgba(self.theme.colors.hairline_strong)),

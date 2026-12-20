@@ -304,6 +304,13 @@ impl AppView {
                         self.queue_follow_selection();
                     }
                 }
+                KeyAction::ToggleFold
+                    if self.github
+                        && !self.queue_split()
+                        && matches!(self.queue.target(), Some(Target::Pr(_))) =>
+                {
+                    self.toggle_queue_preview(true);
+                }
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
                         self.open_and_start(target, cx);

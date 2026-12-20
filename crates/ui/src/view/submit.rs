@@ -557,10 +557,16 @@ impl AppView {
             ("Request changes", "⇧⌘↵"),
             ("Approve", "⌘↵"),
         ];
+        let hints = crate::settings::show_shortcuts();
         let row_width = buttons
             .iter()
             .map(|(label, key)| {
-                label_width(label) + components::keycap_width(cx, key) + scale::spacing(1.5)
+                label_width(label)
+                    + if hints {
+                        components::keycap_width(cx, key) + scale::spacing(1.5)
+                    } else {
+                        0.
+                    }
             })
             .sum::<f32>()
             + 24.;
@@ -602,29 +608,7 @@ impl AppView {
                 "⇧⌘↵",
             )
             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitRequestChanges), cx));
-            let approve = div()
-                .id("submit-approve")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .gap(px(scale::spacing(1.5)))
-                .h(px(scale::CONTROL_MD))
-                .px(px(scale::CONTROL_PADDING))
-                .rounded(px(crate::settings::rr(8.)))
-                .cursor_pointer()
-                .text_size(components::fs(scale::text("md").0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .bg(rgb(t.colors.ink))
-                .text_color(rgb(t.colors.surface))
-                .hover(|d| d.opacity(0.9))
-                .child("Approve")
-                .when(!stacked, |d| {
-                    d.child(
-                        components::keycap_in(t, "⌘↵", t.colors.surface)
-                            .bg(rgba(components::with_alpha(t.colors.surface, 0x18))),
-                    )
-                })
+            let approve = submit("submit-approve", ButtonKind::Primary, "Approve", "⌘↵")
                 .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitApprove), cx));
             div()
                 .flex()
@@ -632,6 +616,7 @@ impl AppView {
                 .justify_end()
                 .gap(px(8.))
                 .when(stacked, |d| d.flex_col())
+                .when(!stacked, |d| d.items_center())
                 .child(
                     div()
                         .flex()
@@ -725,7 +710,7 @@ impl AppView {
             })
             .child(div().flex().items_center().justify_between()
                 .child(label("Message (optional)"))
-                .child(if self.composing == Some(Field::Verdict) {
+                .when(hints, |d| d.child(if self.composing == Some(Field::Verdict) {
                     self.act_btn("verdict-cancel", "esc", "cancel writing", || Box::new(CancelAct))
                 } else {
                     self.shortcut_button("verdict-write", "↵", "write").on_click(cx.listener(|this,_,_,cx| {
@@ -733,7 +718,7 @@ impl AppView {
                         this.focus_field = Some(Some(Field::Verdict));
                         cx.notify();
                     }))
-                }))
+                })))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {
                 div().flex().flex_col().gap(px(6.)).child(

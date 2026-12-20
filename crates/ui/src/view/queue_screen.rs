@@ -1,6 +1,17 @@
 use super::*;
 
 impl AppView {
+    pub(super) fn toggle_queue_preview(&mut self, selected: bool) {
+        self.queue_anchor
+            .set(self.queue.selected_row_index().and_then(|i| {
+                self.queue_rows
+                    .borrow()
+                    .get(i)
+                    .map(|b| b.top() + self.queue_scroll.offset().y)
+            }));
+        self.inline_collapsed = selected && !self.inline_collapsed;
+    }
+
     /// Scroll the queue so the selected row is on screen (T-124), from the
     /// rows' last painted places.
     pub(super) fn queue_follow_selection(&mut self) {
@@ -1041,14 +1052,7 @@ impl AppView {
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
                         if inline {
-                            this.queue_anchor
-                                .set(this.queue.selected_row_index().and_then(|i| {
-                                    this.queue_rows
-                                        .borrow()
-                                        .get(i)
-                                        .map(|b| b.top() + this.queue_scroll.offset().y)
-                                }));
-                            this.inline_collapsed = selected && !this.inline_collapsed;
+                            this.toggle_queue_preview(selected);
                             cx.notify();
                         } else if !compact || ev.click_count() >= 2 {
                             this.dispatch(KeyAction::Confirm, cx);
