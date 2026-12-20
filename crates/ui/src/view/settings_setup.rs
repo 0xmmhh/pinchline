@@ -2,7 +2,7 @@ use super::*;
 
 impl AppView {
     fn choose_agent_setting(&mut self, item: crate::settings_panel::Item, cx: &mut Context<Self>) {
-        use crate::settings_panel::{Choices, Item};
+        use crate::settings_panel::{Choices, Item, ListState};
         let Some(panel) = self.settings.as_mut() else {
             return;
         };
@@ -14,33 +14,27 @@ impl AppView {
         let cmd = crate::settings::agent_cmd();
         let base = crate::settings::with_model(&cmd, "");
         let models = item == Item::Model;
-        let selected = if models {
-            0
-        } else {
-            panel
-                .agents
-                .iter()
-                .position(|(_, c)| *c == base)
-                .unwrap_or(0)
-        };
+        let saved = panel
+            .agents
+            .iter()
+            .position(|(_, c)| *c == base)
+            .filter(|_| !models);
         let request = std::sync::Arc::new(());
-        let message = if models {
-            "Loading models…"
-        } else if panel.agents.is_empty() {
-            "No installed agents found. Open Setup to install one."
-        } else {
-            ""
-        };
         panel.choices = Some(Choices {
             item,
-            selected,
+            saved,
+            active: saved.unwrap_or(0),
             models: vec![],
-            message: message.into(),
+            query: String::new(),
+            state: if models {
+                ListState::Loading
+            } else {
+                ListState::Ready
+            },
             request: request.clone(),
         });
         panel.choice_scroll = gpui::ScrollHandle::new();
-        panel.choice_scroll.scroll_to_item(selected);
-        self.settings_scroll.set_offset(gpui::Point::default());
+        panel.choice_scroll.scroll_to_item(saved.unwrap_or(0));
         if !models {
             return;
         }
@@ -51,30 +45,34 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |v, cx| {
-                let Some(panel)=v.settings.as_mut() else {return;}; let Some(c) = panel.choices.as_mut() else {
+                let Some(panel) = v.settings.as_mut() else {
+                    return;
+                };
+                let Some(c) = panel.choices.as_mut() else {
                     return;
                 };
                 if !std::sync::Arc::ptr_eq(&request, &c.request) {
                     return;
                 }
                 match result {
-                    Ok(list) if !list.is_empty() => {
+                    Ok(list) => {
                         let current = crate::settings::agent_model()
                             .or_else(|| crate::settings::model_of(&cmd));
-                        c.selected = list.iter().position(|m| Some(&m.id) == current.as_ref())
-                            .map_or(0, |i| i + 1);
+                        c.saved = match current {
+                            Some(id) => list.iter().position(|m| m.id == id).map(|i| i + 1),
+                            None => Some(0),
+                        };
+                        c.active = c.saved.unwrap_or(0);
                         c.models = list;
-                        c.message.clear();
-                        panel.choice_scroll.scroll_to_item(c.selected);
+                        c.state = ListState::Ready;
+                        panel.choice_scroll.scroll_to_item(c.active);
                     }
-                    Ok(_) => c.message = "This agent did not provide a model list.".into(),
-                    Err(()) => {
-                        c.message = "Could not load models. Check the agent connection in Setup and reopen this list.".into();
-                    }
+                    Err(()) => c.state = ListState::Failed,
                 }
                 cx.notify()
             });
-        }).detach();
+        })
+        .detach();
     }
 
     /// `⌘,` or the gear: open the settings panel (T-090).
@@ -103,20 +101,22 @@ impl AppView {
         let Some(panel) = self.settings.as_mut() else {
             return;
         };
-        if !matches!(ev, Event::Pick(_)) {
+        if !matches!(ev, Event::Pick(_) | Event::Highlight(_)) {
             panel.choices = None;
         }
         match ev {
             Event::Choose(item) => self.choose_agent_setting(item, cx),
-            Event::Back => {
-                panel.choices = None;
-                self.settings_scroll.scroll_to_item(panel.sel);
+            Event::Back => {}
+            Event::Highlight(pos) => {
+                if let Some(c) = panel.choices.as_mut() {
+                    c.active = pos;
+                }
             }
             Event::Pick(index) => {
                 let mut s = crate::settings::get();
                 let changed = panel.apply_choice(&mut s, index);
                 panel.choices = None;
-                self.settings_scroll.scroll_to_item(panel.sel);
+
                 if changed {
                     panel.error = crate::settings::set(s).err().map(|e| e.to_string());
                     self.ask_agent = Default::default();

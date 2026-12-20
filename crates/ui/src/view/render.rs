@@ -613,6 +613,7 @@ impl AppView {
                     &crate::settings::get(),
                     field,
                     &self.settings_scroll,
+                    self.win_h,
                     self.settings_handler.as_ref().expect("set in new"),
                 ))
             })

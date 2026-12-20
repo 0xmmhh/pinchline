@@ -152,6 +152,24 @@ impl AppView {
                 (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }
+            if self.settings.is_some() && self.composing.is_none() {
+                self.settings_key(
+                    &gpui::Keystroke {
+                        key: name.to_string(),
+                        key_char: Some(ch.clone()),
+                        modifiers: gpui::Modifiers {
+                            control: ctrl,
+                            alt,
+                            shift,
+                            platform: cmd,
+                            ..Default::default()
+                        },
+                    },
+                    cx,
+                );
+                (ctrl, cmd, alt) = (false, false, false);
+                continue;
+            }
             // The keys screen owns the keyboard while it is open.
             if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
                 (ctrl, cmd, alt) = (false, false, false);

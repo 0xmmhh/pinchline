@@ -73,7 +73,10 @@ impl AppView {
         if self.search().is_some_and(|s| s.typing) {
             return self.search_key_event(ev, cx);
         }
-        if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
+        if self.settings.is_some()
+            && self.composing.is_none()
+            && self.settings_key(&ev.keystroke, cx)
+        {
             return;
         }
         // The setup checklist takes the keys (T-113).
@@ -934,30 +937,63 @@ impl AppView {
         }
     }
 
-    pub(super) fn settings_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(super) fn settings_key(&mut self, k: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
         use crate::settings_panel::Event;
-        let k = &ev.keystroke;
         let Some(panel) = self.settings.as_ref() else {
             return false;
         };
         if let Some(c) = &panel.choices {
-            let n = panel.choices_len(c.item);
-            match k.key.as_str() {
-                "escape" | "q" => self.settings_event(Event::Back, cx),
-                "enter" if n > 0 => self.settings_event(Event::Pick(c.selected), cx),
-                "j" | "k" | "up" | "down" if n > 0 => {
-                    let index = (c.selected
-                        + if matches!(k.key.as_str(), "up" | "k") {
-                            n - 1
-                        } else {
-                            1
-                        })
-                        % n;
-                    panel.choice_scroll.scroll_to_item(index);
-                    if let Some(c) = self.settings.as_mut().and_then(|p| p.choices.as_mut()) {
-                        c.selected = index;
+            use crate::settings_panel::ListState;
+            let ids = c.matches(panel);
+            let search = c.searchable(panel);
+            let key = k.key.as_str();
+            match key {
+                "escape" | "tab" => self.settings_event(Event::Back, cx),
+                "q" if !search => self.settings_event(Event::Back, cx),
+                "enter" if c.state == ListState::Failed => {
+                    self.settings_event(Event::Choose(c.item), cx)
+                }
+                "enter" => {
+                    if let Some(&id) = ids.get(c.active) {
+                        self.settings_event(Event::Pick(id), cx)
                     }
-                    cx.notify()
+                }
+                "up" | "down" | "home" | "end" | "k" | "j"
+                    if !ids.is_empty() && (!search || !matches!(key, "j" | "k")) =>
+                {
+                    let last = ids.len() - 1;
+                    let index = match key {
+                        "up" | "k" => c.active.saturating_sub(1),
+                        "home" => 0,
+                        "end" => last,
+                        _ => (c.active + 1).min(last),
+                    };
+                    panel.choice_scroll.scroll_to_item(index);
+                    self.settings_event(Event::Highlight(index), cx);
+                }
+                _ if search => {
+                    let mut query = c.query.clone();
+                    match key {
+                        "backspace" => {
+                            query.pop();
+                        }
+                        _ if !k.modifiers.platform && !k.modifiers.control => {
+                            if let Some(text) = k
+                                .key_char
+                                .as_deref()
+                                .filter(|v| !v.chars().any(char::is_control))
+                            {
+                                query.push_str(text)
+                            }
+                        }
+                        _ => {}
+                    }
+                    if query != c.query
+                        && let Some(panel) = self.settings.as_mut()
+                    {
+                        panel.filter_choices(query);
+                        cx.notify();
+                    }
                 }
                 _ => {}
             }
