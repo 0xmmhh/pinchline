@@ -592,7 +592,7 @@ impl AppView {
                                 .items_center()
                                 .rounded(px(crate::settings::rr(6.)))
                                 .border_1()
-                                .border_color(rgb(t.colors.brand))
+                                .border_color(rgb(t.colors.ink))
                                 .text_size(crate::components::fs(13.))
                                 .text_color(rgb(t.colors.ink))
                                 .child("press a key…")
@@ -654,7 +654,7 @@ impl AppView {
                             .rounded(px(crate::settings::rr(8.)))
                             .border_1()
                             .border_color(if self.help_searching {
-                                rgb(t.colors.brand)
+                                rgb(t.colors.ink)
                             } else {
                                 rgba(t.colors.hairline_strong)
                             })

@@ -230,21 +230,6 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(5.))
-            .child(chrome::no_drag(
-                div()
-                    .id("home-logo")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(gpui::img("AppIcon.svg").size(px(32.)))
-                    .child(
-                        div()
-                            .text_size(components::fs(15.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Pinchline"),
-                    ),
-            ))
             .child(div().flex_1())
             .child(self.toolbar_action(
                 "title-commands",

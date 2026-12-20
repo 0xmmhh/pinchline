@@ -172,6 +172,8 @@ impl AppView {
                 };
                 div()
                     .id(("step", i))
+                    .focusable()
+                    .focus_visible(|s| s.border_color(rgb(t.colors.muted)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.go_step(i as isize - this.nav.step as isize);
@@ -184,10 +186,8 @@ impl AppView {
                     .pb(px(8.))
                     .rounded(px(crate::settings::rr(10.)))
                     .border_1()
-                    .bg(rgba(fade(
-                        components::with_alpha(t.colors.accent, 0x30),
-                        hl,
-                    )))
+                    .bg(rgba(fade(components::control_fill(t), hl)))
+                    .when(!cur, |d| d.hover(|d| d.bg(rgba(t.colors.glass_subtle))))
                     .border_color(rgba(fade(t.colors.hairline, hl)))
                     .child(
                         div()
@@ -201,7 +201,7 @@ impl AppView {
                             .justify_center()
                             .text_size(crate::components::fs(13.))
                             .bg(rgba(components::with_alpha(
-                                t.colors.accent,
+                                t.colors.ink,
                                 (255. * hl).round() as u8,
                             )))
                             .text_color(rgba(diffview::mix_rgba(
@@ -213,7 +213,7 @@ impl AppView {
                                     },
                                     0xff,
                                 ),
-                                0xffffffff,
+                                components::with_alpha(t.colors.surface, 0xff),
                                 hl,
                             )))
                             .child(if complete {
@@ -307,7 +307,7 @@ impl AppView {
                         .items_center()
                         .justify_between()
                         .px(px(8.))
-                        .child("Review steps")
+                        .child(components::suggested_steps(t))
                         .child(
                             components::icon_button(t, "steps-close", Icon::X, false).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -516,13 +516,7 @@ impl AppView {
                     }),
             )
             .child(self.overview_row(false))
-            .child(
-                div()
-                    .px(px(6.))
-                    .text_size(components::fs(11.))
-                    .text_color(rgb(t.colors.muted))
-                    .child("REVIEW STEPS"),
-            )
+            .child(components::suggested_steps(t).px(px(6.)).pt(px(4.)))
             .child(
                 div()
                     .id("steps")
@@ -539,6 +533,9 @@ impl AppView {
             .child(
                 div()
                     .id("sidebar-file")
+                    .min_h(px(30.))
+                    .rounded(px(7.))
+                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                     .cursor_pointer()
                     .flex_none()
                     .px(px(8.))
@@ -574,18 +571,13 @@ impl AppView {
                             .child(self.viewer.clone().unwrap_or_else(|| "Settings".into())),
                     )
                     .child(
-                        components::icon_button(
-                            t,
-                            "sidebar-settings",
-                            Icon::SlidersHorizontal,
-                            false,
-                        )
-                        .tooltip(components::tooltip(
-                            t,
-                            "Settings",
-                            Some(&self.kl(KeyAction::Settings)),
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                        components::icon_button(t, "sidebar-settings", Icon::Settings, false)
+                            .tooltip(components::tooltip(
+                                t,
+                                "Settings",
+                                Some(&self.kl(KeyAction::Settings)),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     ),
             )
     }
@@ -609,8 +601,7 @@ impl AppView {
                 .justify_center()
                 .text_size(crate::components::fs(13.))
                 .when(cur, |d| {
-                    d.bg(rgb(t.colors.accent))
-                        .text_color(rgb(t.colors.brand_fg))
+                    d.bg(rgb(t.colors.ink)).text_color(rgb(t.colors.surface))
                 })
                 .when(!cur, |d| {
                     d.text_color(rgb(if complete {

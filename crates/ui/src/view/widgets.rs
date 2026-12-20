@@ -75,6 +75,11 @@ impl AppView {
             .flex()
             .items_center()
             .group("shortcut")
+            .focusable()
+            .focus_visible(|s| {
+                s.bg(rgba(t.colors.glass_hover))
+                    .border_color(rgb(t.colors.muted))
+            })
             .min_h(px(30.))
             .px(px(8.))
             .border_1()

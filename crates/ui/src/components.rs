@@ -135,6 +135,23 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .child(label.to_string())
 }
 
+/// Use the same neutral fill for selections and metadata in either appearance.
+pub fn control_fill(t: &Theme) -> u32 {
+    with_alpha(t.colors.ink, 0x18)
+}
+
+pub fn suggested_steps(t: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_color(rgb(t.colors.ink))
+        .text_size(fs(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(Icon::List, 17., t.colors.muted))
+        .child("Suggested steps")
+}
+
 /// Quiet section headings keep their original capitalization.
 pub fn section_label(t: &Theme, text: &str) -> Div {
     div()
@@ -147,7 +164,7 @@ pub fn section_label(t: &Theme, text: &str) -> Div {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Accent fill, the screen's one main action ("Start the review", "Approve").
+    /// High-contrast fill, the screen's one main action ("Start the review", "Approve").
     Primary,
     /// Flat grey fill ("Comment now", "Request changes").
     Secondary,
@@ -180,7 +197,7 @@ pub fn button(
 
 /// A [`button`] for a row that stays on one line as the window narrows
 /// (UI review 2026-12-16): past its first two words, which stay together,
-/// the label gives way to an ellipsis. The tooltip has it whole.
+/// the label gives way to an ellipsis.
 pub fn fitted_button(
     cx: &App,
     t: &Theme,
@@ -210,7 +227,6 @@ pub fn fitted_button(
         .flex_shrink(1.)
         .min_w(px(min.ceil()))
         .overflow_hidden()
-        .tooltip(tooltip(t, label, key))
         .child(
             div()
                 .flex_1()
@@ -239,6 +255,9 @@ pub fn fitted_button(
 /// The key chip of a [`button`].
 fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
     match kind {
+        ButtonKind::Primary => keycap_in(t, key.to_string(), fg)
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black()),
         ButtonKind::Card => keycap_in(t, key.to_string(), fg),
         _ => keycap(t, key.to_string()),
     }
@@ -312,10 +331,10 @@ fn button_frame(
     let c = &t.colors;
     let (bg, hover, fg, border) = match kind {
         ButtonKind::Primary => (
-            Some(rgb(c.accent)),
-            rgb(c.accent_hover),
-            c.brand_fg,
-            Some(rgb(c.accent_border)),
+            Some(rgb(c.ink)),
+            rgb(shell::theme::mix(c.ink, c.surface, 0.12)),
+            c.surface,
+            Some(rgb(c.ink)),
         ),
         ButtonKind::Secondary => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.ink, None),
         ButtonKind::Ghost => (None, rgba(c.glass_hover), c.muted, None),
@@ -341,7 +360,10 @@ fn button_frame(
         .text_color(rgb(fg))
         .cursor_pointer()
         .when_some(bg, |d, bg| d.bg(bg))
-        .when_some(border, |d, b| d.border_1().border_color(b))
+        .border_1()
+        .border_color(border.unwrap_or_else(|| rgba(0)))
+        .focusable()
+        .focus_visible(|s| s.border_color(rgb(c.muted)))
         .hover(move |s| s.bg(hover))
         .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)));
     (frame, fg)
@@ -372,6 +394,10 @@ pub fn icon_button(t: &Theme, id: impl Into<ElementId>, i: Icon, active: bool) -
         .justify_center()
         .rounded(px(crate::settings::rr(8.)))
         .cursor_pointer()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focusable()
+        .focus_visible(|s| s.border_color(rgb(t.colors.muted)))
         .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
         .hover(|s| s.bg(rgba(t.colors.glass_hover)))
         .child(icon(i, scale::ICON_MD, color))

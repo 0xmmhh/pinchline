@@ -220,7 +220,7 @@ impl AppView {
                     div()
                         .max_w(px(360.))
                         .rounded(px(crate::settings::rr(12.)))
-                        .bg(rgba(components::with_alpha(t.colors.brand, 0x24)))
+                        .bg(rgba(components::with_alpha(t.colors.ink, 0x24)))
                         .px(px(14.))
                         .py(px(11.))
                         .flex()

@@ -111,6 +111,17 @@ impl AppView {
         self.queue.count() > 0 || self.queue.has_local
     }
 
+    fn queue_clear(&self) -> bool {
+        self.github
+            && !self.queue_has_rows()
+            && self.composing != Some(Field::Filter)
+            && self.queue.filter.is_empty()
+            && matches!(
+                self.queue.status,
+                QueueStatus::Fresh | QueueStatus::Cached(_)
+            )
+    }
+
     /// What the queue body says when it has no rows (T-091): loading,
     /// the error with what to do, or that nothing is waiting.
     pub(super) fn queue_placeholder(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -124,10 +135,7 @@ impl AppView {
                     .gap(px(12.))
                     .child("No matches")
                     .child(
-                        div()
-                            .id("filter-reset")
-                            .cursor_pointer()
-                            .child(self.hint("esc", "clear filter"))
+                        self.shortcut_button("filter-reset", "esc", "clear filter")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.drop_filter();
                                 cx.notify();
@@ -139,6 +147,75 @@ impl AppView {
             return None;
         }
         let t = &self.theme;
+        if self.queue_clear() {
+            return Some(
+                div().flex_1().flex().items_center().justify_center().child(
+                    self.card()
+                        .w_full()
+                        .max_w(px(520.))
+                        .p(px(24.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(gpui::img("AppIcon.svg").size(px(38.)))
+                        .child(
+                            div()
+                                .text_size(components::fs(21.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Your review queue is clear"),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(t.colors.muted))
+                                .child("No open pull requests need your review."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .child(
+                                    components::button(
+                                        t,
+                                        "empty-refresh",
+                                        ButtonKind::Primary,
+                                        None,
+                                        "Refresh queue",
+                                        Some(&self.kl(KeyAction::Refresh)),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                                )
+                                .child(
+                                    components::button(
+                                        t,
+                                        "empty-link",
+                                        ButtonKind::Ghost,
+                                        None,
+                                        "Open PR from link…",
+                                        None,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_pr_link(cx))),
+                                )
+                                .child(
+                                    components::button(
+                                        t,
+                                        "empty-local",
+                                        ButtonKind::Ghost,
+                                        None,
+                                        "Open local repository…",
+                                        None,
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.pick_local_repository(cx)
+                                        }),
+                                    ),
+                                )
+                                .children(self.update_buttons(cx)),
+                        ),
+                ),
+            );
+        }
         let (title, detail) = match &self.queue.status {
             // --offline with nothing changed: say so instead of a blank body.
             _ if !self.github => (
@@ -273,16 +350,11 @@ impl AppView {
                 (String::new(), String::new())
             }
             QueueStatus::Offline => (status, "local review".to_string()),
-            _ => (status, format!("{} open pull requests", self.queue.count())),
+            _ => (status, String::new()),
         };
-        let waiting = self
-            .queue
-            .items
-            .iter()
-            .filter(|it| it.section == QueueSection::WaitingForYou)
-            .count();
         let filtering = self.composing == Some(Field::Filter) || !self.queue.filter.is_empty();
         let split = self.queue_split() && self.queue_has_rows();
+        let clear = self.queue_clear();
         let subtitle = if self.queue.filter.trim().is_empty() {
             subtitle
         } else {
@@ -304,7 +376,7 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
-            // In a narrow window the count and the error shorten, so the
+            // In a narrow window the status and error shorten, so the
             // right side stays inside the card (UI review 2026-12-16).
             .gap(px(12.))
             .child(
@@ -320,31 +392,33 @@ impl AppView {
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Review queue"),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(10.))
-                            .min_w_0()
-                            .text_size(crate::components::fs(15.))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(rgb(t.colors.muted))
-                                    .child(subtitle.clone()),
-                            )
-                            .when(!status.is_empty(), |d| {
-                                d.child(
+                    .when(!subtitle.is_empty() || !status.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .gap(px(10.))
+                                .min_w_0()
+                                .text_size(crate::components::fs(15.))
+                                .child(
                                     div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(status_color))
-                                        .child(status.clone()),
+                                        .flex_none()
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(subtitle.clone()),
                                 )
-                            }),
-                    ),
+                                .when(!status.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(rgb(status_color))
+                                            .child(status.clone()),
+                                    )
+                                }),
+                        )
+                    }),
             )
             // The right side balances the title: the spinner while GitHub
-            // answers (T-116), then what is waiting for you, or the filter key.
+            // answers (T-116), or the filter key.
             .child(
                 div()
                     .flex_none()
@@ -369,21 +443,8 @@ impl AppView {
                             )
                         },
                     )
-                    .when(waiting > 0, |d| {
-                        d.child(
-                            div()
-                                .px(px(12.))
-                                .py(px(5.))
-                                .rounded(px(crate::settings::pill()))
-                                .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
-                                .text_color(rgb(t.colors.ink))
-                                .text_size(crate::components::fs(14.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(format!("{waiting} waiting for you")),
-                        )
-                    })
                     // Not while the filter is open: it is right below.
-                    .when(waiting == 0 && self.queue_has_rows() && !filtering, |d| {
+                    .when(self.queue_has_rows() && !filtering, |d| {
                         d.child(self.key_btn(
                             "queue-filter-top",
                             &self.kl(KeyAction::Filter),
@@ -423,7 +484,7 @@ impl AppView {
                             // "Waiting for you" is the one that asks for action: its
                             // count carries the accent (T-135).
                             .when(*section == Some(QueueSection::WaitingForYou), |d| {
-                                d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
+                                d.bg(rgba(components::with_alpha(t.colors.ink, 0x2e)))
                                     .text_color(rgb(t.colors.ink))
                             })
                             .when(*section != Some(QueueSection::WaitingForYou), |d| {
@@ -444,7 +505,7 @@ impl AppView {
                             t,
                             &l.repo_name,
                             if split { 24. } else { 30. },
-                            t.colors.brand,
+                            t.colors.ink,
                         ),
                         l.branch.clone(),
                         (
@@ -530,7 +591,7 @@ impl AppView {
                 .bg(rgba(t.colors.glass_surface))
                 .border_1()
                 .border_color(rgba(if focused {
-                    components::with_alpha(t.colors.accent_border, 0xff)
+                    components::with_alpha(t.colors.muted, 0xff)
                 } else {
                     t.colors.hairline_strong
                 }))
@@ -586,7 +647,7 @@ impl AppView {
                         cx,
                         t,
                         "open-local-repository",
-                        ButtonKind::Secondary,
+                        ButtonKind::Ghost,
                         None,
                         "Open local repository…",
                         Some(&self.kl(KeyAction::OpenLocal)),
@@ -599,7 +660,7 @@ impl AppView {
                             cx,
                             t,
                             "open-pr-link",
-                            ButtonKind::Secondary,
+                            ButtonKind::Ghost,
                             None,
                             "Open PR from link…",
                             Some(&self.kl(KeyAction::OpenPrLink)),
@@ -617,7 +678,7 @@ impl AppView {
                                 cx,
                                 t,
                                 "preview-github",
-                                ButtonKind::Secondary,
+                                ButtonKind::Ghost,
                                 Some(Icon::Github),
                                 "Open on GitHub",
                                 Some(&self.kl(KeyAction::OpenOnGithub)),
@@ -700,17 +761,19 @@ impl AppView {
                                         .font_weight(title.1)
                                         .child("Review queue"),
                                 )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_size(small)
-                                        .line_height(small_lh)
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(subtitle),
-                                )
+                                .when(!subtitle.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(small)
+                                            .line_height(small_lh)
+                                            .text_color(rgb(t.colors.muted))
+                                            .child(subtitle),
+                                    )
+                                })
                                 .when(!status.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -797,12 +860,14 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .pb(px(24.))
-                    .child(header)
-                    .child(
-                        open_buttons
-                            .mt(px(12.))
-                            .when(!self.queue_has_rows(), |d| d.justify_center()),
-                    )
+                    .when(!clear, |d| d.child(header))
+                    .when(!clear, |d| {
+                        d.child(
+                            open_buttons
+                                .mt(px(12.))
+                                .when(!self.queue_has_rows(), |d| d.justify_center()),
+                        )
+                    })
                     .children(filter_box.map(|f| f.mt(px(12.))))
                     .when_some(placeholder, |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
@@ -841,17 +906,16 @@ impl AppView {
                     .flex()
                     .items_center()
                     .flex_wrap()
-                    .gap_y(px(6.))
-                    .gap(px(16.))
+                    .gap(px(2.))
                     .when(
                         self.queue.target().is_some() && self.composing != Some(Field::Filter),
                         |d| {
-                            d.child(
+                            d.child(div().px(px(9.)).opacity(0.82).child(
                                 self.hint(
                                     &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
                                     "move",
                                 ),
-                            )
+                            ))
                             .child(self.key_btn(
                                 "queue-open",
                                 &self.kl(KeyAction::Confirm),
@@ -879,22 +943,24 @@ impl AppView {
                     )
                     .when(self.github, |d| {
                         d.child(
-                            div()
-                                .id("queue-refresh")
-                                .cursor_pointer()
-                                .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
-                                .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                            self.shortcut_button(
+                                "queue-refresh",
+                                &self.kl(KeyAction::Refresh),
+                                "refresh",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
                         )
                     })
                     .child(
-                        div()
-                            .id("queue-settings")
-                            .cursor_pointer()
-                            .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_settings(cx);
-                                cx.notify();
-                            })),
+                        self.shortcut_button(
+                            "queue-settings",
+                            &self.kl(KeyAction::Settings),
+                            "settings",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(cx);
+                            cx.notify();
+                        })),
                     )
                     .child(self.key_btn(
                         "queue-keys",
@@ -922,7 +988,18 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let t = &self.theme;
-        let whole = format!("{title}\n{}{}", meta.0, meta.1);
+        let list_width = if compact {
+            (self.win_w * 0.4).clamp(360., 520.)
+        } else {
+            (self.win_w - 20.).min(806.)
+        };
+        let room = list_width
+            - if compact { 106. } else { 118. }
+            - components::text_width(cx, &right, components::fs(13.), gpui::FontWeight::NORMAL)
+            - if draft { 55. } else { 0. };
+        let clipped =
+            components::text_width(cx, &title, components::fs(15.), gpui::FontWeight::SEMIBOLD)
+                > room;
         let id: gpui::ElementId = id.into();
         div().child(
             components::list_row_with(t, id, false, false)
@@ -939,9 +1016,6 @@ impl AppView {
                         }
                     }
                 }))
-                .when(can_be_cut(&whole), |d| {
-                    d.tooltip(components::tooltip(t, &whole, None))
-                })
                 .rounded(px(crate::settings::rr(if compact { 10. } else { 12. })))
                 .px(px(if compact { 10. } else { 12. }))
                 .py(px(if compact { 12. } else { 10. }))
@@ -949,7 +1023,7 @@ impl AppView {
                 .border_1()
                 .border_color(rgba(0))
                 .when(selected, |d| {
-                    d.bg(rgba(t.colors.glass_hover))
+                    d.bg(rgba(components::control_fill(t)))
                         .border_color(rgba(t.colors.hairline))
                 })
                 .child(avatar)
@@ -972,6 +1046,10 @@ impl AppView {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
+                                        .id("queue-row-title")
+                                        .when(clipped, |d| {
+                                            d.tooltip(components::tooltip(t, &title, None))
+                                        })
                                         .child(title),
                                 )
                                 .when(draft, |d| {

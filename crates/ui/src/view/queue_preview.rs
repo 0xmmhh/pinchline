@@ -465,7 +465,7 @@ impl AppView {
                     .items_center()
                     .gap(px(7.))
                     .font_family("OpenMono")
-                    .child(components::icon(Icon::GitPullRequest, 16., t.colors.brand))
+                    .child(components::icon(Icon::GitPullRequest, 16., t.colors.ink))
                     .child(format!("{}/{} #{}", pr.owner, pr.repo, pr.number)),
             )
             .child(
@@ -495,7 +495,7 @@ impl AppView {
                 .text_size(crate::components::fs(12.))
                 .child(label)
         };
-        let soft = t.colors.glass_hover;
+        let soft = components::control_fill(t);
         let mut chips = div().flex().flex_wrap().gap(px(6.));
         if let Some(it) = item {
             if it.section != QueueSection::Reviewed {
@@ -503,7 +503,7 @@ impl AppView {
                     QueueSection::WaitingForYou => chip(
                         "Waiting for you".into(),
                         t.colors.ink,
-                        components::with_alpha(t.colors.brand, 0x2e),
+                        components::with_alpha(t.colors.ink, 0x2e),
                     ),
                     s => chip(
                         queue::section_title(Some(s)).to_string(),
@@ -576,25 +576,7 @@ impl AppView {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(queue::plain_title(&title)),
             )
-            .child(chips)
-            .child({
-                let (label, color) = match entry.and_then(|p| p.ci) {
-                    Some(git::CiState::Passed) => ("CI passed", t.colors.success),
-                    Some(git::CiState::Failed) => ("CI failed", t.colors.deletion),
-                    Some(git::CiState::Pending) => ("CI pending", t.colors.muted),
-                    Some(git::CiState::NoChecks) => ("No CI checks", t.colors.muted),
-                    Some(git::CiState::Unavailable) => ("CI unavailable", t.colors.muted),
-                    None => ("Checking CI…", t.colors.muted),
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .text_size(components::fs(13.))
-                    .text_color(rgb(color))
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-                    .child(label)
-            })
+            .child(chips.child(ci_badge(t, entry.and_then(|p| p.ci))))
             .child(self.preview_ai_box(pr, cx))
             .child(
                 div()
@@ -614,7 +596,7 @@ impl AppView {
         if self.start_when_ready {
             return div()
                 .flex_none()
-                .h(px(69.))
+                .h(px(51.))
                 .border_t_1()
                 .border_color(rgba(t.colors.hairline))
                 .flex()
@@ -637,7 +619,7 @@ impl AppView {
         // Reserve the action width before truncating a long branch name.
         div()
             .flex_none()
-            .py(px(14.))
+            .py(px(10.))
             .border_t_1()
             .border_color(rgba(t.colors.hairline))
             .flex()
@@ -667,14 +649,11 @@ impl AppView {
                     t,
                     "preview-start",
                     ButtonKind::Primary,
-                    Some(Icon::ArrowRight),
-                    "Start the review",
+                    None,
+                    "Start review",
                     Some(&self.kl(KeyAction::Confirm)),
                 )
-                .h(px(40.))
-                .px(px(18.))
-                .rounded(px(crate::settings::pill()))
-                .text_size(crate::components::fs(16.))
+                .h(px(30.))
                 .on_click(cx.listener(|this, _, _, cx| this.dispatch(KeyAction::Confirm, cx))),
             )
     }
@@ -728,6 +707,8 @@ impl AppView {
                     let head = ready.head_sha.clone();
                     div()
                         .id(id)
+                        .focusable()
+                        .focus_visible(|s| s.bg(rgba(components::control_fill(t))))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -786,11 +767,21 @@ impl AppView {
                     };
                     Some(
                         link(("preview-step", i), Link::Step(h.id.clone()))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(crate::settings::rr(9.)))
                             .child(
                                 div()
                                     .flex_none()
                                     .text_size(components::fs(12.))
                                     .text_color(rgb(t.colors.muted))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .bg(rgb(t.colors.sunken2))
+                                    .px(px(7.))
+                                    .py(px(3.))
+                                    .rounded(px(6.))
+                                    .text_color(rgb(t.colors.ink))
                                     .child(format!("Step {}", i + 1)),
                             )
                             .child(
@@ -800,7 +791,11 @@ impl AppView {
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.))
-                                    .child(s.title.clone())
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .child(s.title.clone()),
+                                    )
                                     .when_some(scope, |d, p| {
                                         d.child(
                                             div()
@@ -858,7 +853,8 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(components::section_label(t, "Review steps"))
+                            .gap(px(6.))
+                            .child(components::suggested_steps(t))
                             .children(steps),
                     )
             }
@@ -907,8 +903,30 @@ impl AppView {
     }
 }
 
-/// A button in the brand's tint: the one action of a box, visible without
-/// shouting (the "Ask" button in the diff's footer looks the same).
+fn ci_badge(t: &Theme, state: Option<git::CiState>) -> gpui::Div {
+    use git::CiState::*;
+    let (label, icon, color) = match state {
+        Some(Passed) => ("CI passed", Some(Icon::CircleCheck), t.colors.success),
+        Some(Failed) => ("CI failed", Some(Icon::X), t.colors.deletion),
+        Some(Pending) => ("CI pending", Some(Icon::RefreshCw), t.colors.muted),
+        Some(NoChecks) => ("No CI checks", None, t.colors.muted),
+        Some(Unavailable) => ("CI unavailable", None, t.colors.muted),
+        None => ("Checking CI…", None, t.colors.muted),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(crate::settings::rr(6.)))
+        .bg(rgba(components::control_fill(t)))
+        .text_color(rgb(t.colors.ink))
+        .text_size(components::fs(12.))
+        .when_some(icon, |d, i| d.child(components::icon(i, 14., color)))
+        .child(label)
+}
+
 fn tint_button(t: &Theme, id: &'static str, label: &str, key: &str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -921,13 +939,13 @@ fn tint_button(t: &Theme, id: &'static str, label: &str, key: &str) -> gpui::Sta
         .gap(px(8.))
         .rounded(px(crate::settings::rr(8.)))
         .border_1()
-        .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
-        .bg(rgba(components::with_alpha(t.colors.brand, 0x1f)))
-        .hover(|s| s.bg(rgba(components::with_alpha(t.colors.brand, 0x33))))
+        .border_color(rgba(components::with_alpha(t.colors.ink, 0x59)))
+        .bg(rgba(components::with_alpha(t.colors.ink, 0x1f)))
+        .hover(|s| s.bg(rgba(components::with_alpha(t.colors.ink, 0x33))))
         .text_size(crate::components::fs(14.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(t.colors.ink))
-        .child(components::icon(Icon::Sparkles, 14., t.colors.brand))
+        .child(components::icon(Icon::Sparkles, 14., t.colors.ink))
         .child(label.to_string())
         .child(components::keycap(t, key.to_string()))
 }
