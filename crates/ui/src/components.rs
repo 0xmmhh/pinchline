@@ -70,6 +70,9 @@ pub fn take_spinner_seen() -> bool {
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
 /// strong hairline border, `sunken2` fill, faint text.
 pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
+    if !crate::settings::show_shortcuts() {
+        return div().hidden();
+    }
     // muted, not faint: a key hint is read at a glance (T-136)
     keycap_in(t, label, t.colors.muted)
 }
@@ -105,7 +108,7 @@ pub const KEYCAP_HEIGHT: f32 = 18.;
 pub fn mnemonic(t: &Theme, label: &str, show_key: bool) -> Div {
     let (key, rest) = split_mnemonic(label);
     let row = div().flex().items_center().gap(px(scale::spacing(1.)));
-    if !show_key || key.is_empty() {
+    if !show_key || !crate::settings::show_shortcuts() || key.is_empty() {
         return row.child(label.to_string());
     }
     row.child(keycap(t, key)).child(rest)
@@ -188,6 +191,7 @@ pub fn button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let key = key.filter(|_| crate::settings::show_shortcuts());
     let (frame, fg) = button_frame(t, id, kind, leading);
     frame
         .flex_none()
@@ -207,6 +211,7 @@ pub fn fitted_button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let key = key.filter(|_| crate::settings::show_shortcuts());
     let (head, rest) = match label.match_indices(' ').nth(1) {
         Some((at, _)) => label.split_at(at),
         None => (label, ""),
@@ -320,6 +325,10 @@ pub fn baseline_line_height(
     base * 2. - ts.ascent(id, size) + ts.descent(id, size)
 }
 
+pub fn primary_hover(t: &Theme) -> u32 {
+    shell::theme::mix(t.colors.ink, t.colors.surface, 0.12)
+}
+
 /// A button's body without its label: the fill, border, hover, the leading
 /// icon; and the colour of its text.
 fn button_frame(
@@ -332,7 +341,7 @@ fn button_frame(
     let (bg, hover, fg, border) = match kind {
         ButtonKind::Primary => (
             Some(rgb(c.ink)),
-            rgb(shell::theme::mix(c.ink, c.surface, 0.12)),
+            rgb(primary_hover(t)),
             c.surface,
             Some(rgb(c.ink)),
         ),

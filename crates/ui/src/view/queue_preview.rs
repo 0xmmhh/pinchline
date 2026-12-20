@@ -67,7 +67,6 @@ impl AppView {
             _ => None,
         };
         if selected != self.preview_for {
-            self.inline_collapsed = false;
             self.preview_for = selected.clone();
             if let Some(pr) = selected {
                 self.preview_load_cached(&pr);
@@ -744,7 +743,7 @@ impl AppView {
                         .items_center()
                         .gap(px(10.))
                         .px(px(6.))
-                        .py(px(8.))
+                        .py(px(4.))
                         .rounded(px(7.))
                         .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -806,9 +805,9 @@ impl AppView {
                                     .flex_none()
                                     .text_size(components::fs(12.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .min_w(px(44.))
+                                    .min_w(px(18.))
                                     .text_color(rgb(t.colors.ink))
-                                    .child(format!("Step {}", i + 1)),
+                                    .child((i + 1).to_string()),
                             )
                             .child(
                                 div()

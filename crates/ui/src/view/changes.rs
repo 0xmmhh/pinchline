@@ -115,7 +115,7 @@ impl AppView {
     /// It sits in the frame's footer and drops keys that do not fit, so it
     /// shows at every width (it floated over the code before).
     pub(super) fn key_bar_shown(&self) -> bool {
-        self.key_bar.unwrap_or(true)
+        self.key_bar.unwrap_or(true) && crate::settings::show_shortcuts()
     }
 
     /// What a step holds besides code: agent notes by kind, then your held

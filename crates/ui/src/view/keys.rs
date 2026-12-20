@@ -291,6 +291,7 @@ impl AppView {
                 | KeyAction::HalfPageUp
                 | KeyAction::GoTop
                 | KeyAction::GoBottom => {
+                    let previous = self.queue.selected_row_index();
                     match action {
                         KeyAction::MoveDown => self.queue.move_selection(1),
                         KeyAction::MoveUp => self.queue.move_selection(-1),
@@ -299,7 +300,9 @@ impl AppView {
                         KeyAction::GoTop => self.queue.move_selection(isize::MIN / 2),
                         _ => self.queue.move_selection(isize::MAX / 2),
                     }
-                    self.queue_follow_selection();
+                    if previous != self.queue.selected_row_index() {
+                        self.queue_follow_selection();
+                    }
                 }
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {

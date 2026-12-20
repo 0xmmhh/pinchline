@@ -197,7 +197,7 @@ impl AppView {
                             div()
                                 .absolute()
                                 .left_0()
-                                .top(px(chrome::TITLEBAR_HEIGHT))
+                                .top_0()
                                 .bottom_0()
                                 .w(px(1.))
                                 .bg(rgba(self.theme.colors.hairline_strong)),

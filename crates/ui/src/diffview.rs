@@ -985,10 +985,10 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                             "Use change".into(),
                                             "Replace draft code",
                                             "",
-                                            t.colors.brand_fg,
+                                            t.colors.surface,
                                         )
-                                        .bg(rgb(t.colors.accent))
-                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .bg(rgb(t.colors.ink))
+                                        .hover(|d| d.bg(rgb(components::primary_hover(t))))
                                         .on_click(
                                             |_, w, cx| {
                                                 crate::chrome::send(
@@ -1083,9 +1083,9 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                             "Add to review",
                                             Some("⌘↵"),
                                         ))
-                                        .bg(rgb(t.colors.accent))
-                                        .text_color(rgb(t.colors.brand_fg))
-                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .bg(rgb(t.colors.ink))
+                                        .text_color(rgb(t.colors.surface))
+                                        .hover(|d| d.bg(rgb(components::primary_hover(t))))
                                         .on_click(|_, w, cx| {
                                             crate::chrome::send(w, Box::new(AddToReview), cx)
                                         })

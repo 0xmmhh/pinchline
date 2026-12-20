@@ -3,8 +3,9 @@ use super::*;
 impl AppView {
     /// Scroll the queue so the selected row is on screen (T-124), from the
     /// rows' last painted places.
-    pub(super) fn queue_follow_selection(&self) {
+    pub(super) fn queue_follow_selection(&mut self) {
         if self.github && !self.queue_split() {
+            self.inline_collapsed = true;
             self.align_queue_row.set(true);
             return;
         }
@@ -692,6 +693,8 @@ impl AppView {
             .take()
             .then(|| self.queue.selected_row_index())
             .flatten();
+        let anchor = self.queue_anchor.take();
+        let selected = self.queue.selected_row_index();
         let rows_box = div()
             .on_children_prepainted({
                 let rows_at = self.queue_rows.clone();
@@ -700,12 +703,20 @@ impl AppView {
                 // list scrolls.
                 move |bounds, window, _| {
                     let dy = scroll.offset().y;
-                    // Opening another row moves every row below the previous
-                    // preview. Align using the newly laid out positions.
-                    if let Some(b) = align.and_then(|i| bounds.get(i)) {
+                    // If the previous preview was above the clicked row, compensate
+                    // for its removal so the disclosure stays under the pointer.
+                    if let Some(y) = anchor
+                        && let Some(b) = selected.and_then(|i| bounds.get(i))
+                        && y != b.top()
+                    {
                         let mut offset = scroll.offset();
-                        offset.y += scroll.bounds().top() + px(8.) - b.top();
+                        offset.y = (dy + y - b.top()).min(px(0.));
                         scroll.set_offset(offset);
+                        window.on_next_frame(|w, _| w.refresh());
+                    }
+                    // After collapsing, follow the new row only if it left the viewport.
+                    if let Some(b) = align.and_then(|i| bounds.get(i)) {
+                        keep_in_view(&scroll, *b);
                         window.on_next_frame(|w, _| w.refresh());
                     }
                     *rows_at.borrow_mut() = bounds
@@ -719,7 +730,9 @@ impl AppView {
             })
             .children(rows);
         let has_rows = self.queue.count() > 0 || self.queue.has_local;
-        let key_bar = if self.start_when_ready {
+        let key_bar = if !crate::settings::show_shortcuts() {
+            div().h(px(10.)).flex_none()
+        } else if self.start_when_ready {
             div().h(px(44.)).flex_none()
         } else {
             self.queue_key_bar(split, cx)
@@ -1028,8 +1041,14 @@ impl AppView {
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     if this.queue.select(&row) {
                         if inline {
+                            this.queue_anchor
+                                .set(this.queue.selected_row_index().and_then(|i| {
+                                    this.queue_rows
+                                        .borrow()
+                                        .get(i)
+                                        .map(|b| b.top() + this.queue_scroll.offset().y)
+                                }));
                             this.inline_collapsed = selected && !this.inline_collapsed;
-                            this.align_queue_row.set(true);
                             cx.notify();
                         } else if !compact || ev.click_count() >= 2 {
                             this.dispatch(KeyAction::Confirm, cx);

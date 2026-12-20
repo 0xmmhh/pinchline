@@ -57,6 +57,7 @@ pub enum Item {
     Palette,
     UiFont,
     CodeFont,
+    Shortcuts,
     PaneStyle,
     UiSize,
     CodeSize,
@@ -66,7 +67,7 @@ pub enum Item {
     WebAccess,
 }
 
-pub const ITEMS: [Item; 22] = [
+pub const ITEMS: [Item; 23] = [
     Item::Agent,
     Item::Model,
     Item::WebAccess,
@@ -83,6 +84,7 @@ pub const ITEMS: [Item; 22] = [
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
+    Item::Shortcuts,
     Item::PaneStyle,
     Item::UiSize,
     Item::CodeSize,
@@ -172,6 +174,7 @@ impl Item {
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
+            Item::Shortcuts => "Show keyboard shortcuts",
             Item::PaneStyle => "Pane separation",
             Item::UiSize => "Interface size",
             Item::CodeSize => "Code size",
@@ -207,11 +210,12 @@ impl Item {
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",
             Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
+            Item::Shortcuts => "Key hints on buttons and shortcut bars",
             Item::PaneStyle => "Space between the sidebar and the review workspace",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
-            Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
+            Item::Backdrop => "Liquid glass, solid colours, or a painted gradient",
             Item::Updates => {
                 "Once a day, download a newer Pinchline in the background; it is installed when you restart"
             }
@@ -503,6 +507,10 @@ impl Panel {
                 s.backdrop = Some(order[next].into());
                 true
             }
+            Item::Shortcuts => {
+                s.show_shortcuts = Some(s.show_shortcuts == Some(false));
+                true
+            }
             Item::Updates => {
                 s.check_updates = Some(s.check_updates == Some(false));
                 true
@@ -624,6 +632,7 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
+        Item::Shortcuts => on_off(Some(s.show_shortcuts != Some(false))),
         Item::Updates => on_off(Some(s.check_updates != Some(false))),
         Item::PrepareTop => on_off(Some(s.prepare_top != Some(false))),
         Item::WebAccess => {
@@ -677,27 +686,6 @@ fn arrow(
         })
         .on_click(move |_, _, cx| on(ev, cx))
         .child(glyph)
-}
-
-/// The panel: a card of rows over a dimmed screen. `field` is the text
-/// field of the row being edited (`panel.editing`).
-/// A footer key hint that is also a button.
-fn footer_btn(
-    id: &'static str,
-    t: &Theme,
-    cap: &str,
-    label: &str,
-    on: &Handler,
-    ev: Event,
-) -> gpui::Stateful<gpui::Div> {
-    let on = on.clone();
-    div()
-        .id(id)
-        .cursor_pointer()
-        .rounded(px(crate::settings::rr(6.)))
-        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-        .on_click(move |_, _, cx| on(ev, cx))
-        .child(components::hint(t, cap, label))
 }
 
 impl Panel {
@@ -1083,7 +1071,7 @@ pub fn render(
         });
     let search = on.clone();
     let close = on.clone();
-    let footer = on.clone();
+
     div()
         .absolute()
         .top_0()
@@ -1128,9 +1116,19 @@ pub fn render(
                         .child(
                             div()
                                 .id("settings-close")
+                                .group("shortcut")
+                                .rounded(px(7.))
+                                .px(px(8.))
+                                .py(px(5.))
                                 .cursor_pointer()
+                                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                                 .on_click(move |_, _, cx| close(Event::Close, cx))
-                                .child(components::hint(t, "esc", "close")),
+                                .child(
+                                    components::hint(t, "esc", "close")
+                                        .group_hover("shortcut", |d| {
+                                            d.text_color(rgb(t.colors.ink))
+                                        }),
+                                ),
                         ),
                 )
                 .child(
@@ -1193,68 +1191,13 @@ pub fn render(
                         .gap(px(2.))
                         .children(rows),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .text_size(crate::components::fs(13.))
-                        .text_color(rgb(t.colors.faint))
-                        .child(match &panel.error {
-                            Some(e) => div()
-                                .text_color(rgb(t.colors.deletion))
-                                .child(format!("Could not save: {e}")),
-                            None => div(),
-                        })
-                        .child(if let Some(c) = &panel.choices {
-                            div()
-                                .flex()
-                                .gap(px(14.))
-                                .items_center()
-                                .when(c.state == ListState::Ready, |d| {
-                                    d.child(components::hint(t, "↑ ↓", "move"))
-                                        .child(components::hint(t, "↵", "choose"))
-                                })
-                                .when(c.state == ListState::Failed, |d| {
-                                    d.child(components::hint(t, "↵", "retry"))
-                                })
-                                .child(components::hint(t, "esc", "dismiss"))
-                        } else {
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .justify_end()
-                                .gap(px(14.))
-                                .child(footer_btn(
-                                    "settings-search",
-                                    t,
-                                    "/",
-                                    "search",
-                                    &footer,
-                                    Event::Search,
-                                ))
-                                .child(components::hint(t, "j k", "pick"))
-                                .child(components::hint(t, "h l", "change"))
-                                .child(footer_btn(
-                                    "settings-file",
-                                    t,
-                                    "e",
-                                    "edit the file",
-                                    &footer,
-                                    Event::OpenFile,
-                                ))
-                                .child(footer_btn(
-                                    "settings-setup",
-                                    t,
-                                    "w",
-                                    "setup",
-                                    &footer,
-                                    Event::Setup,
-                                ))
-                        }),
-                ),
+                .when_some(panel.error.as_ref(), |d, e| {
+                    d.child(
+                        div()
+                            .text_color(rgb(t.colors.deletion))
+                            .child(format!("Could not save: {e}")),
+                    )
+                }),
         )
         .when_some(panel.choices.as_ref(), |d, c| {
             d.child(choice_list(t, panel, c, height, on))
@@ -1392,7 +1335,7 @@ mod tests {
         assert!(names.contains(&Item::Model));
         assert!(!names.contains(&Item::Palette));
         // Words are matched apart, in any case, in the value too.
-        p.query = "THEME fili".into();
+        p.query = "THEME cursor".into();
         assert_eq!(p.visible(&s).len(), 1);
         p.query = "zzz".into();
         assert!(p.visible(&s).is_empty());
@@ -1406,10 +1349,23 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_hints_default_on_and_round_trip() {
+        let p = panel();
+        let mut s = plain();
+        assert_eq!(value(&s, Item::Shortcuts), "On");
+        assert!(p.change(&mut s, Item::Shortcuts, 1));
+        let mut saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(value(&saved, Item::Shortcuts), "Off");
+        assert!(p.change(&mut saved, Item::Shortcuts, -1));
+        assert_eq!(value(&saved, Item::Shortcuts), "On");
+    }
+
+    #[test]
     fn the_palette_cycles_through_all_of_them() {
         let p = Panel::new(&[], vec![]);
         let mut s = plain();
-        assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark");
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark");
         let n = shell::theme::catalog().len();
         let mut seen = vec![value(&s, Item::Palette)];
         for _ in 1..n {
@@ -1420,9 +1376,9 @@ mod tests {
         seen.dedup();
         assert_eq!(seen.len(), n);
         p.change(&mut s, Item::Palette, 1);
-        assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark", "it wraps");
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark", "it wraps");
         p.change(&mut s, Item::Palette, -1);
-        assert_eq!(value(&s, Item::Palette), "Rosé Pine Dawn");
+        assert_eq!(value(&s, Item::Palette), "GitHub Light");
     }
 
     #[test]

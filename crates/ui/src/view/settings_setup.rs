@@ -601,7 +601,7 @@ impl AppView {
                                 .min_w(px(40.))
                                 .flex()
                                 .justify_end()
-                                .child(self.keycap(&cap))
+                                .child(components::keycap_in(t, cap, t.colors.muted))
                         })
                         .into_any_element(),
                 );

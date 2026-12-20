@@ -239,7 +239,7 @@ impl AppView {
                     .id(("summary-note", index))
                     .cursor_pointer()
                     .px(px(10.))
-                    .py(px(11.))
+                    .py(px(6.))
                     .rounded(px(crate::settings::rr(8.)))
                     .border_1()
                     .border_color(if on {
