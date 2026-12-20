@@ -43,7 +43,9 @@ irm https://github.com/0xmmhh/pinchline/releases/latest/download/install.ps1 | i
 
 ### Start in the queue
 
-Select a pull request to see its description, CI status and changed lines. When a summary is ready, select a finding to jump to the line or a suggested step to open its diff. In a narrow window, click a row to expand its details in place. The arrow keys move the selection and leave the next preview closed.
+Select a pull request to see its description, CI status and changed lines. When a summary is ready, select a finding to jump to the line or a suggested step to open its diff.
+
+In a narrow window, use ↑ and ↓ to move between pull requests. Click a row or press <kbd>Space</kbd> to show or hide its details. Moving to another row closes the preview. Press <kbd>Enter</kbd> to start the review with or without the preview open.
 
 ![Review queue with a failed CI check, three findings and two suggested steps for a retry change](docs/img/queue.png)
 
@@ -81,6 +83,7 @@ On Windows, use <kbd>Ctrl</kbd> in place of <kbd>⌘</kbd>. Press <kbd>?</kbd> f
 | --- | --- |
 | Move through the queue or diff | `J` / `K` or `↓` / `↑` |
 | Filter the queue · refresh | `/` · `R` |
+| Toggle the preview in a narrow queue | `Space` |
 | Start the selected review · return to the queue | `Enter` · `Q` |
 | Open a local repository · open a PR link | `Shift O` · `⌘ L` |
 | Next unreviewed step · previous step | `⌘ J` · `⌘ K` |
