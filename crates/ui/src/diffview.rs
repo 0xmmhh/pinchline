@@ -1608,7 +1608,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .gap_2()
         .px_3()
         .when(collapsed && focused, |d| d.bg(rgba(t.colors.glass_subtle)))
-        .when_some(cx.on_row.clone().filter(|_| !cx.typing), |d, on| {
+        .when_some(cx.on_row.clone(), |d, on| {
             d.child(
                 div()
                     .id(("hdr-toggle", target))
@@ -1650,7 +1650,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .child(
             div()
                 .id(("file-path", target))
-                .when_some(cx.on_row.clone().filter(|_| !cx.typing), |d, on| {
+                .when_some(cx.on_row.clone(), |d, on| {
                     d.cursor_pointer()
                         .on_click(move |_, _, app| on(RowAction::Toggle(target), app))
                 })
@@ -1757,7 +1757,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .text_color(rgb(t.diff.del_rail))
                             .child(format!("−{dels}")),
                     )
-                    .when_some(cx.on_row.clone().filter(|_| !cx.typing), |d, on| {
+                    .when_some(cx.on_row.clone(), |d, on| {
                         d.child(
                             div()
                                 .id(("file-reviewed", target))

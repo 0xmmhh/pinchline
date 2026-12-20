@@ -26,7 +26,12 @@ impl AppView {
             self.line_cur = 0;
             self.ext_cur = None;
         }
-        self.dispatch(key, cx);
+        // A file control targets the diff even when the Ask input owns the keys.
+        if self.composing == Some(Field::Ask) {
+            self.workspace_key(key);
+        } else {
+            self.dispatch(key, cx);
+        }
         cx.notify();
     }
 

@@ -1586,7 +1586,10 @@ impl AppView {
                 marks
             },
             avatar: Some(&|login, size| self.user_avatar(login, size)),
-            on_row: self.row_handler.clone(),
+            on_row: self
+                .row_handler
+                .clone()
+                .filter(|_| matches!(self.composing, None | Some(Field::Ask))),
             typing: self.composing.is_some(),
             note_body: Some(&|text, full| self.note_markdown(text, full)),
             note_keys: diffview::NoteKeys {
