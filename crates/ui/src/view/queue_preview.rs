@@ -10,8 +10,7 @@ use crate::session::{ReadyPlan, load_ready};
 
 /// How long the cursor rests on a row before GitHub is asked about it.
 const SETTLE: Duration = Duration::from_millis(150);
-/// The preview needs this much room beside the list; narrower, the list
-/// stands alone.
+/// The preview needs this much room beside the list; narrower windows show it inline.
 pub(super) const SPLIT_MIN_W: f32 = 940.;
 
 /// What the preview knows about one PR.
@@ -21,13 +20,27 @@ pub(super) struct Preview {
     pub ready: Option<ReadyPlan>,
     /// GitHub was asked this run (the cache may be older).
     pub fetched: bool,
+    pub(super) ci: Option<git::CiState>,
     pub fetching: bool,
+    pub(super) generation: u64,
     pub error: Option<String>,
+}
+
+pub(super) struct PreviewJump {
+    pr: PrRef,
+    head: String,
+    link: Link,
+}
+
+#[derive(Clone)]
+enum Link {
+    Step(String),
+    Finding(agent::Note),
 }
 
 /// Where the agent's part of a PR stands.
 enum Ai<'a> {
-    Ready(&'a agent::Plan),
+    Ready(&'a ReadyPlan),
     /// Made for an older head: the PR got commits since.
     Outdated,
     CheckingOut,
@@ -46,7 +59,7 @@ impl AppView {
     /// Called every frame on the queue: follow the selected row, and start
     /// the automatic preparation once the queue has loaded.
     pub(super) fn preview_follow(&mut self, cx: &mut Context<Self>) {
-        if !self.queue_split() {
+        if !self.github {
             return;
         }
         let selected = match self.queue.target() {
@@ -124,25 +137,63 @@ impl AppView {
             return;
         }
         p.fetching = true;
+        let generation = p.generation;
+        // Older cached summaries predate file labels. Recover them from the
+        // local clone without checking out a PR or starting another agent.
+        let legacy = p
+            .ready
+            .as_ref()
+            .filter(|r| r.paths.is_empty())
+            .map(|r| r.head_sha.clone());
         let ask = pr.clone();
-        let job = cx
-            .background_executor()
-            .spawn(async move { GithubRest::new(SystemRunner).pr_detail(&ask) });
+        let job = cx.background_executor().spawn(async move {
+            let (detail, ci) = GithubRest::new(SystemRunner).pr_preview(&ask)?;
+            let paths = legacy
+                .filter(|head| *head == detail.head_sha)
+                .and_then(|_| {
+                    let root = crate::settings::workspace()?;
+                    let git = git::LocalGit::new(SystemRunner);
+                    let repo = git.repo_dir(&root, &ask);
+                    let patch = git
+                        .pr_diff(&repo, &detail.base_sha, &detail.head_sha)
+                        .ok()?;
+                    Some(
+                        diff::parse_unified_diff(&patch)
+                            .into_iter()
+                            .map(|h| (h.id.0, h.path))
+                            .collect(),
+                    )
+                });
+            Ok::<_, git::GitError>((detail, ci, paths))
+        });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
                 let Some(p) = view.previews.get_mut(&pr.key()) else {
                     return;
                 };
+                if p.generation != generation {
+                    return;
+                }
                 p.fetching = false;
                 p.fetched = true;
                 match result {
-                    Ok(d) => {
+                    Ok((d, ci, paths)) => {
+                        if let (Some(ready), Some(paths)) = (&mut p.ready, paths)
+                            && ready.head_sha == d.head_sha
+                            && ready.paths.is_empty()
+                        {
+                            ready.paths = paths;
+                        }
+                        p.ci = Some(ci);
                         let _ = JsonCache::new(JsonCache::default_dir()).save(&detail_key(&pr), &d);
                         p.detail = Some(d);
                         p.error = None;
                     }
-                    Err(e) => p.error = Some(queue::friendly_error(&e.to_string())),
+                    Err(e) => {
+                        p.ci = Some(git::CiState::Unavailable);
+                        p.error = Some(queue::friendly_error(&e.to_string()));
+                    }
                 }
                 view.preview_fetched(&pr, cx);
                 cx.notify();
@@ -172,6 +223,51 @@ impl AppView {
             .is_some_and(|r| r.head_sha == detail.head_sha)
     }
 
+    pub(super) fn can_generate_summary(&self) -> bool {
+        matches!(self.queue.target(), Some(Target::Pr(pr)) if matches!(self.preview_ai(&pr),Ai::NotPrepared | Ai::Outdated | Ai::Failed(_)))
+    }
+
+    pub(super) fn follow_preview_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(jump) = self.preview_jump.take() else {
+            return;
+        };
+        if self.s.planned_by_agent
+            && self
+                .s
+                .pr
+                .as_ref()
+                .is_some_and(|d| d.pr == jump.pr && d.head_sha == jump.head)
+        {
+            self.close_summary();
+            match jump.link {
+                Link::Step(id) => {
+                    if let Some(i) = self
+                        .s
+                        .steps
+                        .iter()
+                        .position(|step| step.hunks.iter().any(|&h| self.s.hunks[h].id.0 == id))
+                    {
+                        self.go_step(i as isize - self.nav.step as isize);
+                        return;
+                    }
+                }
+                Link::Finding(note) => {
+                    if let Some(i) = self.s.notes.iter().position(|n| {
+                        n.hunk_id == note.hunk_id && n.line == note.line && n.text == note.text
+                    }) && self.s.note_pos(&self.s.notes[i]).is_some()
+                    {
+                        self.open_ai_note(i, cx);
+                        return;
+                    }
+                }
+            }
+        }
+        self.show_toast(
+            "The review changed. Open the updated summary to select this item.".into(),
+            cx,
+        );
+    }
+
     /// `a`: the agent prepares the selected PR while you stay here.
     pub(super) fn prepare_selected(&mut self, cx: &mut Context<Self>) {
         let Some(Target::Pr(pr)) = self.queue.target() else {
@@ -180,6 +276,9 @@ impl AppView {
         };
         if !self.agent_available() {
             self.show_toast("Set up an agent in Settings first".into(), cx);
+            return;
+        }
+        if !self.can_generate_summary() {
             return;
         }
         self.prepare_when_fetched = Some(pr.clone());
@@ -242,7 +341,7 @@ impl AppView {
         if let Some(r) = ready
             && head.is_none_or(|h| h == r.head_sha)
         {
-            return Ai::Ready(&r.plan);
+            return Ai::Ready(r);
         }
         match &self.prepare {
             Prepare::Running(p) if p == pr => return Ai::CheckingOut,
@@ -334,6 +433,30 @@ impl AppView {
             )
     }
 
+    pub(super) fn github_action(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        components::fitted_button(
+            cx,
+            &self.theme,
+            "preview-github",
+            ButtonKind::Ghost,
+            Some(Icon::Github),
+            "Open on GitHub",
+            Some(&self.kl(KeyAction::OpenOnGithub)),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.dispatch(KeyAction::OpenOnGithub, cx)))
+    }
+
+    pub(super) fn inline_preview(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .px(px(10.))
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.preview_pr(pr, cx))
+            .child(self.preview_start(cx))
+    }
+
     fn preview_pr(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let now = std::time::SystemTime::now()
@@ -365,7 +488,7 @@ impl AppView {
                     .items_center()
                     .gap(px(7.))
                     .font_family("OpenMono")
-                    .child(components::icon(Icon::GitPullRequest, 16., t.colors.brand))
+                    .child(components::icon(Icon::GitPullRequest, 16., t.colors.ink))
                     .child(format!("{}/{} #{}", pr.owner, pr.repo, pr.number)),
             )
             .child(
@@ -395,21 +518,23 @@ impl AppView {
                 .text_size(crate::components::fs(12.))
                 .child(label)
         };
-        let soft = t.colors.glass_hover;
+        let soft = components::control_fill(t);
         let mut chips = div().flex().flex_wrap().gap(px(6.));
         if let Some(it) = item {
-            chips = chips.child(match it.section {
-                QueueSection::WaitingForYou => chip(
-                    "Waiting for you".into(),
-                    t.colors.ink,
-                    components::with_alpha(t.colors.brand, 0x2e),
-                ),
-                s => chip(
-                    queue::section_title(Some(s)).to_string(),
-                    t.colors.muted,
-                    soft,
-                ),
-            });
+            if it.section != QueueSection::Reviewed {
+                chips = chips.child(match it.section {
+                    QueueSection::WaitingForYou => chip(
+                        "Waiting for you".into(),
+                        t.colors.ink,
+                        components::with_alpha(t.colors.ink, 0x2e),
+                    ),
+                    s => chip(
+                        queue::section_title(Some(s)).to_string(),
+                        t.colors.muted,
+                        soft,
+                    ),
+                });
+            }
             if it.is_draft {
                 chips = chips.child(chip("Draft".into(), t.colors.muted, soft));
             }
@@ -466,15 +591,23 @@ impl AppView {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(meta)
+            .when(self.queue_split(), |d| {
+                d.child(meta).child(
+                    div()
+                        .text_size(crate::components::fs(24.))
+                        .line_height(crate::components::fs(30.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(queue::plain_title(&title)),
+                )
+            })
             .child(
-                div()
-                    .text_size(crate::components::fs(24.))
-                    .line_height(crate::components::fs(30.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(queue::plain_title(&title)),
+                chips
+                    .items_center()
+                    .child(ci_badge(t, entry.and_then(|p| p.ci)))
+                    .when(!self.queue_split(), |d| {
+                        d.child(div().flex_1()).child(self.github_action(cx))
+                    }),
             )
-            .child(chips)
             .child(self.preview_ai_box(pr, cx))
             .child(
                 div()
@@ -486,15 +619,13 @@ impl AppView {
             )
     }
 
-    /// "Start the review", at the right at the foot of the preview
-    /// as on the description page (user, 2026-12-15); "Open on GitHub" is in
-    /// the top bar.
+    /// Start the review at the foot of either preview.
     fn preview_start(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         if self.start_when_ready {
             return div()
                 .flex_none()
-                .h(px(69.))
+                .h(px(51.))
                 .border_t_1()
                 .border_color(rgba(t.colors.hairline))
                 .flex()
@@ -517,11 +648,11 @@ impl AppView {
         // Reserve the action width before truncating a long branch name.
         div()
             .flex_none()
-            .py(px(14.))
+            .py(px(10.))
             .border_t_1()
             .border_color(rgba(t.colors.hairline))
             .flex()
-            .px(px(20.))
+            .px(px(if self.queue_split() { 20. } else { 0. }))
             .items_center()
             .gap(px(12.))
             .child(
@@ -547,14 +678,11 @@ impl AppView {
                     t,
                     "preview-start",
                     ButtonKind::Primary,
-                    Some(Icon::ArrowRight),
-                    "Start the review",
+                    None,
+                    "Start review",
                     Some(&self.kl(KeyAction::Confirm)),
                 )
-                .h(px(40.))
-                .px(px(18.))
-                .rounded(px(crate::settings::pill()))
-                .text_size(crate::components::fs(16.))
+                .h(px(30.))
                 .on_click(cx.listener(|this, _, _, cx| this.dispatch(KeyAction::Confirm, cx))),
             )
     }
@@ -600,65 +728,156 @@ impl AppView {
             )
         };
         match self.preview_ai(pr) {
-            Ai::Ready(plan) => {
-                let counts = self.plan_note_counts(plan);
-                boxed()
-                    .px(px(16.))
-                    .py(px(14.))
+            Ai::Ready(ready) => {
+                let plan = &ready.plan;
+                let path = |id: &str| ready.paths.get(id).cloned();
+                let link = |id, target: Link| {
+                    let pr = pr.clone();
+                    let head = ready.head_sha.clone();
+                    div()
+                        .id(id)
+                        .focusable()
+                        .focus_visible(|s| s.bg(rgba(components::control_fill(t))))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(6.))
+                        .py(px(4.))
+                        .rounded(px(7.))
+                        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_with_jump(
+                                Target::Pr(pr.clone()),
+                                Some(PreviewJump {
+                                    pr: pr.clone(),
+                                    head: head.clone(),
+                                    link: target.clone(),
+                                }),
+                                cx,
+                            );
+                        }))
+                };
+                let findings = plan.notes.iter().enumerate().map(|(i, n)| {
+                    let color = self.note_color(super::changes::note_group(&n.tag));
+                    let location = path(&n.hunk_id)
+                        .map(|p| {
+                            format!("{}:{}", p.rsplit('/').next().unwrap_or(&p), n.line.number)
+                        })
+                        .unwrap_or_else(|| format!("Line {}", n.line.number));
+                    link(("preview-note", i), Link::Finding(n.clone()))
+                        .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(super::changes::note_headline(n)),
+                        )
+                        .child(
+                            div()
+                                .text_size(components::fs(12.))
+                                .text_color(rgb(t.colors.muted))
+                                .font_family(diffview::mono())
+                                .child(location),
+                        )
+                        .child(components::icon(Icon::ChevronRight, 14., t.colors.muted))
+                });
+                let steps = plan.steps.iter().enumerate().filter_map(|(i, s)| {
+                    let h = s.hunks.first()?;
+                    let files = s
+                        .hunks
+                        .iter()
+                        .filter_map(|h| path(&h.id))
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let scope = match files.len() {
+                        0 => None,
+                        1 => files.into_iter().next(),
+                        n => Some(format!("{n} files")),
+                    };
+                    Some(
+                        link(("preview-step", i), Link::Step(h.id.clone()))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .px(px(11.))
+                            .py(px(5.))
+                            .rounded(px(crate::settings::rr(9.)))
+                            .child(
+                                components::step_number()
+                                    .text_color(rgb(t.colors.ink))
+                                    .child((i + 1).to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .child(s.title.clone()),
+                                    )
+                                    .when_some(scope, |d, p| {
+                                        d.child(
+                                            div()
+                                                .truncate()
+                                                .font_family(diffview::mono())
+                                                .text_size(components::fs(12.))
+                                                .text_color(rgb(t.colors.muted))
+                                                .child(p),
+                                        )
+                                    }),
+                            )
+                            .child(components::icon(Icon::ChevronRight, 14., t.colors.muted)),
+                    )
+                });
+                div()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
                     .child(
-                        div()
+                        boxed()
+                            .px(px(16.))
+                            .py(px(12.))
                             .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(components::icon(Icon::Sparkles, 16., t.colors.brand))
+                            .flex_col()
+                            .gap(px(9.))
                             .child(
-                                div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("AI summary"),
-                            )
-                            .child(div().flex_1())
-                            .children(counts.into_iter().map(|(n, label, color)| {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
-                                    .text_size(crate::components::fs(13.))
-                                    .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                                    .gap(px(8.))
+                                    .child(components::icon(Icon::Sparkles, 16., t.colors.ink))
                                     .child(
                                         div()
-                                            .text_color(rgb(t.colors.muted))
-                                            .child(format!("{n} {label}")),
-                                    )
-                            })),
-                    )
-                    .when(!plan.summary.trim().is_empty(), |d| {
-                        d.child(self.render_markdown(&markdown::parse(&plan.summary)))
-                    })
-                    .child(div().flex().flex_col().gap(px(9.)).children(
-                        plan.steps.iter().enumerate().map(|(i, s)| {
-                            div()
-                                .flex()
-                                .gap(px(10.))
-                                .child(
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("AI summary"),
+                                    ),
+                            )
+                            .when(!plan.summary.trim().is_empty(), |d| {
+                                d.child(self.render_markdown(&markdown::parse(&plan.summary)))
+                            })
+                            .when(!plan.notes.is_empty(), |d| {
+                                d.child(
                                     div()
-                                        .size(px(22.))
+                                        .border_t_1()
+                                        .border_color(rgba(t.colors.hairline))
+                                        .pt(px(9.))
                                         .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(6.))
-                                        .bg(rgba(t.colors.glass_hover))
-                                        .font_family("OpenMono")
-                                        .text_size(components::fs(12.))
-                                        .flex_none()
-                                        .text_color(rgb(t.colors.faint))
-                                        .child((i + 1).to_string()),
+                                        .flex_col()
+                                        .child(components::section_label(t, "Findings"))
+                                        .children(findings),
                                 )
-                                .child(div().flex_1().min_w_0().child(s.title.clone()))
-                        }),
-                    ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(components::suggested_steps(t))
+                            .children(steps),
+                    )
             }
             Ai::NotPrepared => row(
                 muted("No AI summary yet".into()),
@@ -703,32 +922,32 @@ impl AppView {
             ),
         }
     }
-
-    /// A plan's notes by kind: how many, the kind's name, its colour.
-    fn plan_note_counts(&self, plan: &agent::Plan) -> Vec<(usize, String, u32)> {
-        let mut counts = [0usize; super::changes::NOTE_GROUPS.len()];
-        for n in &plan.notes {
-            counts[super::changes::note_group(&n.tag)] += 1;
-        }
-        counts
-            .into_iter()
-            .enumerate()
-            .filter(|&(_, n)| n > 0)
-            .map(|(g, n)| {
-                let (_, many, one) = super::changes::NOTE_GROUPS[g];
-                let label = if n == 1 {
-                    one.to_string()
-                } else {
-                    many.to_lowercase()
-                };
-                (n, label, self.note_color(g))
-            })
-            .collect()
-    }
 }
 
-/// A button in the brand's tint: the one action of a box, visible without
-/// shouting (the "Ask" button in the diff's footer looks the same).
+fn ci_badge(t: &Theme, state: Option<git::CiState>) -> gpui::Div {
+    use git::CiState::*;
+    let (label, icon, color) = match state {
+        Some(Passed) => ("CI passed", Some(Icon::CircleCheck), t.colors.success),
+        Some(Failed) => ("CI failed", Some(Icon::X), t.colors.deletion),
+        Some(Pending) => ("CI pending", Some(Icon::RefreshCw), t.colors.muted),
+        Some(NoChecks) => ("No CI checks", None, t.colors.muted),
+        Some(Unavailable) => ("CI unavailable", None, t.colors.muted),
+        None => ("Checking CI…", None, t.colors.muted),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(crate::settings::rr(6.)))
+        .bg(rgba(components::control_fill(t)))
+        .text_color(rgb(t.colors.ink))
+        .text_size(components::fs(12.))
+        .when_some(icon, |d, i| d.child(components::icon(i, 14., color)))
+        .child(label)
+}
+
 fn tint_button(t: &Theme, id: &'static str, label: &str, key: &str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -741,13 +960,13 @@ fn tint_button(t: &Theme, id: &'static str, label: &str, key: &str) -> gpui::Sta
         .gap(px(8.))
         .rounded(px(crate::settings::rr(8.)))
         .border_1()
-        .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
-        .bg(rgba(components::with_alpha(t.colors.brand, 0x1f)))
-        .hover(|s| s.bg(rgba(components::with_alpha(t.colors.brand, 0x33))))
+        .border_color(rgba(components::with_alpha(t.colors.ink, 0x59)))
+        .bg(rgba(components::with_alpha(t.colors.ink, 0x1f)))
+        .hover(|s| s.bg(rgba(components::with_alpha(t.colors.ink, 0x33))))
         .text_size(crate::components::fs(14.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(t.colors.ink))
-        .child(components::icon(Icon::Sparkles, 14., t.colors.brand))
+        .child(components::icon(Icon::Sparkles, 14., t.colors.ink))
         .child(label.to_string())
         .child(components::keycap(t, key.to_string()))
 }

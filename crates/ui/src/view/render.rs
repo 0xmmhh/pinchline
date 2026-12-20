@@ -71,7 +71,7 @@ impl AppView {
         } else {
             16.
         };
-        if workspace && self.compact_review() {
+        if workspace && self.compact_review() && !self.ask_open {
             let step = self.nav.step;
             let total = self.s.steps.len();
             let disabled = self.composing.is_some();
@@ -87,7 +87,6 @@ impl AppView {
                             .when(!enabled || disabled, |d| d.opacity(0.35))
                             .when(enabled && !disabled, |d| {
                                 d.on_click(cx.listener(move |v, _, _, cx| {
-                                    v.close_overlay_ask();
                                     v.go_step(delta);
                                     cx.notify()
                                 }))
@@ -198,7 +197,12 @@ impl AppView {
         if workspace {
             return div()
                 .absolute()
-                .top_0()
+                // macOS centers its 14-point window buttons at y = 21.
+                .top(px(if cfg!(target_os = "macos") {
+                    21. - chrome::TITLEBAR_HEIGHT / 2.
+                } else {
+                    0.
+                }))
                 .left(px(left))
                 .right(px(right))
                 .h(px(chrome::TITLEBAR_HEIGHT))
@@ -218,7 +222,9 @@ impl AppView {
                     "Review queue",
                     KeyAction::BackToQueue,
                     cx,
-                ));
+                ))
+                .child(div().flex_1())
+                .child(self.review_tools(cx));
         }
         div()
             .absolute()
@@ -229,21 +235,6 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(5.))
-            .child(chrome::no_drag(
-                div()
-                    .id("home-logo")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(gpui::img("AppIcon.svg").size(px(32.)))
-                    .child(
-                        div()
-                            .text_size(components::fs(15.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Pinchline"),
-                    ),
-            ))
             .child(div().flex_1())
             .child(self.toolbar_action(
                 "title-commands",
@@ -485,7 +476,7 @@ impl AppView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &AskBackAct, _w, cx| {
-                this.dispatch(KeyAction::Cancel, cx);
+                this.close_ask();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &VisualYankAct, _w, cx| {
@@ -622,6 +613,7 @@ impl AppView {
                     &crate::settings::get(),
                     field,
                     &self.settings_scroll,
+                    self.win_h,
                     self.settings_handler.as_ref().expect("set in new"),
                 ))
             })

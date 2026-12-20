@@ -702,7 +702,7 @@ impl AppView {
                                 .py(px(10.))
                                 .rounded(px(crate::settings::rr(8.)))
                                 .border_1()
-                                .border_color(rgb(t.colors.brand))
+                                .border_color(rgb(t.colors.ink))
                                 .child(components::icon(Icon::Search, 16., t.colors.muted))
                                 .child(
                                     div()

@@ -379,6 +379,14 @@ impl AppView {
             .detach();
             self.ask_field = Some(field);
         }
+        if self.ask_draft_anchor.is_some()
+            && self
+                .ask_field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).value().trim().is_empty())
+        {
+            self.ask_draft_anchor = None;
+        }
         if let Some(a) = self.ask_field.clone()
             && std::mem::take(&mut self.clear_ask)
         {
@@ -653,6 +661,10 @@ impl AppView {
                     "Delete",
                     None,
                 ))
+                .hover(|d| {
+                    d.bg(rgba(components::with_alpha(t.colors.deletion, 0x22)))
+                        .text_color(rgb(t.colors.deletion))
+                })
                 .on_click(move |_, w, cx| {
                     crate::chrome::send(w, Box::new(AskDeleteComment(id)), cx)
                 }),
@@ -1221,103 +1233,122 @@ impl AppView {
                     .when_some(self.reply.as_ref(), |d, reply| {
                         d.child(Textarea::new(reply))
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(8.))
-                            .flex_wrap()
-                            .text_size(crate::components::fs(14.))
-                            .text_color(rgb(t.colors.muted))
-                            .map(|d| {
-                                if self.posting {
-                                    d.child(format!("{} Posting…", components::spinner()))
-                                } else {
-                                    // T-117: replies go into a picked thread.
-                                    let place = self.thread_sel.and_then(|i| {
-                                        self.thread_places().get(i).map(|(_, _, p)| p.clone())
-                                    });
-                                    let target = match &place {
-                                        Some(p) => format!(
-                                            "reply on {}",
-                                            queue::middle(
-                                                p,
-                                                if self.win_w < 720. { 15 } else { 36 }
-                                            )
-                                        ),
-                                        None => "comment on GitHub".to_string(),
-                                    };
-                                    if self.composing == Some(Field::Reply) {
-                                        d.child(
-                                            components::button(
-                                                t,
-                                                "reply-cancel",
-                                                ButtonKind::Secondary,
-                                                None,
-                                                "Cancel",
-                                                Some("esc"),
-                                            )
-                                            .on_click(
-                                                |_, w, cx| {
-                                                    crate::chrome::send(w, Box::new(CancelAct), cx)
-                                                },
-                                            ),
-                                        )
-                                        .child(
-                                            components::button(
-                                                t,
-                                                "reply-send",
-                                                ButtonKind::Primary,
-                                                None,
-                                                &format!(
-                                                    "{} {target}",
-                                                    if self.reply_error.is_some() {
-                                                        "Retry"
-                                                    } else {
-                                                        "Send"
-                                                    }
+                    .when(
+                        self.posting
+                            || self.composing == Some(Field::Reply)
+                            || crate::settings::show_shortcuts(),
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(8.))
+                                    .flex_wrap()
+                                    .text_size(crate::components::fs(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .map(|d| {
+                                        if self.posting {
+                                            d.child(format!("{} Posting…", components::spinner()))
+                                        } else {
+                                            // T-117: replies go into a picked thread.
+                                            let place = self.thread_sel.and_then(|i| {
+                                                self.thread_places()
+                                                    .get(i)
+                                                    .map(|(_, _, p)| p.clone())
+                                            });
+                                            let target = match &place {
+                                                Some(p) => format!(
+                                                    "reply on {}",
+                                                    queue::middle(
+                                                        p,
+                                                        if self.win_w < 720. { 15 } else { 36 }
+                                                    )
                                                 ),
-                                                Some("⌘↵"),
-                                            )
-                                            .on_click(
-                                                |_, w, cx| {
-                                                    crate::chrome::send(w, Box::new(SendReply), cx)
-                                                },
-                                            ),
-                                        )
-                                    } else {
-                                        d.child(self.act_btn(
-                                            "reply-start",
-                                            "↵",
-                                            if place.is_some() {
-                                                "reply in thread"
+                                                None => "comment on GitHub".to_string(),
+                                            };
+                                            if self.composing == Some(Field::Reply) {
+                                                d.child(
+                                                    components::button(
+                                                        t,
+                                                        "reply-cancel",
+                                                        ButtonKind::Secondary,
+                                                        None,
+                                                        "Cancel",
+                                                        Some("esc"),
+                                                    )
+                                                    .on_click(|_, w, cx| {
+                                                        crate::chrome::send(
+                                                            w,
+                                                            Box::new(CancelAct),
+                                                            cx,
+                                                        )
+                                                    }),
+                                                )
+                                                .child(
+                                                    components::button(
+                                                        t,
+                                                        "reply-send",
+                                                        ButtonKind::Primary,
+                                                        None,
+                                                        &format!(
+                                                            "{} {target}",
+                                                            if self.reply_error.is_some() {
+                                                                "Retry"
+                                                            } else {
+                                                                "Send"
+                                                            }
+                                                        ),
+                                                        Some("⌘↵"),
+                                                    )
+                                                    .on_click(|_, w, cx| {
+                                                        crate::chrome::send(
+                                                            w,
+                                                            Box::new(SendReply),
+                                                            cx,
+                                                        )
+                                                    }),
+                                                )
                                             } else {
-                                                "reply"
-                                            },
-                                            || Box::new(ConfirmAct),
-                                        ))
-                                        .child(self.act_btn(
-                                            "next-thread",
-                                            &self.kl2(KeyAction::NextThread, KeyAction::PrevThread),
-                                            "threads",
-                                            || Box::new(NextThreadAct),
-                                        ))
-                                        .when(place.is_some(), |d| {
-                                            d.child(self.act_btn(
-                                                "whole-conversation",
-                                                "esc",
-                                                "whole conversation",
-                                                || Box::new(CancelAct),
-                                            ))
-                                        })
-                                        .child(self.hint(
-                                            &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
-                                            "scroll",
-                                        ))
-                                    }
-                                }
-                            }),
+                                                d.child(self.act_btn(
+                                                    "reply-start",
+                                                    "↵",
+                                                    if place.is_some() {
+                                                        "reply in thread"
+                                                    } else {
+                                                        "reply"
+                                                    },
+                                                    || Box::new(ConfirmAct),
+                                                ))
+                                                .child(self.act_btn(
+                                                    "next-thread",
+                                                    &self.kl2(
+                                                        KeyAction::NextThread,
+                                                        KeyAction::PrevThread,
+                                                    ),
+                                                    "threads",
+                                                    || Box::new(NextThreadAct),
+                                                ))
+                                                .when(place.is_some(), |d| {
+                                                    d.child(self.act_btn(
+                                                        "whole-conversation",
+                                                        "esc",
+                                                        "whole conversation",
+                                                        || Box::new(CancelAct),
+                                                    ))
+                                                })
+                                                .child(self.hint(
+                                                    &self.kl2(
+                                                        KeyAction::MoveDown,
+                                                        KeyAction::MoveUp,
+                                                    ),
+                                                    "scroll",
+                                                ))
+                                            }
+                                        }
+                                    }),
+                            )
+                        },
                     ),
             )
     }

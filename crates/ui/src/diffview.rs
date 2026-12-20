@@ -197,7 +197,6 @@ pub enum Hidden {
 
 /// Everything the cards of one step share.
 pub struct Ctx<'a> {
-    pub compact: bool,
     pub s: &'a Session,
     pub hunks: &'a [HunkState<'a>],
     /// Step-local hunk and line of the cursor; `None` while the step leaves.
@@ -986,10 +985,10 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                             "Use change".into(),
                                             "Replace draft code",
                                             "",
-                                            t.colors.brand_fg,
+                                            t.colors.surface,
                                         )
-                                        .bg(rgb(t.colors.accent))
-                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .bg(rgb(t.colors.ink))
+                                        .hover(|d| d.bg(rgb(components::primary_hover(t))))
                                         .on_click(
                                             |_, w, cx| {
                                                 crate::chrome::send(
@@ -1084,9 +1083,9 @@ fn composer_row(t: &Theme, cx: &Ctx, full: f32) -> gpui::Div {
                                             "Add to review",
                                             Some("⌘↵"),
                                         ))
-                                        .bg(rgb(t.colors.accent))
-                                        .text_color(rgb(t.colors.brand_fg))
-                                        .hover(|d| d.bg(rgb(t.colors.accent_hover)))
+                                        .bg(rgb(t.colors.ink))
+                                        .text_color(rgb(t.colors.surface))
+                                        .hover(|d| d.bg(rgb(components::primary_hover(t))))
                                         .on_click(|_, w, cx| {
                                             crate::chrome::send(w, Box::new(AddToReview), cx)
                                         })
@@ -1587,12 +1586,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .map(|(d, f)| (format!("{d}/"), f.to_string()))
         .unwrap_or((String::new(), card.path.clone()));
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
-    // The card's focus, eased (M4): its key chips fade with it.
-    let focused = card
-        .hunks
-        .iter()
-        .map(|&i| cx.hunks[i].focus_mix)
-        .fold(0., f32::max);
+    let focused = card.hunks.iter().any(|&i| cx.hunks[i].focus_mix > 0.);
     // The change the card's buttons act on: its only one, else the one
     // under the cursor.
     let target = cx
@@ -1601,14 +1595,10 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .filter(|h| card.hunks.contains(h))
         .or_else(|| card.hunks.first().copied())
         .unwrap_or(0);
-    let approved = only.is_some_and(|s| s.approved);
     let collapsed = only.is_some_and(|s| s.collapsed);
     let category = only
         .filter(|s| s.collapsed && !s.approved)
         .and_then(|s| s.category);
-    // T-124: a folded row (approved, low risk) has no code to carry the
-    // cursor, so the row itself takes a mint outline and tint while focused.
-    let row_focus = if collapsed { focused } else { 0. };
     div()
         .relative()
         .h(px(HEADER_H))
@@ -1617,46 +1607,30 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .items_center()
         .gap_2()
         .px_3()
-        // A folded row opens when you click it (its key is space); the
-        // buttons after it sit on top of this.
-        .when_some(cx.on_row.clone().filter(|_| collapsed), |d, on| {
+        .when(collapsed && focused, |d| d.bg(rgba(t.colors.glass_subtle)))
+        .when_some(cx.on_row.clone(), |d, on| {
             d.child(
                 div()
                     .id(("hdr-toggle", target))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
+                    .flex_none()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
+                    .rounded(px(5.))
+                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                    .child(components::icon(
+                        if collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        },
+                        16.,
+                        t.colors.ink,
+                    ))
                     .on_click(move |_, _, app| on(RowAction::Toggle(target), app)),
             )
-        })
-        .when(row_focus > 0.01, |d| {
-            // One curve with the frame around the row (minus its border), so
-            // the outline and the tint do not show two different corners.
-            d.rounded(px(crate::settings::rr(scale::RADIUS_2XL) - 1.))
-                .bg(rgba(mix_rgba(
-                    0,
-                    components::with_alpha(t.colors.accent_border, 0x26),
-                    row_focus,
-                )))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(crate::settings::rr(scale::RADIUS_2XL) - 1.))
-                        .border_1()
-                        .border_color(rgba(mix_rgba(
-                            0,
-                            components::with_alpha(t.colors.accent_border, 0xff),
-                            row_focus,
-                        ))),
-                )
-        })
-        .when(approved && collapsed, |d| {
-            d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
         })
         // The file's status in the colour git readers expect: amber changed,
         // green added, red deleted, accent renamed (T-135).
@@ -1675,6 +1649,11 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         // file name, and never pushes the card's actions away (T-123).
         .child(
             div()
+                .id(("file-path", target))
+                .when_some(cx.on_row.clone(), |d, on| {
+                    d.cursor_pointer()
+                        .on_click(move |_, _, app| on(RowAction::Toggle(target), app))
+                })
                 .font_family(mono())
                 .text_sm()
                 .flex()
@@ -1778,60 +1757,44 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .text_color(rgb(t.diff.del_rail))
                             .child(format!("−{dels}")),
                     )
-                    .when_some(
-                        cx.on_row.clone().filter(|_| cx.compact && !cx.typing),
-                        |d, on| {
-                            d.child(
-                                div()
-                                    .id(("compact-reviewed", target))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .gap(px(5.))
-                                    .items_center()
-                                    .px(px(6.))
-                                    .py(px(4.))
-                                    .rounded(px(6.))
-                                    .hover(|s| s.bg(rgba(t.colors.glass_hover)))
-                                    .text_color(rgb(if reviewed {
-                                        t.colors.success
-                                    } else {
-                                        t.colors.muted
-                                    }))
-                                    .child(components::icon(
-                                        Icon::Check,
-                                        14.,
-                                        if reviewed {
-                                            t.colors.success
-                                        } else {
-                                            t.colors.muted
-                                        },
-                                    ))
-                                    .child(if reviewed {
-                                        "Reviewed"
-                                    } else {
-                                        "Mark reviewed"
-                                    })
-                                    .on_click(move |_, _, app| {
-                                        on(RowAction::Review(target, reviewed), app)
-                                    }),
-                            )
-                        },
-                    ),
-            )
-        })
-        // A state, not buttons: the keys for this change are in the footer
-        // (user, 2026-12-15: the header's buttons repeated them).
-        .when(approved && !cx.compact, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(crate::components::fs(12.))
-                    .text_color(rgb(t.colors.success))
-                    .child(components::icon(Icon::Check, 13., t.colors.success))
-                    .child("Reviewed"),
+                    .when_some(cx.on_row.clone(), |d, on| {
+                        d.child(
+                            div()
+                                .id(("file-reviewed", target))
+                                .cursor_pointer()
+                                .flex()
+                                .gap(px(5.))
+                                .items_center()
+                                .px(px(6.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .hover(|s| s.bg(rgba(t.colors.glass_hover)))
+                                .text_color(rgb(if reviewed {
+                                    t.colors.success
+                                } else {
+                                    t.colors.muted
+                                }))
+                                .child(if reviewed {
+                                    components::icon(Icon::Check, 14., t.colors.success)
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .size(px(12.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(rgb(t.colors.muted))
+                                        .into_any_element()
+                                })
+                                .child(if reviewed {
+                                    "Reviewed"
+                                } else {
+                                    "Mark reviewed"
+                                })
+                                .on_click(move |_, _, app| {
+                                    on(RowAction::Review(target, reviewed), app)
+                                }),
+                        )
+                    }),
             )
         })
 }

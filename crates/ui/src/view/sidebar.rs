@@ -1,5 +1,7 @@
 use super::*;
 
+const OVERVIEW_HEIGHT: f32 = 34.;
+
 impl AppView {
     /// A back / forward arrow (sidebar toolbar and rail); greyed out when
     /// there is nowhere to go.
@@ -50,23 +52,19 @@ impl AppView {
 
     /// Room for the full sidebar beside the diff (and the Ask panel).
     pub(super) fn sidebar_room(&self) -> bool {
-        let ask = self.ask_open;
-        !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
+        !self.narrow && (!self.ask_open || self.win_w - self.sidebar_w() - self.ask_width() >= 460.)
     }
 
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     pub(super) fn sidebar_shown(&self) -> bool {
-        self.sidebar && self.sidebar_room()
+        self.summary_docked() || (self.sidebar && self.sidebar_room())
     }
 
     /// Toggle between the sidebar and the step rail. Narrow windows use an overlay.
     pub(super) fn toggle_sidebar(&mut self) {
         if self.summary_open {
-            let overlay = !self.sidebar_shown();
             self.close_summary();
-            if overlay {
-                return;
-            }
+            return;
         }
         if self.sidebar_room() {
             self.sidebar = !self.sidebar;
@@ -77,9 +75,12 @@ impl AppView {
 
     /// The sidebar's width for this window (T-120).
     pub(super) fn sidebar_w(&self) -> f32 {
+        if self.summary_docked() {
+            return summary_width(self.win_w, self.ask_width());
+        }
         (self.win_w * 0.24)
             .clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
-            .min(self.win_w)
+            .min((self.win_w - self.ask_width() - 12.).max(0.))
     }
 
     /// `login`'s GitHub picture, or the letter avatar until it is downloaded.
@@ -148,14 +149,7 @@ impl AppView {
                 )
             },
         );
-        let summary = self.summary_open
-            && matches!(
-                self.nav.screen,
-                Screen::Workspace {
-                    tab: Tab::Changes,
-                    ..
-                }
-            );
+        let summary = self.summary_docked();
         let split = crate::settings::get().pane_style.as_deref() == Some("split");
         let steps = self
             .s
@@ -178,36 +172,28 @@ impl AppView {
                 };
                 div()
                     .id(("step", i))
+                    .focusable()
+                    .focus_visible(|s| s.border_color(rgb(t.colors.muted)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.go_step(i as isize - this.nav.step as isize);
                         cx.notify();
                     }))
                     .flex()
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .px(px(10.))
                     .pt(px(10.))
                     .pb(px(8.))
                     .rounded(px(crate::settings::rr(10.)))
                     .border_1()
-                    .bg(rgba(fade(
-                        components::with_alpha(t.colors.accent, 0x30),
-                        hl,
-                    )))
+                    .bg(rgba(fade(components::control_fill(t), hl)))
+                    .when(!cur, |d| d.hover(|d| d.bg(rgba(t.colors.glass_subtle))))
                     .border_color(rgba(fade(t.colors.hairline, hl)))
                     .child(
-                        div()
-                            .size(px(22.))
-                            .flex_none()
-                            // Slightly rounded like the app's buttons, not a
-                            // circle (user, 2026-12-06).
+                        components::step_number()
                             .rounded(px(crate::settings::rr(6.)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(crate::components::fs(13.))
                             .bg(rgba(components::with_alpha(
-                                t.colors.accent,
+                                t.colors.ink,
                                 (255. * hl).round() as u8,
                             )))
                             .text_color(rgba(diffview::mix_rgba(
@@ -219,7 +205,7 @@ impl AppView {
                                     },
                                     0xff,
                                 ),
-                                0xffffffff,
+                                components::with_alpha(t.colors.surface, 0xff),
                                 hl,
                             )))
                             .child(if complete {
@@ -246,6 +232,7 @@ impl AppView {
                                             .min_w_0()
                                             .overflow_hidden()
                                             .line_clamp(2)
+                                            .line_height(components::fs(22.))
                                             .text_ellipsis()
                                             .text_size(components::fs(14.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
@@ -296,21 +283,69 @@ impl AppView {
                     )
             })
             .collect::<Vec<_>>();
-        div()
+        if self.side_overlay && self.ask_open {
+            return div()
+                .w(px(self.sidebar_w()))
+                .h_full()
+                .pt(px(self.workspace_top_inset()))
+                .px(px(10.))
+                .pb(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .px(px(8.))
+                        .child(components::suggested_steps(t))
+                        .child(
+                            components::icon_button(t, "steps-close", Icon::X, false).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.dispatch(KeyAction::ToggleSidebar, cx)
+                                }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("overlay-steps")
+                        .track_scroll(&self.steps_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(steps),
+                );
+        }
+        let panel = div()
             .w(px(self.sidebar_w()))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .pt(px(if self.compact_review() {
-                self.workspace_top_inset()
-            } else {
-                let top = if split && self.sidebar_shown() {
-                    -1.
+            .pt(px({
+                // Split panes already sit below the title bar. Center the return
+                // control on the tab row, or align with the compact diff edge.
+                let outer = if split && self.sidebar_shown() {
+                    chrome::TITLEBAR_HEIGHT + 1.
                 } else {
-                    chrome::TITLEBAR_HEIGHT
+                    0.
                 };
-                top + (workspace::REVIEW_HEADER_H - scale::CONTROL_MD) / 2.
+                let height = if summary {
+                    OVERVIEW_HEIGHT
+                } else {
+                    scale::CONTROL_MD
+                };
+                let center = if self.compact_review() && !self.ask_open {
+                    0.
+                } else {
+                    (workspace::REVIEW_HEADER_H - height) / 2.
+                };
+                self.workspace_top_inset() - outer + center
             }))
             .px(px(12.))
             .pb(px(10.))
@@ -321,7 +356,13 @@ impl AppView {
                     .border_1()
                     .border_color(rgba(t.colors.hairline))
                     .bg(rgb(t.colors.surface))
-            })
+            });
+        if summary {
+            return panel
+                .child(self.overview_row(true))
+                .child(self.render_summary_pane(cx));
+        }
+        panel
             .child(
                 div()
                     .flex_none()
@@ -467,36 +508,27 @@ impl AppView {
                         }
                     }),
             )
-            .child(self.overview_row(summary))
-            .map(|d| {
-                if summary {
-                    d.child(self.render_summary_pane(cx))
-                } else {
-                    d.child(
-                        div()
-                            .px(px(6.))
-                            .text_size(components::fs(11.))
-                            .text_color(rgb(t.colors.muted))
-                            .child("REVIEW STEPS"),
-                    )
-                    .child(
-                        div()
-                            .id("steps")
-                            .relative()
-                            .track_scroll(&self.steps_scroll)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .children(steps),
-                    )
-                }
-            })
+            .child(self.overview_row(false))
+            .child(components::suggested_steps(t).px(px(6.)).pt(px(4.)))
+            .child(
+                div()
+                    .id("steps")
+                    .relative()
+                    .track_scroll(&self.steps_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .children(steps),
+            )
             .child(
                 div()
                     .id("sidebar-file")
+                    .min_h(px(30.))
+                    .rounded(px(7.))
+                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                     .cursor_pointer()
                     .flex_none()
                     .px(px(8.))
@@ -532,18 +564,13 @@ impl AppView {
                             .child(self.viewer.clone().unwrap_or_else(|| "Settings".into())),
                     )
                     .child(
-                        components::icon_button(
-                            t,
-                            "sidebar-settings",
-                            Icon::SlidersHorizontal,
-                            false,
-                        )
-                        .tooltip(components::tooltip(
-                            t,
-                            "Settings",
-                            Some(&self.kl(KeyAction::Settings)),
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                        components::icon_button(t, "sidebar-settings", Icon::Settings, false)
+                            .tooltip(components::tooltip(
+                                t,
+                                "Settings",
+                                Some(&self.kl(KeyAction::Settings)),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     ),
             )
     }
@@ -567,8 +594,7 @@ impl AppView {
                 .justify_center()
                 .text_size(crate::components::fs(13.))
                 .when(cur, |d| {
-                    d.bg(rgb(t.colors.accent))
-                        .text_color(rgb(t.colors.brand_fg))
+                    d.bg(rgb(t.colors.ink)).text_color(rgb(t.colors.surface))
                 })
                 .when(!cur, |d| {
                     d.text_color(rgb(if complete {
@@ -600,7 +626,7 @@ impl AppView {
             .pt(px(
                 chrome::TITLEBAR_HEIGHT + (workspace::REVIEW_HEADER_H - 26.) / 2.
             ))
-            .pb(px(12.))
+            .pb(px(11.))
             .bg(rgba(t.colors.panel))
             .child(gpui::img("AppIcon.svg").size(px(26.)))
             .child(
@@ -622,7 +648,7 @@ impl AppView {
                     .children(steps),
             )
             .child(
-                components::icon_button(t, "rail-settings", Icon::SlidersHorizontal, false)
+                components::icon_button(t, "rail-settings", Icon::Settings, false)
                     .tooltip(components::tooltip(t, "Settings", None))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
             )
@@ -631,19 +657,19 @@ impl AppView {
     /// One toggle for the step list and summary, with note counts by category.
     fn overview_row(&self, summary: bool) -> gpui::Div {
         let t = &self.theme;
-        let marks = self.note_counts();
+        let marks = if summary { vec![] } else { self.note_counts() };
         div().child(
             div()
                 .id("read-description")
                 .cursor_pointer()
                 .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
-                .h(px(34.))
+                .h(px(OVERVIEW_HEIGHT))
                 .px(px(10.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(crate::settings::rr(8.)))
-                .bg(rgba(components::with_alpha(t.colors.brand, 0x24)))
+                .bg(rgb(t.colors.sunken2))
                 .border_1()
                 .border_color(rgba(t.colors.hairline))
                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
@@ -655,7 +681,7 @@ impl AppView {
                         Icon::Sparkles
                     },
                     16.,
-                    t.colors.brand,
+                    t.colors.ink,
                 ))
                 .child(
                     div()
@@ -663,7 +689,9 @@ impl AppView {
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(t.colors.ink))
-                        .child(if summary {
+                        .child(if summary && !(self.sidebar && self.sidebar_room()) {
+                            "Close summary"
+                        } else if summary {
                             "Back to steps"
                         } else {
                             "AI summary"
@@ -681,5 +709,31 @@ impl AppView {
                 }))
                 .child(components::keycap(t, self.kl(KeyAction::ReadDescription))),
         )
+    }
+}
+
+fn summary_width(window: f32, ask: f32) -> f32 {
+    (window * 0.24)
+        .clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+        .min((window - ask - 460.).max(212.))
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    #[test]
+    fn dock_matches_steps_when_they_fit() {
+        for (window, ask) in [(860., 0.), (1160., 414.), (1440., 414.), (1920., 0.)] {
+            assert_eq!(
+                summary_width(window, ask),
+                (window * 0.24).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+            );
+        }
+    }
+    #[test]
+    fn leaves_space_for_code_on_compact_windows() {
+        for (window, ask) in [(620., 0.), (840., 302.), (950., 342.)] {
+            assert!(window - ask - summary_width(window, ask) >= 320.);
+        }
     }
 }

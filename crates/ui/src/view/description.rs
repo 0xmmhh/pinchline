@@ -371,11 +371,7 @@ impl AppView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("Review steps"),
-            )
+            .child(components::suggested_steps(t))
             .when(session.steps.is_empty(), |d| {
                 d.child("No changes to review.")
             })

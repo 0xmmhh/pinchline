@@ -320,6 +320,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Insert, &["cmd-."], KeyAction::StopAsk),
     // ⌘I closes Ask from inside its field too (and opens it from any field).
     (Mode::Insert, &["cmd-i"], KeyAction::AskAgent),
+    (Mode::Insert, &["cmd-b"], KeyAction::ToggleSidebar),
     // ⌥⌘← / ⌥⌘→ move the keys between the diff and the Ask field, also
     // while typing (plain ⌘ / ⌥ arrows move the text cursor there).
     (Mode::Insert, &["alt-cmd-left"], KeyAction::FocusDiff),
@@ -406,7 +407,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::FocusAsk, "Keys to the Ask field"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
             (KeyAction::ToggleSidebar, "Toggle sidebar"),
-            (KeyAction::ReadDescription, "AI summary and description"),
+            (KeyAction::ReadDescription, "AI summary and findings"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
             (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::ToggleWrap, "Wrap long lines / scroll sideways"),
@@ -746,7 +747,8 @@ impl Keymap {
         }
     }
 
-    fn single(&self, mode: Mode, key: &Key) -> Option<KeyAction> {
+    /// A modified shortcut can take precedence over a text editor binding.
+    pub fn single(&self, mode: Mode, key: &Key) -> Option<KeyAction> {
         self.bindings
             .iter()
             .find_map(|(binding_mode, keys, action)| {
@@ -1026,6 +1028,10 @@ mod tests {
         assert_eq!(
             press(&mut km, Mode::Normal, "shift-/", 0),
             acts(&[KeyAction::Help])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Insert, "cmd-b", 0),
+            acts(&[KeyAction::ToggleSidebar])
         );
         assert_eq!(
             press(&mut km, Mode::Normal, "cmd-b", 0),
@@ -1344,7 +1350,7 @@ mod tests {
                     ("⌥⌘→", "Keys to the Ask field"),
                     ("⌘.", "Stop the agent's answer"),
                     ("⌘B", "Toggle sidebar"),
-                    ("d", "AI summary and description"),
+                    ("d", "AI summary and findings"),
                     ("gd", "Draft your PR's description"),
                     ("s", "Unified / split view"),
                     ("zw", "Wrap long lines / scroll sideways"),

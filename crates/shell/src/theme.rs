@@ -192,17 +192,15 @@ impl Theme {
         crate::ported::build(crate::ported::default_theme())
     }
 
-    /// The "Solid" look: opaque VS Code (Dark+/Light+) greys instead of
-    /// glass. The palette keeps its accent and syntax colours.
+    /// Use opaque layers derived from the chosen palette.
     pub fn solid(mut self) -> Self {
-        let dark = self.appearance == Appearance::Dark;
         let c = &mut self.colors;
-        // (editor, side bar, raised, hover, selected, border)
-        let (editor, side, raised, hover, selected, border) = if dark {
-            (0x1e1e1e, 0x252526, 0x2d2d30, 0x2a2d2e, 0x37373d, 0x3c3c3c)
-        } else {
-            (0xffffff, 0xf3f3f3, 0xececec, 0xe8e8e8, 0xe4e6f1, 0xd4d4d4)
-        };
+        let editor = c.surface;
+        let side = c.sunken;
+        let raised = c.sunken2;
+        let hover = mix(editor, c.ink, 0.06);
+        let selected = mix(editor, c.ink, 0.12);
+        let border = mix(editor, c.ink, 0.16);
         let opaque = |v: u32| (v << 8) | 0xff;
         c.surface = side;
         c.sunken = editor;
@@ -775,15 +773,22 @@ mod tests {
             catalog().iter().any(|p| p.appearance == Appearance::Light),
             "light themes stay"
         );
-        assert!(catalog().len() >= 20, "a real choice of themes");
+        assert_eq!(
+            ids,
+            [
+                "cursor-dark",
+                "cute-cupcake",
+                "dracula",
+                "github-light",
+                "omarchy"
+            ]
+        );
+        assert_eq!(resolve_id("removed-theme"), "cursor-dark");
         for p in catalog() {
             let t = Theme::palette(p.id);
             assert_eq!(t.appearance, p.appearance);
             let c = &t.colors;
             if crate::ported::find(p.id).is_some() {
-                // The authors' colours are kept as they are (a pink accent is
-                // 2.9:1 on cream; Omarchy's text on its added line is 4.49):
-                // only the text itself is held to AA.
                 for bg in [c.surface, c.sunken, c.code_bg] {
                     assert!(contrast(c.ink, bg) >= 4.5, "{}: ink on {bg:#08x}", p.id);
                 }

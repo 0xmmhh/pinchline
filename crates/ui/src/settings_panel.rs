@@ -57,6 +57,7 @@ pub enum Item {
     Palette,
     UiFont,
     CodeFont,
+    Shortcuts,
     PaneStyle,
     UiSize,
     CodeSize,
@@ -66,7 +67,7 @@ pub enum Item {
     WebAccess,
 }
 
-pub const ITEMS: [Item; 22] = [
+pub const ITEMS: [Item; 23] = [
     Item::Agent,
     Item::Model,
     Item::WebAccess,
@@ -83,6 +84,7 @@ pub const ITEMS: [Item; 22] = [
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
+    Item::Shortcuts,
     Item::PaneStyle,
     Item::UiSize,
     Item::CodeSize,
@@ -172,6 +174,7 @@ impl Item {
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
+            Item::Shortcuts => "Show keyboard shortcuts",
             Item::PaneStyle => "Pane separation",
             Item::UiSize => "Interface size",
             Item::CodeSize => "Code size",
@@ -207,11 +210,12 @@ impl Item {
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code. More: install any font, it shows up here",
             Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
+            Item::Shortcuts => "Key hints on buttons and shortcut bars",
             Item::PaneStyle => "Space between the sidebar and the review workspace",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
-            Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
+            Item::Backdrop => "Liquid glass, solid colours, or a painted gradient",
             Item::Updates => {
                 "Once a day, download a newer Pinchline in the background; it is installed when you restart"
             }
@@ -222,15 +226,63 @@ impl Item {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ListState {
+    Loading,
+    Ready,
+    Failed,
+}
+
 pub struct Choices {
     pub item: Item,
-    pub selected: usize,
+    /// Provider index of the persisted value, independent of the filtered cursor.
+    pub saved: Option<usize>,
+    pub active: usize,
     pub models: Vec<agent::acp::Model>,
-    pub message: String,
+    pub query: String,
+    pub state: ListState,
     pub request: std::sync::Arc<()>,
 }
 
+impl Choices {
+    fn len(&self, panel: &Panel) -> usize {
+        match (self.state, self.item) {
+            (ListState::Ready, Item::Agent) => panel.agents.len(),
+            (ListState::Ready, _) => self.models.len() + 1,
+            _ => 0,
+        }
+    }
+
+    pub fn searchable(&self, panel: &Panel) -> bool {
+        self.len(panel) > 8
+    }
+
+    fn label<'a>(&'a self, panel: &'a Panel, index: usize) -> &'a str {
+        if self.item == Item::Agent {
+            panel.agents[index].0
+        } else if index == 0 {
+            "Agent default"
+        } else {
+            &self.models[index - 1].name
+        }
+    }
+
+    pub fn matches(&self, panel: &Panel) -> Vec<usize> {
+        self.matching_indices(panel, &self.query)
+    }
+
+    fn matching_indices(&self, panel: &Panel, query: &str) -> Vec<usize> {
+        let q = query.trim().to_lowercase();
+        (0..self.len(panel))
+            .filter(|&i| q.is_empty() || self.label(panel, i).to_lowercase().contains(&q))
+            .collect()
+    }
+}
+
+type Anchor = Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+
 pub struct Panel {
+    anchors: [Anchor; 2],
     pub choice_scroll: gpui::ScrollHandle,
     pub choices: Option<Choices>,
     pub model_name: Option<String>,
@@ -270,6 +322,7 @@ impl Panel {
             agents,
             choices: None,
             choice_scroll: gpui::ScrollHandle::new(),
+            anchors: Default::default(),
             model_name: None,
             editing: None,
             error: None,
@@ -454,6 +507,10 @@ impl Panel {
                 s.backdrop = Some(order[next].into());
                 true
             }
+            Item::Shortcuts => {
+                s.show_shortcuts = Some(s.show_shortcuts == Some(false));
+                true
+            }
             Item::Updates => {
                 s.check_updates = Some(s.check_updates == Some(false));
                 true
@@ -501,7 +558,7 @@ pub fn value(s: &Settings, item: Item) -> String {
             .agent_model
             .clone()
             .or_else(|| settings::model_of(&value(s, Item::Agent)))
-            .unwrap_or_else(|| "Agent's default".into()),
+            .unwrap_or_else(|| "Agent default".into()),
         Item::Explain => s
             .explain
             .as_deref()
@@ -575,6 +632,7 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
+        Item::Shortcuts => on_off(Some(s.show_shortcuts != Some(false))),
         Item::Updates => on_off(Some(s.check_updates != Some(false))),
         Item::PrepareTop => on_off(Some(s.prepare_top != Some(false))),
         Item::WebAccess => {
@@ -593,6 +651,7 @@ pub enum Event {
     Select(usize),
     Choose(Item),
     Pick(usize),
+    Highlight(usize),
     Back,
     Change(usize, i32),
     /// Edit the text row at this index.
@@ -629,33 +688,20 @@ fn arrow(
         .child(glyph)
 }
 
-/// The panel: a card of rows over a dimmed screen. `field` is the text
-/// field of the row being edited (`panel.editing`).
-/// A footer key hint that is also a button.
-fn footer_btn(
-    id: &'static str,
-    t: &Theme,
-    cap: &str,
-    label: &str,
-    on: &Handler,
-    ev: Event,
-) -> gpui::Stateful<gpui::Div> {
-    let on = on.clone();
-    div()
-        .id(id)
-        .cursor_pointer()
-        .rounded(px(crate::settings::rr(6.)))
-        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-        .on_click(move |_, _, cx| on(ev, cx))
-        .child(components::hint(t, cap, label))
-}
-
 impl Panel {
-    pub fn choices_len(&self, item: Item) -> usize {
-        if item == Item::Agent {
-            self.agents.len()
-        } else {
-            self.choices.as_ref().map_or(1, |c| c.models.len() + 1)
+    pub fn filter_choices(&mut self, query: String) {
+        let Some(c) = &self.choices else {
+            return;
+        };
+        let cursor = c
+            .matching_indices(self, &query)
+            .iter()
+            .position(|&i| Some(i) == c.saved)
+            .unwrap_or(0);
+        if let Some(c) = &mut self.choices {
+            c.query = query;
+            c.active = cursor;
+            self.choice_scroll.scroll_to_item(cursor);
         }
     }
 
@@ -663,6 +709,9 @@ impl Panel {
         let Some(c) = self.choices.as_ref() else {
             return false;
         };
+        if c.state != ListState::Ready {
+            return false;
+        }
         if c.item == Item::Agent {
             let Some((_, cmd)) = self.agents.get(index) else {
                 return false;
@@ -690,65 +739,160 @@ impl Panel {
     }
 }
 
-fn choice_list(t: &Theme, panel: &Panel, choices: &Choices, on: &Handler) -> gpui::Div {
-    div()
-        .flex_none()
-        .w_full()
-        .mt(px(4.))
+/// Keep the list attached to the control, even when the settings rows scroll.
+fn menu_space(above: f32, below: f32, desired: f32) -> (bool, f32) {
+    let up = below < desired && above > below;
+    (up, desired.min(if up { above } else { below }).max(0.))
+}
+
+fn choice_list(
+    t: &Theme,
+    panel: &Panel,
+    c: &Choices,
+    height: f32,
+    on: &Handler,
+) -> impl IntoElement {
+    let field = panel.anchors[usize::from(c.item == Item::Model)].get();
+    let matches = c.matches(panel);
+    let search = c.searchable(panel);
+    let message = match c.state {
+        ListState::Loading => Some("Loading models…"),
+        ListState::Failed => Some("Models unavailable."),
+        _ if search && matches.is_empty() => Some("No matching options"),
+        _ if c.item == Item::Model && c.models.is_empty() => Some("No models reported."),
+        _ if matches.is_empty() => Some("No agents found. Open Setup."),
+        _ => None,
+    };
+    let row = f32::from(components::fs(14.)) + 16.;
+    let fixed =
+        10. + if search { row + 6. } else { 0. } + if message.is_some() { row + 4. } else { 0. };
+    let (up, room) = menu_space(
+        f32::from(field.top()) - 10.,
+        height - f32::from(field.bottom()) - 10.,
+        fixed + row * matches.len().min(7) as f32,
+    );
+    let dismiss = on.clone();
+    let retry = on.clone();
+    let menu = div()
+        .absolute()
+        .left(field.left())
+        .w(field.size.width)
+        .when(up, |d| d.bottom(px(height) - field.top() + px(2.)))
+        .when(!up, |d| d.top(field.bottom() + px(2.)))
+        .id("setting-menu")
+        .occlude()
+        .on_click(|_, _, cx| cx.stop_propagation())
         .p(px(4.))
-        .rounded(px(8.))
+        .rounded(px(10.))
         .border_1()
         .border_color(rgba(t.colors.hairline_strong))
-        .bg(rgb(t.colors.sunken))
+        .bg(rgb(t.colors.sunken2))
+        .shadow_lg()
         .text_size(components::fs(14.))
         .text_color(rgb(t.colors.ink))
-        .when(!choices.message.is_empty(), |d| {
+        .when(search, |d| {
             d.child(
                 div()
+                    .flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .h(px(row + 4.))
+                    .mb(px(2.))
                     .px(px(8.))
-                    .py(px(6.))
-                    .text_size(components::fs(12.))
+                    .border_b_1()
+                    .border_color(rgba(t.colors.hairline))
                     .text_color(rgb(t.colors.muted))
-                    .child(choices.message.clone()),
+                    .child(components::icon(Icon::Search, 15., t.colors.muted))
+                    .child(div().min_w_0().truncate().child(if c.query.is_empty() {
+                        if c.item == Item::Model {
+                            "Filter models…"
+                        } else {
+                            "Filter agents…"
+                        }
+                        .to_string()
+                    } else {
+                        format!("{}▏", c.query)
+                    })),
             )
         })
         .child(
             div()
                 .id("agent-choices")
                 .track_scroll(&panel.choice_scroll)
-                .max_h(px(180.))
+                .max_h(px((room - fixed).max(0.)))
                 .overflow_y_scroll()
-                .children((0..panel.choices_len(choices.item)).map(|i| {
+                .children(matches.into_iter().enumerate().map(|(pos, i)| {
                     let pick = on.clone();
-                    let label = if choices.item == Item::Agent {
-                        panel.agents[i].0.to_string()
-                    } else if i == 0 {
-                        "Agent default".into()
-                    } else {
-                        choices.models[i - 1].name.clone()
-                    };
+                    let hover = on.clone();
                     div()
                         .id(("agent-option", i))
                         .cursor_pointer()
                         .flex()
                         .gap(px(6.))
                         .items_center()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(px(5.))
-                        .when(i == choices.selected, |d| d.bg(rgba(t.colors.glass_hover)))
-                        .hover(|d| d.bg(rgba(t.colors.glass_subtle)))
+                        .px(px(9.))
+                        .h(px(row))
+                        .rounded(px(6.))
+                        .when(pos == c.active, |d| d.bg(rgba(components::control_fill(t))))
+                        .when(pos != c.active, |d| {
+                            d.on_mouse_move(move |_, _, cx| hover(Event::Highlight(pos), cx))
+                        })
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             pick(Event::Pick(i), cx)
                         })
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                        .tooltip(components::tooltip(t, &label, None))
-                        .when(i == choices.selected, |d| {
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(c.label(panel, i).to_string()),
+                        )
+                        .when(c.saved == Some(i), |d| {
                             d.child(components::icon(Icon::Check, 14., t.colors.ink))
                         })
                 })),
         )
+        .when_some(message, |d, m| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(8.))
+                    .min_h(px(row + 4.))
+                    .text_size(components::fs(13.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(div().flex_1().min_w_0().child(m))
+                    .when(c.state == ListState::Failed, |d| {
+                        d.child(
+                            div()
+                                .id("retry-models")
+                                .cursor_pointer()
+                                .text_color(rgb(t.colors.ink))
+                                .rounded(px(6.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .hover(|d| d.bg(rgba(components::control_fill(t))))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    retry(Event::Choose(Item::Model), cx)
+                                })
+                                .child("Try again"),
+                        )
+                    }),
+            )
+        });
+    div()
+        .absolute()
+        .inset_0()
+        .id("dismiss-choices")
+        .occlude()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            dismiss(Event::Back, cx)
+        })
+        .child(menu)
 }
 
 pub fn render(
@@ -757,6 +901,7 @@ pub fn render(
     s: &Settings,
     field: Option<gpui::AnyElement>,
     scroll: &gpui::ScrollHandle,
+    height: f32,
     on: &Handler,
 ) -> gpui::Div {
     let mut field = field;
@@ -767,9 +912,10 @@ pub fn render(
         .filter(|(i, _)| shown_rows.contains(i))
         .map(|(i, &item)| {
             let sel = i == panel.sel;
-            let dropdown = panel.choices.as_ref().filter(|c| c.item == item);
-            let expanded = dropdown.is_some();
+            let menu = matches!(item, Item::Agent | Item::Model);
+            let expanded = panel.choices.as_ref().is_some_and(|c| c.item == item);
             let select = on.clone();
+            let choose = on.clone();
             let editing = panel.editing == Some(item) && field.is_some();
             let value: gpui::AnyElement = if editing {
                 div()
@@ -858,25 +1004,7 @@ pub fn render(
                 .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(0))
-                .when(sel, |d| {
-                    d.bg(rgba(t.colors.glass_hover))
-                        .border_color(rgba(t.colors.hairline_strong))
-                })
-                .when(matches!(item, Item::Agent | Item::Model), |d| {
-                    d.cursor_pointer()
-                })
-                .on_click(move |_, _, cx| {
-                    select(
-                        if expanded {
-                            Event::Back
-                        } else if matches!(item, Item::Agent | Item::Model) {
-                            Event::Choose(item)
-                        } else {
-                            Event::Select(i)
-                        },
-                        cx,
-                    )
-                })
+                .on_click(move |_, _, cx| select(Event::Select(i), cx))
                 .child(
                     div()
                         .flex()
@@ -897,11 +1025,29 @@ pub fn render(
                         .flex_col()
                         .child(
                             div()
+                                .id(("setting-field", i))
                                 .w_full()
                                 .min_w_0()
                                 .flex()
                                 .items_center()
                                 .min_h(px(36.))
+                                .border_1()
+                                .border_color(rgba(0))
+                                .when(sel, |d| {
+                                    d.border_color(rgba(if expanded {
+                                        components::with_alpha(t.colors.ink, 0x68)
+                                    } else {
+                                        t.colors.hairline_strong
+                                    }))
+                                })
+                                .when(menu, |d| {
+                                    d.cursor_pointer()
+                                        .hover(|d| d.border_color(rgb(t.colors.faint)))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            choose(Event::Choose(item), cx)
+                                        })
+                                })
                                 .rounded(px(8.))
                                 .bg(rgb(t.colors.sunken))
                                 .px(px(8.))
@@ -910,12 +1056,22 @@ pub fn render(
                                 .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                                 .child(value),
                         )
-                        .when_some(dropdown, |d, c| d.child(choice_list(t, panel, c, on))),
+                        .when(menu, |d| {
+                            let anchor = panel.anchors[usize::from(item == Item::Model)].clone();
+                            d.on_children_prepainted(move |bounds, window, _| {
+                                if let Some(b) = bounds.first()
+                                    && anchor.replace(*b) != *b
+                                    && expanded
+                                {
+                                    window.on_next_frame(|w, _| w.refresh());
+                                }
+                            })
+                        }),
                 )
         });
     let search = on.clone();
     let close = on.clone();
-    let footer = on.clone();
+
     div()
         .absolute()
         .top_0()
@@ -960,9 +1116,19 @@ pub fn render(
                         .child(
                             div()
                                 .id("settings-close")
+                                .group("shortcut")
+                                .rounded(px(7.))
+                                .px(px(8.))
+                                .py(px(5.))
                                 .cursor_pointer()
+                                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                                 .on_click(move |_, _, cx| close(Event::Close, cx))
-                                .child(components::hint(t, "esc", "close")),
+                                .child(
+                                    components::hint(t, "esc", "close")
+                                        .group_hover("shortcut", |d| {
+                                            d.text_color(rgb(t.colors.ink))
+                                        }),
+                                ),
                         ),
                 )
                 .child(
@@ -1025,56 +1191,17 @@ pub fn render(
                         .gap(px(2.))
                         .children(rows),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .text_size(crate::components::fs(13.))
-                        .text_color(rgb(t.colors.faint))
-                        .child(match &panel.error {
-                            Some(e) => div()
-                                .text_color(rgb(t.colors.deletion))
-                                .child(format!("Could not save: {e}")),
-                            None => div(),
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .justify_end()
-                                .gap(px(14.))
-                                .child(footer_btn(
-                                    "settings-search",
-                                    t,
-                                    "/",
-                                    "search",
-                                    &footer,
-                                    Event::Search,
-                                ))
-                                .child(components::hint(t, "j k", "pick"))
-                                .child(components::hint(t, "h l", "change"))
-                                .child(footer_btn(
-                                    "settings-file",
-                                    t,
-                                    "e",
-                                    "edit the file",
-                                    &footer,
-                                    Event::OpenFile,
-                                ))
-                                .child(footer_btn(
-                                    "settings-setup",
-                                    t,
-                                    "w",
-                                    "setup",
-                                    &footer,
-                                    Event::Setup,
-                                )),
-                        ),
-                ),
+                .when_some(panel.error.as_ref(), |d, e| {
+                    d.child(
+                        div()
+                            .text_color(rgb(t.colors.deletion))
+                            .child(format!("Could not save: {e}")),
+                    )
+                }),
         )
+        .when_some(panel.choices.as_ref(), |d, c| {
+            d.child(choice_list(t, panel, c, height, on))
+        })
 }
 
 /// "On" / "Off" for a switch that is off when unset.
@@ -1143,6 +1270,63 @@ mod tests {
     }
 
     #[test]
+    fn menu_uses_the_larger_side_when_it_cannot_fit_below() {
+        assert_eq!(menu_space(300., 200., 140.), (false, 140.));
+        assert_eq!(menu_space(180., 50., 220.), (true, 180.));
+        assert_eq!(menu_space(100., 160., 220.), (false, 160.));
+    }
+
+    #[test]
+    fn filtering_preserves_the_saved_model_and_provider_index() {
+        let mut p = panel();
+        p.choices = Some(Choices {
+            item: Item::Model,
+            active: 76,
+            saved: Some(76),
+            models: (1..=100)
+                .map(|i| agent::acp::Model {
+                    id: format!("id-{i}"),
+                    name: format!("Model {i}"),
+                })
+                .collect(),
+            query: String::new(),
+            state: ListState::Ready,
+            request: Default::default(),
+        });
+        p.filter_choices("MODEL 9".into());
+        let c = p.choices.as_ref().unwrap();
+        assert_eq!(c.saved, Some(76));
+        assert_eq!(c.matches(&p)[c.active], 9);
+        let mut s = plain();
+        assert!(p.apply_choice(&mut s, 9));
+        assert_eq!(s.agent_model.as_deref(), Some("id-9"));
+        p.filter_choices("missing".into());
+        assert!(p.choices.as_ref().unwrap().matches(&p).is_empty());
+        p.filter_choices(String::new());
+        assert_eq!(p.choices.as_ref().unwrap().active, 76);
+    }
+
+    #[test]
+    fn a_failed_or_pending_request_cannot_reset_the_model() {
+        let mut p = panel();
+        let mut s = plain();
+        s.agent_model = Some("saved".into());
+        for state in [ListState::Failed, ListState::Loading, ListState::Ready] {
+            p.choices = Some(Choices {
+                item: Item::Model,
+                active: 0,
+                saved: None,
+                models: vec![],
+                query: String::new(),
+                state,
+                request: Default::default(),
+            });
+            assert_eq!(p.apply_choice(&mut s, 0), state == ListState::Ready);
+            assert_eq!(s.agent_model.is_none(), state == ListState::Ready);
+        }
+    }
+
+    #[test]
     fn the_search_finds_rows_by_name_hint_or_value() {
         let mut p = panel();
         let s = plain();
@@ -1151,7 +1335,7 @@ mod tests {
         assert!(names.contains(&Item::Model));
         assert!(!names.contains(&Item::Palette));
         // Words are matched apart, in any case, in the value too.
-        p.query = "THEME fili".into();
+        p.query = "THEME cursor".into();
         assert_eq!(p.visible(&s).len(), 1);
         p.query = "zzz".into();
         assert!(p.visible(&s).is_empty());
@@ -1165,10 +1349,23 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_hints_default_on_and_round_trip() {
+        let p = panel();
+        let mut s = plain();
+        assert_eq!(value(&s, Item::Shortcuts), "On");
+        assert!(p.change(&mut s, Item::Shortcuts, 1));
+        let mut saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(value(&saved, Item::Shortcuts), "Off");
+        assert!(p.change(&mut saved, Item::Shortcuts, -1));
+        assert_eq!(value(&saved, Item::Shortcuts), "On");
+    }
+
+    #[test]
     fn the_palette_cycles_through_all_of_them() {
         let p = Panel::new(&[], vec![]);
         let mut s = plain();
-        assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark");
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark");
         let n = shell::theme::catalog().len();
         let mut seen = vec![value(&s, Item::Palette)];
         for _ in 1..n {
@@ -1179,9 +1376,9 @@ mod tests {
         seen.dedup();
         assert_eq!(seen.len(), n);
         p.change(&mut s, Item::Palette, 1);
-        assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark", "it wraps");
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark", "it wraps");
         p.change(&mut s, Item::Palette, -1);
-        assert_eq!(value(&s, Item::Palette), "Rosé Pine Dawn");
+        assert_eq!(value(&s, Item::Palette), "GitHub Light");
     }
 
     #[test]
@@ -1262,17 +1459,19 @@ mod tests {
         // Switching agents drops the model.
         p.change(&mut s, Item::Agent, 1);
         assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
-        assert_eq!(value(&s, Item::Model), "Agent's default");
+        assert_eq!(value(&s, Item::Model), "Agent default");
         assert!(!Item::Model.is_text() && !Item::Agent.is_text());
         let mut p = p;
         p.choices = Some(Choices {
             item: Item::Model,
-            selected: 0,
+            active: 0,
+            saved: Some(0),
             models: vec![agent::acp::Model {
                 id: "provider/model".into(),
                 name: "Example".into(),
             }],
-            message: String::new(),
+            query: String::new(),
+            state: ListState::Ready,
             request: Default::default(),
         });
         assert!(p.apply_choice(&mut s, 1));

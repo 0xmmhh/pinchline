@@ -273,7 +273,7 @@ impl AppView {
                     .child(s.query.clone()),
             )
             .when(s.typing, |d| {
-                d.child(div().w(px(2.)).h(px(16.)).bg(rgb(t.colors.brand)))
+                d.child(div().w(px(2.)).h(px(16.)).bg(rgb(t.colors.ink)))
             })
             .when(s.typing && s.query.is_empty(), |d| {
                 d.child(

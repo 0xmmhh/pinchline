@@ -70,6 +70,9 @@ pub fn take_spinner_seen() -> bool {
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
 /// strong hairline border, `sunken2` fill, faint text.
 pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
+    if !crate::settings::show_shortcuts() {
+        return div().hidden();
+    }
     // muted, not faint: a key hint is read at a glance (T-136)
     keycap_in(t, label, t.colors.muted)
 }
@@ -105,7 +108,7 @@ pub const KEYCAP_HEIGHT: f32 = 18.;
 pub fn mnemonic(t: &Theme, label: &str, show_key: bool) -> Div {
     let (key, rest) = split_mnemonic(label);
     let row = div().flex().items_center().gap(px(scale::spacing(1.)));
-    if !show_key || key.is_empty() {
+    if !show_key || !crate::settings::show_shortcuts() || key.is_empty() {
         return row.child(label.to_string());
     }
     row.child(keycap(t, key)).child(rest)
@@ -135,6 +138,37 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .child(label.to_string())
 }
 
+/// Use the same neutral fill for selections and metadata in either appearance.
+pub fn control_fill(t: &Theme) -> u32 {
+    with_alpha(t.colors.ink, 0x18)
+}
+
+/// Match the first line of the step title, even at larger interface sizes.
+pub fn step_number() -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(fs(24.))
+        .h(fs(22.))
+        .text_size(fs(14.))
+        .line_height(fs(22.))
+        .font_weight(FontWeight::MEDIUM)
+}
+
+pub fn suggested_steps(t: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_color(rgb(t.colors.ink))
+        .text_size(fs(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(Icon::List, 17., t.colors.muted))
+        .child("Suggested steps")
+}
+
 /// Quiet section headings keep their original capitalization.
 pub fn section_label(t: &Theme, text: &str) -> Div {
     div()
@@ -147,7 +181,7 @@ pub fn section_label(t: &Theme, text: &str) -> Div {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Accent fill, the screen's one main action ("Start the review", "Approve").
+    /// High-contrast fill, the screen's one main action ("Start the review", "Approve").
     Primary,
     /// Flat grey fill ("Comment now", "Request changes").
     Secondary,
@@ -171,6 +205,7 @@ pub fn button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let key = key.filter(|_| crate::settings::show_shortcuts());
     let (frame, fg) = button_frame(t, id, kind, leading);
     frame
         .flex_none()
@@ -180,7 +215,7 @@ pub fn button(
 
 /// A [`button`] for a row that stays on one line as the window narrows
 /// (UI review 2026-12-16): past its first two words, which stay together,
-/// the label gives way to an ellipsis. The tooltip has it whole.
+/// the label gives way to an ellipsis.
 pub fn fitted_button(
     cx: &App,
     t: &Theme,
@@ -190,6 +225,7 @@ pub fn fitted_button(
     label: &str,
     key: Option<&str>,
 ) -> Stateful<Div> {
+    let key = key.filter(|_| crate::settings::show_shortcuts());
     let (head, rest) = match label.match_indices(' ').nth(1) {
         Some((at, _)) => label.split_at(at),
         None => (label, ""),
@@ -210,7 +246,6 @@ pub fn fitted_button(
         .flex_shrink(1.)
         .min_w(px(min.ceil()))
         .overflow_hidden()
-        .tooltip(tooltip(t, label, key))
         .child(
             div()
                 .flex_1()
@@ -239,13 +274,16 @@ pub fn fitted_button(
 /// The key chip of a [`button`].
 fn button_key(t: &Theme, kind: ButtonKind, key: &str, fg: u32) -> Div {
     match kind {
+        ButtonKind::Primary => keycap_in(t, key.to_string(), fg)
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black()),
         ButtonKind::Card => keycap_in(t, key.to_string(), fg),
         _ => keycap(t, key.to_string()),
     }
 }
 
 /// A [`keycap`]'s width for `key`.
-fn keycap_width(cx: &App, key: &str) -> f32 {
+pub(crate) fn keycap_width(cx: &App, key: &str) -> f32 {
     let text = shell::platform::key_text(key);
     let ts = cx.text_system();
     let font = ts.resolve_font(&gpui::font("OpenMono"));
@@ -301,6 +339,10 @@ pub fn baseline_line_height(
     base * 2. - ts.ascent(id, size) + ts.descent(id, size)
 }
 
+pub fn primary_hover(t: &Theme) -> u32 {
+    shell::theme::mix(t.colors.ink, t.colors.surface, 0.12)
+}
+
 /// A button's body without its label: the fill, border, hover, the leading
 /// icon; and the colour of its text.
 fn button_frame(
@@ -312,10 +354,10 @@ fn button_frame(
     let c = &t.colors;
     let (bg, hover, fg, border) = match kind {
         ButtonKind::Primary => (
-            Some(rgb(c.accent)),
-            rgb(c.accent_hover),
-            c.brand_fg,
-            Some(rgb(c.accent_border)),
+            Some(rgb(c.ink)),
+            rgb(primary_hover(t)),
+            c.surface,
+            Some(rgb(c.ink)),
         ),
         ButtonKind::Secondary => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.ink, None),
         ButtonKind::Ghost => (None, rgba(c.glass_hover), c.muted, None),
@@ -341,7 +383,10 @@ fn button_frame(
         .text_color(rgb(fg))
         .cursor_pointer()
         .when_some(bg, |d, bg| d.bg(bg))
-        .when_some(border, |d, b| d.border_1().border_color(b))
+        .border_1()
+        .border_color(border.unwrap_or_else(|| rgba(0)))
+        .focusable()
+        .focus_visible(|s| s.border_color(rgb(c.muted)))
         .hover(move |s| s.bg(hover))
         .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)));
     (frame, fg)
@@ -372,6 +417,10 @@ pub fn icon_button(t: &Theme, id: impl Into<ElementId>, i: Icon, active: bool) -
         .justify_center()
         .rounded(px(crate::settings::rr(8.)))
         .cursor_pointer()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focusable()
+        .focus_visible(|s| s.border_color(rgb(t.colors.muted)))
         .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
         .hover(|s| s.bg(rgba(t.colors.glass_hover)))
         .child(icon(i, scale::ICON_MD, color))

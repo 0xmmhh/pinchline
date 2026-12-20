@@ -417,7 +417,38 @@ fn row(
             .text_color(rgb(t.colors.ink))
             .child(components::spinner()),
     };
-    // A row of one line centres its mark; a longer one keeps it by the name.
+    // Completed checks fit on a single line. Keep instructions and errors free to wrap.
+    if state == Some(true) {
+        return div()
+            .min_h(px(52.))
+            .px(px(14.))
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                mark.size(px(22.))
+                    .flex_none()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(components::fs(12.))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.to_string()),
+            )
+            .child(div().flex_1().min_w_0())
+            .child(
+                body.min_w_0()
+                    .text_size(components::fs(13.))
+                    .text_color(rgb(t.colors.muted)),
+            )
+            .children(right);
+    }
     div()
         .min_h(px(58.))
         .px(px(14.))
@@ -475,7 +506,13 @@ fn link(
         .gap(px(6.))
         .text_size(crate::components::fs(13.))
         .text_color(rgb(t.colors.muted))
-        .hover(|d| d.text_color(rgb(t.colors.ink)))
+        .px(px(8.))
+        .min_h(px(30.))
+        .rounded(px(7.))
+        .hover(|d| {
+            d.bg(rgba(t.colors.glass_hover))
+                .text_color(rgb(t.colors.ink))
+        })
         .child(label.to_string())
         .child(components::keycap(t, key.to_string()))
         .on_click(move |_, _, cx| on(ev.clone(), cx))
@@ -635,16 +672,6 @@ fn github_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
 
 fn agent_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
     let cmd_now = crate::settings::agent_cmd();
-    let settings = |on: &Handler| {
-        link(
-            t,
-            "agent-settings",
-            "Change in Settings",
-            "⌘,",
-            Event::Settings,
-            on,
-        )
-    };
     match &st.check {
         None => row(
             t,
@@ -669,7 +696,24 @@ fn agent_row(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 Some(true),
                 &crate::settings::agent_label(&cmd_now),
                 div().child(model.clone()),
-                Some(settings(on)),
+                Some(
+                    components::icon_button(
+                        t,
+                        "agent-settings",
+                        crate::assets::Icon::Settings,
+                        false,
+                    )
+                    .tooltip(components::tooltip(
+                        t,
+                        "Change agent in Settings",
+                        Some("⌘,"),
+                    ))
+                    .on_click({
+                        let on = on.clone();
+                        move |_, _, cx| on(Event::Settings, cx)
+                    })
+                    .into_any_element(),
+                ),
             ),
             Test::Failed(e) => row(
                 t,
@@ -830,10 +874,11 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_strong))
                 .shadow_lg()
-                .p(px(20.))
+                .p(px(24.))
                 .flex()
                 .flex_col()
                 .gap(px(14.))
+                .child(gpui::img("AppIcon.svg").size(px(38.)))
                 .child(
                     div()
                         .flex()
@@ -865,7 +910,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         .child(link(
                             t,
                             "setup-recheck",
-                            "check again",
+                            "Check again",
                             "r",
                             Event::Recheck,
                             on,

@@ -524,7 +524,7 @@ impl AppView {
                 .text_color(rgb(t.colors.faint))
                 .child(text.to_owned())
         };
-        let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
+        let short = self.win_h < 560.;
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
         let notes = match held {
             0 => "no line comments".to_string(),
@@ -542,8 +542,40 @@ impl AppView {
         } else {
             ("Finish your review", String::new())
         };
-        let submit = |id: &'static str, kind, text: &str, key: Option<&str>| {
-            components::button(t, id, kind, None, text, key)
+        // Subtract the workspace inset, frame, inner padding and action bar.
+        let room = self.review_width() - 52.;
+        let label_width = |text| {
+            components::text_width(
+                cx,
+                text,
+                components::fs(scale::text("md").0),
+                gpui::FontWeight::MEDIUM,
+            ) + 2. * scale::CONTROL_PADDING
+        };
+        let buttons = [
+            ("Comment", "⌥⌘↵"),
+            ("Request changes", "⇧⌘↵"),
+            ("Approve", "⌘↵"),
+        ];
+        let hints = crate::settings::show_shortcuts();
+        let row_width = buttons
+            .iter()
+            .map(|(label, key)| {
+                label_width(label)
+                    + if hints {
+                        components::keycap_width(cx, key) + scale::spacing(1.5)
+                    } else {
+                        0.
+                    }
+            })
+            .sum::<f32>()
+            + 24.;
+        let stacked = !own && room < row_width;
+        let vertical = stacked && room < label_width("Request changes") * 2. + 12.;
+        let submit = |id: &'static str, kind, text: &str, key: &str| {
+            components::button(t, id, kind, None, text, (!stacked).then_some(key))
+                .justify_center()
+                .when(stacked, |d| d.w_full())
         };
         let actions = self.s.pr.as_ref().map(|_| {
             if let Some(verdict) = self.submitting {
@@ -553,48 +585,59 @@ impl AppView {
                     git::Verdict::Comment => "Posting comment…",
                 };
                 return div()
-                    .h(px(if self.win_w < 640. && !own { 66. } else { 36. }))
+                    .h(px(if stacked { 66. } else { 36. }))
                     .flex()
                     .items_center()
                     .text_color(rgb(t.colors.muted))
                     .child(format!("{} {label}", components::spinner()));
             }
+            let comment = submit(
+                "submit-comment",
+                ButtonKind::Secondary,
+                "Comment",
+                if own { "⌘↵" } else { "⌥⌘↵" },
+            )
+            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitComment), cx));
+            if own {
+                return div().flex().justify_end().child(comment);
+            }
+            let changes = submit(
+                "submit-changes",
+                ButtonKind::Danger,
+                "Request changes",
+                "⇧⌘↵",
+            )
+            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitRequestChanges), cx));
+            let approve = submit("submit-approve", ButtonKind::Primary, "Approve", "⌘↵")
+                .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitApprove), cx));
             div()
                 .flex()
-                .flex_wrap()
-                .min_w_0()
+                .w_full()
                 .justify_end()
-                .gap(px(10.))
+                .gap(px(8.))
+                .when(stacked, |d| d.flex_col())
+                .when(!stacked, |d| d.items_center())
                 .child(
-                    submit(
-                        "submit-comment",
-                        ButtonKind::Secondary,
-                        "Comment",
-                        Some(if own { "⌘↵" } else { "⌥⌘↵" }),
-                    )
-                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitComment), cx)),
-                )
-                .when(!own, |d| {
-                    d.child(
-                        submit(
-                            "submit-changes",
-                            ButtonKind::Danger,
-                            "Request changes",
-                            Some("⇧⌘↵"),
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .when(stacked, |d| d.w_full())
+                        .when(vertical, |d| d.flex_col())
+                        .child(
+                            div()
+                                .when(stacked && !vertical, |d| d.flex_1())
+                                .child(comment),
                         )
-                        .on_click(|_, w, cx| {
-                            crate::chrome::send(w, Box::new(SubmitRequestChanges), cx)
-                        }),
-                    )
-                    .child(
-                        submit("submit-approve", ButtonKind::Primary, "Approve", Some("⌘↵"))
-                            .on_click(|_, w, cx| {
-                                crate::chrome::send(w, Box::new(SubmitApprove), cx)
-                            }),
-                    )
-                })
+                        .child(
+                            div()
+                                .when(stacked && !vertical, |d| d.flex_1())
+                                .child(changes),
+                        ),
+                )
+                .child(approve)
         });
-        let verdict_form = section()
+        let verdict_form = div().flex().flex_col().p(px(if short { 5. } else { 14. }))
+            .gap(px(if short { 4. } else { 12. }))
             .child(
                 div()
                     .flex()
@@ -665,7 +708,17 @@ impl AppView {
                         self.review_draft(i, draft, cx)
                     })))
             })
-            .child(label("Message (optional)"))
+            .child(div().flex().items_center().justify_between()
+                .child(label("Message (optional)"))
+                .when(hints, |d| d.child(if self.composing == Some(Field::Verdict) {
+                    self.act_btn("verdict-cancel", "esc", "cancel writing", || Box::new(CancelAct))
+                } else {
+                    self.shortcut_button("verdict-write", "↵", "write").on_click(cx.listener(|this,_,_,cx| {
+                        this.composing = Some(Field::Verdict);
+                        this.focus_field = Some(Some(Field::Verdict));
+                        cx.notify();
+                    }))
+                })))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .children(unmatched.map(|draft| {
                 div().flex().flex_col().gap(px(6.)).child(
@@ -675,9 +728,9 @@ impl AppView {
         // Keep the entire verdict row reachable even with many drafts.
         let controls = div()
             .flex()
-            .flex_wrap()
+            .when(own && room < 430., |d| d.flex_col())
             .items_center()
-            .gap(px(12.))
+            .gap(px(8.))
             // Your own PR: hand what reviewers asked for to a coding
             // agent. On someone else's PR it has no use (T-116).
             .when(own, |d| {
@@ -693,22 +746,9 @@ impl AppView {
                     .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
                 )
             })
-            .child(
-                div()
-                    .text_size(crate::components::fs(14.))
-                    .text_color(rgb(t.colors.muted))
-                    .child(if self.composing == Some(Field::Verdict) {
-                        self.act_btn("verdict-cancel", "esc", "cancel writing", || {
-                            Box::new(CancelAct)
-                        })
-                        .into_any_element()
-                    } else {
-                        self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
-                            .into_any_element()
-                    }),
-            )
-            .child(div().flex_1())
-            .children(actions);
+            .when_some(actions, |d, a| {
+                d.child(a.min_w_0().when(own && room >= 430., |d| d.flex_1()))
+            });
         let sent = self.sent_view();
         let (verdict, footer) = match &sent {
             Some(x) if held == 0 => (self.render_sent(x), None),

@@ -57,6 +57,7 @@ pub struct Settings {
     pub desc_instructions: Option<String>,
     /// Look for a newer release once a day (default on; `view/update.rs`).
     pub check_updates: Option<bool>,
+    pub show_shortcuts: Option<bool>,
     /// Have the agent prepare the top PR waiting for you while the queue is
     /// open (default on; the queue's preview, 2026-12-15).
     pub prepare_top: Option<bool>,
@@ -109,6 +110,7 @@ impl Settings {
             explain: Some("junior".into()),
             desc_instructions: None,
             check_updates: Some(true),
+            show_shortcuts: Some(true),
             prepare_top: Some(true),
             agent_fetch: Some("ask".into()),
             fetch_sites: None,
@@ -280,13 +282,21 @@ pub fn theme() -> shell::Theme {
 pub fn theme_of(id: &str) -> shell::Theme {
     let id = shell::theme::resolve_id(id);
     let t = shell::Theme::palette(id);
-    // A ported theme is already solid; the generic Solid greys would
-    // overwrite its colours.
-    if solid() && shell::ported::find(id).is_none() {
+    // A ported theme already has opaque layers. Use the requested
+    // backdrop here so a preview does not inherit the previous palette.
+    if backdrop_name() == "solid" && shell::ported::find(id).is_none() {
         t.solid()
     } else {
         t
     }
+}
+
+pub fn show_shortcuts() -> bool {
+    store()
+        .read()
+        .ok()
+        .and_then(|s| s.show_shortcuts)
+        .unwrap_or(true)
 }
 
 fn backdrop_name() -> String {

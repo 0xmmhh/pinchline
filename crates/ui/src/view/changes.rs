@@ -18,8 +18,8 @@ fn diff_frame_edges(radius: f32, surface: u32, border: u32) -> gpui::Div {
                 .bottom(px(-8.))
                 .left(px(-8.))
                 .right(px(-8.))
-                .rounded(px(radius + 8.))
-                .border_8()
+                .rounded(px(radius + 9.))
+                .border(px(9.))
                 .border_color(rgb(surface)),
         )
         .child(
@@ -115,7 +115,7 @@ impl AppView {
     /// It sits in the frame's footer and drops keys that do not fit, so it
     /// shows at every width (it floated over the code before).
     pub(super) fn key_bar_shown(&self) -> bool {
-        self.key_bar.unwrap_or(true)
+        self.key_bar.unwrap_or(true) && crate::settings::show_shortcuts()
     }
 
     /// What a step holds besides code: agent notes by kind, then your held
@@ -1505,7 +1505,6 @@ impl AppView {
             })
             .collect();
         let cx = diffview::Ctx {
-            compact: self.compact_review(),
             s: &self.s,
             hunks: &states,
             cursor: cur.map(|h| {
@@ -1587,7 +1586,10 @@ impl AppView {
                 marks
             },
             avatar: Some(&|login, size| self.user_avatar(login, size)),
-            on_row: self.row_handler.clone(),
+            on_row: self
+                .row_handler
+                .clone()
+                .filter(|_| matches!(self.composing, None | Some(Field::Ask))),
             typing: self.composing.is_some(),
             note_body: Some(&|text, full| self.note_markdown(text, full)),
             note_keys: diffview::NoteKeys {
@@ -1660,18 +1662,6 @@ impl AppView {
         let head = cards
             .get(top_card)
             .map(|card| diffview::header(t, card, &cx).opacity(status_dim(card)));
-        // A folded row outlines itself (T-124); the frame around the table
-        // must not outline too, or the two borders overlap (T-129).
-        let focus = cards.get(top_card).map_or(0., |card| {
-            if card.hunks.len() == 1 && states.get(card.hunks[0]).is_some_and(|h| h.collapsed) {
-                return 0.;
-            }
-            card.hunks
-                .iter()
-                .filter_map(|&i| cx.hunks.get(i))
-                .map(|h| h.focus_mix)
-                .fold(0., f32::max)
-        });
         let height = cards
             .iter()
             .map(|card| diffview::card_height(card, &states))
@@ -1692,7 +1682,6 @@ impl AppView {
         StepCards {
             cards,
             head,
-            focus,
             height,
         }
     }
@@ -1746,11 +1735,11 @@ impl AppView {
                 if open {
                     "Close the AI summary"
                 } else {
-                    "Open the AI summary, the notes and the description"
+                    "Open the AI summary and findings"
                 },
                 Some(&key),
             ))
-            .child(components::icon(Icon::Sparkles, 13., t.colors.brand))
+            .child(components::icon(Icon::Sparkles, 13., t.colors.ink))
             .child("AI summary")
             .on_click(|_, w, cx| crate::chrome::send(w, Box::new(ReadDescriptionAct), cx))
     }
@@ -1814,17 +1803,15 @@ impl AppView {
         let StepCards {
             cards,
             head,
-            focus,
             height: content_h,
         } = cards;
         // Let flex size the frame to its content, up to the viewport.
         let radius = crate::settings::rr(scale::RADIUS_2XL);
         let fit = content_h < 520.;
-        let frame_border = diffview::mix_rgba(
-            t.colors.hairline_strong,
-            components::with_alpha(t.colors.accent_border, 0xff),
-            focus,
-        );
+        let frame_border = t.colors.hairline_strong;
+        let completion = self.render_step_done(step, cx);
+        let pad_for_footer = !fit && !has_footer && completion.is_none();
+        let show_layout = completion.is_none() && st.hunks.iter().any(|&k| !self.collapsed(k));
         let mut pill = self.bottom_pill(now);
         let status = if !self.toast_error {
             pill.take().map(|(p, _)| p)
@@ -1885,7 +1872,9 @@ impl AppView {
                                                 .when(!self.sidebar_shown(), |d| {
                                                     d.child(self.summary_button())
                                                 })
-                                                .child(self.view_switch(cx)),
+                                                .when(show_layout, |d| {
+                                                    d.child(self.view_switch(cx))
+                                                }),
                                         )
                                     }),
                             )
@@ -2007,10 +1996,8 @@ impl AppView {
                                             .flex_col()
                                             .children(cards)
                                             // Every change reviewed: a summary and the way on (T-171).
-                                            .when_some(self.render_step_done(step, cx), |d, s| {
-                                                d.child(s)
-                                            })
-                                            .when(!fit && !has_footer, |d| {
+                                            .when_some(completion, |d, s| d.child(s))
+                                            .when(pad_for_footer, |d| {
                                                 d.child(div().h(px(64.)).flex_none())
                                             }),
                                     )
@@ -2150,8 +2137,6 @@ impl AppView {
             );
             let finish = self.s.pr.is_some() && self.progress().is_complete();
             let mut items: Vec<(String, &'static str, &'static str, Option<KeyAction>)> = vec![
-                // The keys of the change under the cursor: the file's header
-                // has no buttons any more (user, 2026-12-15).
                 if approved {
                     (
                         k(KeyAction::UndoApprove),
@@ -2219,6 +2204,9 @@ impl AppView {
             if finish {
                 items.swap(0, 2);
             }
+            if !self.can_comment_line() {
+                items.retain(|(_, _, _, action)| *action != Some(KeyAction::Comment));
+            }
             for (cap, label, id, action) in items {
                 if room
                     < cost(&cap, label)
@@ -2271,9 +2259,9 @@ impl AppView {
                             .gap(px(8.))
                             .rounded(px(crate::settings::rr(8.)))
                             .border_1()
-                            .border_color(rgba(components::with_alpha(t.colors.brand, 0x59)))
-                            .bg(rgba(components::with_alpha(t.colors.brand, 0x1f)))
-                            .hover(|s| s.bg(rgba(components::with_alpha(t.colors.brand, 0x33))))
+                            .border_color(rgba(components::with_alpha(t.colors.ink, 0x59)))
+                            .bg(rgba(components::with_alpha(t.colors.ink, 0x1f)))
+                            .hover(|s| s.bg(rgba(components::with_alpha(t.colors.ink, 0x33))))
                             .text_size(crate::components::fs(14.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(t.colors.ink))

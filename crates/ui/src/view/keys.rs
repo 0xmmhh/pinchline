@@ -73,7 +73,10 @@ impl AppView {
         if self.search().is_some_and(|s| s.typing) {
             return self.search_key_event(ev, cx);
         }
-        if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
+        if self.settings.is_some()
+            && self.composing.is_none()
+            && self.settings_key(&ev.keystroke, cx)
+        {
             return;
         }
         // The setup checklist takes the keys (T-113).
@@ -268,6 +271,13 @@ impl AppView {
             }
             return cx.notify();
         }
+        if matches!(self.nav.screen, Screen::Workspace { .. })
+            && action == KeyAction::ToggleSidebar
+            && !self.overlay_open()
+        {
+            self.toggle_sidebar();
+            return cx.notify();
+        }
         if self.side_overlay && action == KeyAction::Cancel {
             self.side_overlay = false;
             return cx.notify();
@@ -281,6 +291,7 @@ impl AppView {
                 | KeyAction::HalfPageUp
                 | KeyAction::GoTop
                 | KeyAction::GoBottom => {
+                    let previous = self.queue.selected_row_index();
                     match action {
                         KeyAction::MoveDown => self.queue.move_selection(1),
                         KeyAction::MoveUp => self.queue.move_selection(-1),
@@ -289,7 +300,16 @@ impl AppView {
                         KeyAction::GoTop => self.queue.move_selection(isize::MIN / 2),
                         _ => self.queue.move_selection(isize::MAX / 2),
                     }
-                    self.queue_follow_selection();
+                    if previous != self.queue.selected_row_index() {
+                        self.queue_follow_selection();
+                    }
+                }
+                KeyAction::ToggleFold
+                    if self.github
+                        && !self.queue_split()
+                        && matches!(self.queue.target(), Some(Target::Pr(_))) =>
+                {
+                    self.toggle_queue_preview(true);
                 }
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
@@ -354,19 +374,13 @@ impl AppView {
             Screen::Workspace { .. } if self.composing.is_some() => {
                 if action == KeyAction::Cancel && self.in_composer() {
                     self.cancel_inline(cx);
-                } else if action == KeyAction::Cancel && self.ask_open {
-                    // esc in the Ask field closes the panel at once.
-                    self.composing = None;
-                    self.focus_field = Some(None);
-                    self.ask_open = false;
+                } else if action == KeyAction::Cancel && self.composing == Some(Field::Ask) {
+                    self.close_ask();
                 } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
                 } else if action == KeyAction::AskAgent && self.ask_open {
-                    // ⌘I in a field: closes Ask like it opened it.
-                    self.composing = None;
-                    self.focus_field = Some(None);
-                    self.ask_open = false;
+                    self.close_ask();
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
                 }
@@ -391,9 +405,7 @@ impl AppView {
             Screen::Workspace { .. } => {
                 // `⌘I` opens and closes the Ask panel, like `d` the sidebar.
                 if action == KeyAction::AskAgent && self.ask_open {
-                    self.ask_open = false;
-                    self.composing = None;
-                    self.focus_field = Some(None);
+                    self.close_ask();
                 } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
                 } else if matches!(
@@ -517,6 +529,21 @@ impl AppView {
     /// ⌘↵ posts the reply, esc leaves the composer.
     pub(super) fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
+        let m = &k.modifiers;
+        if self.composing == Some(Field::Ask) && (m.platform || m.control) {
+            let key = Key::from_platform(
+                &k.key,
+                k.key_char.as_deref(),
+                m.control,
+                m.alt,
+                m.shift,
+                m.platform,
+            );
+            if self.keymap.single(Mode::Insert, &key) == Some(KeyAction::ToggleSidebar) {
+                self.dispatch(KeyAction::ToggleSidebar, cx);
+                return true;
+            }
+        }
         match k.key.as_str() {
             "escape" if self.toast_error && self.toast.is_some() => {
                 self.dispatch(KeyAction::Cancel, cx);
@@ -593,11 +620,11 @@ impl AppView {
             {
                 self.desc_to_preview(cx)
             }
-            // esc in the Ask field closes the whole panel.
-            "escape" if self.composing == Some(Field::Ask) && self.ask_open => {
-                self.composing = None;
-                self.focus_field = Some(None);
-                self.ask_open = false;
+            "escape" if self.summary_docked() && self.composing == Some(Field::Ask) => {
+                self.close_summary()
+            }
+            "escape" if self.side_overlay || self.composing == Some(Field::Ask) => {
+                self.dispatch(KeyAction::Cancel, cx);
             }
             "escape" => {
                 self.composing = None;
@@ -920,30 +947,63 @@ impl AppView {
         }
     }
 
-    pub(super) fn settings_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(super) fn settings_key(&mut self, k: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
         use crate::settings_panel::Event;
-        let k = &ev.keystroke;
         let Some(panel) = self.settings.as_ref() else {
             return false;
         };
         if let Some(c) = &panel.choices {
-            let n = panel.choices_len(c.item);
-            match k.key.as_str() {
-                "escape" | "q" => self.settings_event(Event::Back, cx),
-                "enter" if n > 0 => self.settings_event(Event::Pick(c.selected), cx),
-                "j" | "k" | "up" | "down" if n > 0 => {
-                    let index = (c.selected
-                        + if matches!(k.key.as_str(), "up" | "k") {
-                            n - 1
-                        } else {
-                            1
-                        })
-                        % n;
-                    panel.choice_scroll.scroll_to_item(index);
-                    if let Some(c) = self.settings.as_mut().and_then(|p| p.choices.as_mut()) {
-                        c.selected = index;
+            use crate::settings_panel::ListState;
+            let ids = c.matches(panel);
+            let search = c.searchable(panel);
+            let key = k.key.as_str();
+            match key {
+                "escape" | "tab" => self.settings_event(Event::Back, cx),
+                "q" if !search => self.settings_event(Event::Back, cx),
+                "enter" if c.state == ListState::Failed => {
+                    self.settings_event(Event::Choose(c.item), cx)
+                }
+                "enter" => {
+                    if let Some(&id) = ids.get(c.active) {
+                        self.settings_event(Event::Pick(id), cx)
                     }
-                    cx.notify()
+                }
+                "up" | "down" | "home" | "end" | "k" | "j"
+                    if !ids.is_empty() && (!search || !matches!(key, "j" | "k")) =>
+                {
+                    let last = ids.len() - 1;
+                    let index = match key {
+                        "up" | "k" => c.active.saturating_sub(1),
+                        "home" => 0,
+                        "end" => last,
+                        _ => (c.active + 1).min(last),
+                    };
+                    panel.choice_scroll.scroll_to_item(index);
+                    self.settings_event(Event::Highlight(index), cx);
+                }
+                _ if search => {
+                    let mut query = c.query.clone();
+                    match key {
+                        "backspace" => {
+                            query.pop();
+                        }
+                        _ if !k.modifiers.platform && !k.modifiers.control => {
+                            if let Some(text) = k
+                                .key_char
+                                .as_deref()
+                                .filter(|v| !v.chars().any(char::is_control))
+                            {
+                                query.push_str(text)
+                            }
+                        }
+                        _ => {}
+                    }
+                    if query != c.query
+                        && let Some(panel) = self.settings.as_mut()
+                    {
+                        panel.filter_choices(query);
+                        cx.notify();
+                    }
                 }
                 _ => {}
             }
@@ -1058,17 +1118,6 @@ impl AppView {
     }
 
     pub(super) fn workspace_key(&mut self, a: KeyAction) {
-        if matches!(
-            a,
-            KeyAction::ConversationTab
-                | KeyAction::VerdictTab
-                | KeyAction::NextTab
-                | KeyAction::PrevTab
-        ) && self.s.pr.is_some()
-        {
-            self.close_overlay_ask();
-        }
-
         match a {
             KeyAction::NextStep => {
                 let step = self.nav.step;
@@ -1140,7 +1189,6 @@ impl AppView {
                 self.nav.set_tab(Tab::Changes);
                 self.toggle_summary();
             }
-            KeyAction::ToggleSidebar => self.toggle_sidebar(),
             KeyAction::NextFile | KeyAction::PrevFile => self.go_file(a == KeyAction::NextFile),
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
@@ -1210,9 +1258,7 @@ impl AppView {
             // Handled in `dispatch` (it needs the context for the "no agent" toast).
             KeyAction::AskAgent => {}
             // esc closes the Ask panel first.
-            KeyAction::Cancel if self.ask_open => {
-                self.ask_open = false;
-            }
+            KeyAction::Cancel if self.ask_open => self.close_ask(),
             KeyAction::Cancel | KeyAction::BackToQueue => {
                 if matches!(
                     self.nav.screen,

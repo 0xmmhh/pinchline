@@ -108,16 +108,17 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .px(px(7.))
-        .rounded(px(crate::settings::rr(6.)))
-        .bg(rgba(t.colors.glass_hover))
+        .px(px(9.))
+        .h(px(30.))
+        .rounded(px(crate::settings::rr(7.)))
+        .bg(rgba(components::control_fill(t)))
         .font_family(diffview::mono())
-        .text_size(crate::components::fs(13.))
-        .text_color(rgb(t.colors.muted))
+        .text_size(crate::components::fs(12.))
+        .text_color(rgb(t.colors.ink))
         .flex()
         .items_center()
         .gap(px(5.))
-        .child(components::icon(Icon::GitBranch, 14., t.colors.muted))
+        .child(components::icon(Icon::GitBranch, 14., t.colors.ink))
         .child(div().min_w_0().truncate().child(shown))
 }
 
@@ -168,9 +169,6 @@ fn keep_in_view(scroll: &ScrollHandle, row: gpui::Bounds<gpui::Pixels>) {
 /// Width of the collapsed sidebar below the title bar.
 const RAIL_W: f32 = 60.;
 
-/// Width of the docked Ask panel, its padding included.
-const ASK_W: f32 = 440.;
-
 /// Space between the file cards of a step.
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
@@ -182,10 +180,6 @@ const SIDEBAR_MAX_W: f32 = 320.;
 const NARROW_W: f32 = 860.;
 /// A pause longer than this does not count as time spent reviewing.
 const IDLE: Duration = Duration::from_secs(90);
-/// The diff column's least width beside the Ask panel before the sidebar
-/// folds to the rail, and before the panel lies over the diff (T-116).
-const MAIN_MIN_W: f32 = 560.;
-const MAIN_OVERLAY_W: f32 = 420.;
 use shell::{KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -265,8 +259,6 @@ pub struct AppView {
     center_note: u8,
     /// The description's floating start bar, measured (T-217).
     desc_bar_spot: crate::transitions::Spot,
-    /// The folder tabs' box, measured: the Ask panel starts below it.
-    tabs_spot: crate::transitions::Spot,
     /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
     /// `None` until then: shown when the window is wide enough.
     key_bar: Option<bool>,
@@ -365,11 +357,13 @@ pub struct AppView {
     /// its Description tab, the note under its cursor, its scroll.
     /// ↵ in the queue: start the review as soon as the PR is checked out.
     start_when_ready: bool,
+    preview_jump: Option<queue_preview::PreviewJump>,
     /// The error page's "Details" are open.
     error_details_open: bool,
     summary_open: bool,
     summary_keys: bool,
-    summary_desc: bool,
+    summary_return_ask: bool,
+    ask_draft_anchor: Option<(String, String, String)>,
     summary_cur: usize,
     summary_scroll: ScrollHandle,
     ask_msgs: Vec<ask::Msg>,
@@ -389,6 +383,9 @@ pub struct AppView {
     /// PR was prepared this run.
     previews: HashMap<String, queue_preview::Preview>,
     preview_for: Option<PrRef>,
+    inline_collapsed: bool,
+    align_queue_row: std::cell::Cell<bool>,
+    queue_anchor: std::cell::Cell<Option<gpui::Pixels>>,
     preview_gen: u64,
     prepare_when_fetched: Option<PrRef>,
     auto_prepared: bool,
@@ -575,7 +572,6 @@ struct TextLook {
 struct StepCards {
     cards: Vec<gpui::Div>,
     head: Option<gpui::Div>,
-    focus: f32,
     /// Height of the cards as drawn (folded ones count only their header).
     height: f32,
 }
@@ -799,7 +795,6 @@ impl AppView {
             scroll: ScrollHandle::new(),
             follow: false,
             desc_bar_spot: Default::default(),
-            tabs_spot: Default::default(),
             key_bar: None,
             side_overlay: false,
             notes_hidden: false,
@@ -890,10 +885,12 @@ impl AppView {
             row_handler: None,
             ask_open: false,
             start_when_ready: false,
+            preview_jump: None,
             error_details_open: false,
             summary_open: false,
             summary_keys: false,
-            summary_desc: false,
+            summary_return_ask: false,
+            ask_draft_anchor: None,
             summary_cur: 0,
             summary_scroll: ScrollHandle::new(),
             ask_msgs: Vec::new(),
@@ -907,6 +904,9 @@ impl AppView {
             win_w: 1280.,
             previews: HashMap::new(),
             preview_for: None,
+            inline_collapsed: false,
+            align_queue_row: Default::default(),
+            queue_anchor: Default::default(),
             preview_gen: 0,
             prepare_when_fetched: None,
             auto_prepared: false,
