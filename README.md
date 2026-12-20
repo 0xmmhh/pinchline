@@ -3,9 +3,7 @@
 
 # Pinchline
 
-**Review GitHub pull requests one step at a time.**
-
-A keyboard-driven desktop app for macOS and Windows, built with Rust and GPUI.
+**A keyboard-driven desktop app for macOS and Windows, built with Rust and GPUI.**
 
 [Install](#install) · [Walk through a review](#walk-through-a-review) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
 
