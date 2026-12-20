@@ -3,7 +3,8 @@
 
 # Pinchline
 
-**A keyboard-driven desktop app for macOS and Windows, built with Rust and GPUI.**
+**An AI agent reads the pull request with you, plans the review and points at the risky lines.**<br>
+A native app built in Rust for reviewing GitHub pull requests from the keyboard.
 
 [Install](#install) · [Walk through a review](#walk-through-a-review) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
 
